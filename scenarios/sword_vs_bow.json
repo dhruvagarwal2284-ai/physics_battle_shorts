@@ -1,0 +1,74 @@
+{
+  "name": "Sword vs Bow",
+  "left": "sword",
+  "right": "bow",
+  "projectile": "arrow",
+  "duration": 55,
+  "seed": 31,
+  "timing": {
+    "intro": 0.6,
+    "fireStart": 1.8,
+    "outro": 3.5
+  },
+  "physics": {
+    "gravity": 800,
+    "substeps": 4,
+    "wallRestitution": 0.6,
+    "wallFriction": 0.4
+  },
+  "launchJitter": 0.15,
+  "maxLitter": 10,
+  "damageModel": {
+    "impulseExponent": 0.6,
+    "minFactor": 0.4,
+    "maxFactor": 1.9,
+    "minDamage": 1,
+    "critFactor": 1.5,
+    "critMultiplier": 1.4,
+    "heavyDamage": 10,
+    "maxDamage": 34,
+    "glancingAngle": 0.7,
+    "glancingFactor": 0.65,
+    "solidFactor": 1.15
+  },
+  "fx": {},
+  "overrides": {},
+  "arena": {
+    "obstacles": [
+      {
+        "type": "wedge",
+        "corner": "bl",
+        "w": 170,
+        "h": 110
+      },
+      {
+        "type": "wedge",
+        "corner": "br",
+        "w": 170,
+        "h": 110
+      },
+      {
+        "type": "ledge",
+        "x": 0.5,
+        "y": 0.6,
+        "w": 190,
+        "h": 26,
+        "angle": 0.12,
+        "bevel": 11,
+        "friction": 0.12,
+        "restitution": 0.5,
+        "keel": 40
+      }
+    ]
+  },
+  "nearMiss": {
+    "arrow": 60,
+    "strike": 70
+  },
+  "heat": {
+    "perHit": 0.07,
+    "max": 4,
+    "perSecond": 0.08,
+    "from": 18
+  }
+}

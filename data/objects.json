@@ -1,0 +1,193 @@
+{
+  "sword": {
+    "displayName": "SWORD",
+    "color": "#e8615a",
+    "hp": 100,
+    "density": 0.0024,
+    "bladeDensityScale": 0.7,
+    "restitution": 0.6,
+    "friction": 0.35,
+    "frictionAir": 0.004,
+    "resistance": 0,
+    "start": {
+      "x": 0.27,
+      "y": 0.32
+    },
+    "launch": {
+      "speed": 320,
+      "angle": -1.2,
+      "spin": 3.2,
+      "startAngle": -0.8
+    },
+    "weapon": {
+      "type": "melee",
+      "strikeParts": [
+        "blade",
+        "guard"
+      ],
+      "basePower": 8.5,
+      "powerGrowth": 0,
+      "refSpeed": 900,
+      "minImpactSpeed": 380,
+      "cooldown": 0.5,
+      "knockback": 300,
+      "rebound": 0.5,
+      "hop": {
+        "first": 1.4,
+        "interval": 1.9,
+        "jitter": 0.3,
+        "maxWait": 1.5,
+        "tMin": 0.55,
+        "tMax": 0.85,
+        "aimError": 45,
+        "maxSpeed": 1900,
+        "keep": 0.15,
+        "spinMin": 6,
+        "spinMax": 12,
+        "standoff": 120,
+        "lead": 0.85,
+        "strikeRange": 380,
+        "strikeInterval": 0.9,
+        "strikeTMin": 0.3,
+        "strikeTMax": 0.45,
+        "strikeAimError": 45,
+        "clearance": 30,
+        "reach": 60
+      },
+      "recoverAfterHit": 1.2,
+      "recoverOnHeavy": 0.6
+    },
+    "stat": {
+      "label": "Damage",
+      "key": "currentPower"
+    },
+    "deflectSpeed": 520,
+    "nav": {
+      "spinDelay": 0.07,
+      "pursuit": {
+        "from": 520,
+        "full": 900,
+        "accel": 140
+      },
+      "escape": {
+        "lowFrac": 0.28,
+        "bowAbove": 260,
+        "leaveTime": 0.5,
+        "after": 1.8,
+        "cooldown": 2.2,
+        "vyMin": 1050,
+        "vyMax": 1350,
+        "vxMin": 180,
+        "vxMax": 380,
+        "spinMin": 4,
+        "spinMax": 9,
+        "minTries": 1,
+        "reach": 200,
+        "vxCap": 850
+      }
+    }
+  },
+  "bow": {
+    "displayName": "BOW",
+    "color": "#e8c14a",
+    "hp": 100,
+    "density": 0.0026,
+    "restitution": 0.55,
+    "friction": 0.45,
+    "frictionAir": 0.004,
+    "resistance": 0,
+    "start": {
+      "x": 0.73,
+      "y": 0.55
+    },
+    "launch": {
+      "speed": 260,
+      "angle": -2,
+      "spin": -1.5,
+      "startAngle": 3.14159
+    },
+    "weapon": {
+      "type": "ranged",
+      "projectile": "arrow",
+      "damage": 6.8,
+      "refSpeed": 1400,
+      "minImpactSpeed": 400,
+      "knockback": 120,
+      "aimWindow": 0.18,
+      "maxWait": 0.6,
+      "arrowSpeed": 1500,
+      "speedJitter": 0.05,
+      "aimJitter": 0.04,
+      "volley": 1,
+      "volleyGrowthEvery": 14,
+      "maxVolley": 2,
+      "spread": 0.1,
+      "maxActive": 6,
+      "recoil": 1,
+      "recoilSpin": 2,
+      "stunOnHeavy": 0.6,
+      "aim": {
+        "kp": 60,
+        "kd": 12,
+        "maxAcc": 45,
+        "error": 0.035,
+        "errorPerSpeed": 0.00006,
+        "lead": 0.85
+      },
+      "hop": {
+        "first": 0.4,
+        "interval": 1.6,
+        "jitter": 0.3,
+        "maxWait": 2,
+        "vx": 350,
+        "vyMin": 700,
+        "vyMax": 1100,
+        "evadeRange": 300,
+        "evadeMin": 0.35,
+        "evadeCooldown": 1.2
+      },
+      "powerGrowth": 0,
+      "drawTime": 0.35,
+      "flinch": 0.35,
+      "rhythm": {
+        "calmMin": 0.45,
+        "calmMax": 0.85,
+        "burstGap": 0.25,
+        "burstMin": 2,
+        "burstMax": 4,
+        "pauseMin": 0.8,
+        "pauseMax": 1.6,
+        "pAfterCalmPause": 0.2,
+        "pBurst": 0.35,
+        "pBurstAfterPause": 0.5
+      }
+    },
+    "stat": {
+      "label": "Arrows",
+      "key": "arrowsFired"
+    },
+    "deflectSpeed": 700,
+    "vulnerableParts": [
+      "hub",
+      "limb"
+    ]
+  },
+  "arrow": {
+    "density": 0.003,
+    "headDensityScale": 2.5,
+    "restitution": 0.35,
+    "friction": 0.5,
+    "frictionAir": 0,
+    "stickToWalls": true,
+    "stickMinSpeed": 500,
+    "embed": 10,
+    "embedDepth": 18,
+    "maxEmbedded": 3,
+    "looseLife": 1.2,
+    "stuckLife": 2.5,
+    "embedLife": 1.5,
+    "ricochetMinSpeed": 700,
+    "maxRicochets": 1,
+    "stickHeadOn": 0.6
+  }
+}

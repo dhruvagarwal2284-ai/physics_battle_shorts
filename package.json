@@ -1,0 +1,17 @@
+{
+  "name": "physics-battle-shorts",
+  "version": "0.1.0",
+  "description": "Generates vertical 2D physics-battle videos (Matter.js + Canvas + Playwright + FFmpeg).",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "generate": "node main.js generate --scenario sword_vs_bow",
+    "test": "node --test --test-concurrency=1 tests/*.test.js"
+  },
+  "license": "UNLICENSED",
+  "type": "commonjs",
+  "dependencies": {
+    "matter-js": "^0.20.0",
+    "playwright": "^1.63.0"
+  }
+}
