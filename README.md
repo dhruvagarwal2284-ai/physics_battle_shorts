@@ -5,6 +5,12 @@ The MVP scenario is **Sword vs Bow**.
 
     node main.js generate --scenario sword_vs_bow    ->  output/sword_vs_bow.mp4
 
+It also runs as a local **content-generation service** that n8n and Groq can drive
+(`npm run engine`, port 3810). Groq only *chooses* a configuration from the registered
+fighters, arenas and parameter ranges. The engine alone runs the physics, decides the
+winner, renders, encodes and runs QA, with no LLM involved.
+See **[docs/SERVICE.md](docs/SERVICE.md)** for the API, Groq, n8n workflows and the output audit trail.
+
 The output is 1080x1920, 60 fps, H.264 with an AAC soundtrack. Each video runs
 until someone is knocked out (roughly 19–52 s, median about 38 s) plus a short
 result hold. The look aims for "small indie physics game", not "mobile ad":
@@ -19,7 +25,7 @@ result hold. The look aims for "small indie physics game", not "mobile ad":
 
 ## Setup
 
-Requires Node.js 18+ and FFmpeg (`ffmpeg` and `ffprobe` on PATH).
+Requires Node.js 20+ and FFmpeg (`ffmpeg` and `ffprobe` on PATH).
 
     npm install
     npx playwright install chromium-headless-shell
@@ -30,11 +36,23 @@ Fonts: `assets/fonts/Anton-Regular.ttf` (SIL OFL).
 ## Commands
 
     node main.js generate --scenario sword_vs_bow [--seed N] [--size 1080x1920|720x1280] [--fps 60] [--output file.mp4] [--no-audio]
+    node main.js generate --plan battle.json [--output file.mp4]   # from a JSON battle plan (validated against the registry)
     node main.js simulate --scenario sword_vs_bow [--seed N]      # headless run, prints result + stats JSON
     node main.js report   --scenario sword_vs_bow [--from 1 --count 30]   # dev-only battle-quality report
     node main.js stills   --scenario sword_vs_bow --frames 0,600,1200 [--out dir]   # PNG frames for review
     node main.js list
-    npm test
+    npm test                  # engine + video + service/API tests
+
+Service (details in docs/SERVICE.md):
+
+    npm run engine            # HTTP API on 127.0.0.1:3810 (needs ENGINE_API_KEY in .env for job creation)
+    npm run health            # GET /health on the running engine
+    npm run validate          # validate examples/battle_plan.json (or a given file) against the registry
+    npm run generate:test     # known-good plan -> running engine -> MP4 -> QA -> prints the output folder
+    npm run groq:test         # Groq -> structured JSON -> validation (no engine run; needs GROQ_API_KEY)
+    npm run pipeline:test     # Groq -> engine -> MP4 -> QA (needs GROQ_API_KEY + running engine)
+
+None of the CLI commands need Groq, n8n, a network or any API key.
 
 `generate` exits 0 only if the MP4 passes ffprobe validation:
 
@@ -185,16 +203,17 @@ Current tuning over seeds 1–60:
 
 ## Pipeline
 
-    scenario JSON + data/objects.json
+    scenario JSON + data/objects.json          (CLI)  or  validated plan -> registry.resolve()   (service)
       -> Node pre-pass: full headless battle (result, exact length, combat-event log)
       -> Playwright headless Chromium: the same battle on an HTML5 canvas,
          6 pages render contiguous frame ranges in parallel
          (canvas pixels only -> no browser chrome, no desktop)
       -> JPEG q0.95 frames piped to FFmpeg (libx264 crf 18, yuv420p) per range -> concat
       -> soundtrack synthesised from the event log (video/audio.js) -> AAC mux
-      -> ffprobe validation -> output/<scenario>.mp4
+      -> ffprobe validation -> output/<scenario>.mp4   (service: output/<date>/<job_id>/video.mp4 + QA gate)
 
-No frame files are written to disk.
+No frame files are written to disk. The CLI and the service share one pipeline
+(`video/produce.js`).
 
 ## Architecture: combat logic -> events -> feedback
 
@@ -232,5 +251,6 @@ and register it in `engine/objects/index.js`.
 
 ## Not yet built (by design)
 
-Other matchups, procedural battle generation, batch rendering, thumbnails,
-metadata, YouTube upload.
+Other matchups (the registry is ready for them), LLM-written titles, analytics
+feedback, and enabled YouTube upload. The upload is prepared in the phase-3 n8n
+workflow but disabled, and fixed to private.

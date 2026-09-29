@@ -1,0 +1,24 @@
+{
+  "arena_id": "open",
+  "name": "Open",
+  "description": "Only the two corner ramps; no central obstacle. The sword reaches the bow far more easily here, so this arena scales sword_power by 0.82 to keep fights even.",
+  "arena": {
+    "obstacles": [
+      {
+        "type": "wedge",
+        "corner": "bl",
+        "w": 170,
+        "h": 110
+      },
+      {
+        "type": "wedge",
+        "corner": "br",
+        "w": 170,
+        "h": 110
+      }
+    ]
+  },
+  "balance": {
+    "sword_power": 0.82
+  }
+}

@@ -1,0 +1,138 @@
+// Strict validation between any planner (Groq, n8n, a person) and the engine.
+//
+//   request JSON -> shape check -> type/range check -> scenario rules -> normalized plan
+//
+// Nothing that fails here ever reaches the physics engine. Every error names the
+// exact field, so a caller (n8n) can report it or retry the planner.
+'use strict';
+
+const crypto = require('crypto');
+const registry = require('./registry');
+
+const SEED_MAX = 4294967295;
+const SIZES = { '1080x1920': [1080, 1920], '720x1280': [720, 1280] };
+const REQUEST_KEYS = ['scenario', 'render', 'source', 'allow_duplicate'];
+const SCENARIO_KEYS = ['scenario_id', 'seed', 'duration', 'arena', 'parameters', 'fighters', 'title', 'description'];
+const RENDER_KEYS = ['size', 'fps', 'audio'];
+
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+
+function randomSeed() {
+  return crypto.randomInt(1, 2147483647); // app-generated seed (never spend LLM tokens on it)
+}
+
+function checkText(errors, path, v, max) {
+  if (typeof v !== 'string') return errors.push({ path, message: 'must be a string' });
+  const s = v.trim();
+  if (!s.length) errors.push({ path, message: 'must not be empty' });
+  if (s.length > max) errors.push({ path, message: `must be at most ${max} characters` });
+  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f<>]/.test(s)) errors.push({ path, message: 'contains control characters or angle brackets' });
+  if (/https?:\/\/|www\./i.test(s)) errors.push({ path, message: 'must not contain links' });
+}
+
+/**
+ * Validate the inner battle plan (what Groq produces / what goes under "scenario").
+ * @returns {{ok: boolean, errors: {path,message}[], plan?: object}}
+ */
+function validatePlan(input, { fillSeed = true, prefix = 'scenario' } = {}) {
+  const errors = [];
+  const err = (p, message) => errors.push({ path: p ? `${prefix}.${p}` : prefix, message });
+  if (!isObj(input)) return { ok: false, errors: [{ path: prefix, message: 'must be a JSON object' }] };
+
+  for (const k of Object.keys(input)) if (!SCENARIO_KEYS.includes(k)) err(k, `unsupported field "${k}"`);
+
+  const spec = typeof input.scenario_id === 'string' ? registry.getScenario(input.scenario_id) : null;
+  if (typeof input.scenario_id !== 'string') err('scenario_id', 'is required (string)');
+  else if (!spec) err('scenario_id', `unknown scenario "${input.scenario_id}"; available: ${registry.listScenarios().map((s) => s.scenario_id).join(', ')}`);
+  if (!spec) return { ok: false, errors };
+
+  const plan = { scenario_id: spec.scenario_id };
+
+  // fighters: optional, but if present must be exactly the registered pair.
+  if (input.fighters !== undefined) {
+    if (!Array.isArray(input.fighters) || input.fighters.some((f) => typeof f !== 'string')) err('fighters', 'must be an array of strings');
+    else {
+      for (const f of input.fighters) if (!spec.fighters.includes(f)) err('fighters', `unknown fighter "${f}" for ${spec.scenario_id}; allowed: ${spec.fighters.join(', ')}`);
+      if (input.fighters.length !== spec.fighters.length || new Set(input.fighters).size !== spec.fighters.length) err('fighters', `must be exactly ${JSON.stringify(spec.fighters)}`);
+    }
+  }
+  plan.fighters = spec.fighters.slice();
+
+  // seed
+  if (input.seed === undefined || input.seed === null) {
+    if (fillSeed) plan.seed = randomSeed(); else err('seed', 'is required');
+  } else if (!Number.isInteger(input.seed) || input.seed < spec.seed.min || input.seed > Math.min(spec.seed.max, SEED_MAX)) {
+    err('seed', `must be an integer in [${spec.seed.min}, ${spec.seed.max}] (got ${JSON.stringify(input.seed)})`);
+  } else plan.seed = input.seed;
+
+  // arena
+  if (input.arena === undefined) plan.arena = spec.default_arena;
+  else if (typeof input.arena !== 'string' || !spec.arenas.includes(input.arena)) err('arena', `unknown arena ${JSON.stringify(input.arena)}; allowed: ${spec.arenas.join(', ')}`);
+  else plan.arena = input.arena;
+
+  // duration
+  const D = spec.duration;
+  if (input.duration === undefined) plan.duration = D.default;
+  else if (!isNum(input.duration)) err('duration', 'must be a number (seconds)');
+  else if (input.duration < D.min || input.duration > D.max) err('duration', `must be between ${D.min} and ${D.max} s (got ${input.duration})`);
+  else plan.duration = Math.round(input.duration * 10) / 10;
+
+  // parameters
+  plan.parameters = {};
+  const params = input.parameters === undefined ? {} : input.parameters;
+  if (!isObj(params)) err('parameters', 'must be an object');
+  else {
+    for (const k of Object.keys(params)) {
+      if (!Object.prototype.hasOwnProperty.call(spec.parameters, k)) err(`parameters.${k}`, `unsupported parameter; allowed: ${Object.keys(spec.parameters).join(', ')}`);
+    }
+    for (const [k, p] of Object.entries(spec.parameters)) {
+      const v = Object.prototype.hasOwnProperty.call(params, k) ? params[k] : undefined;
+      if (v === undefined || v === null) { plan.parameters[k] = p.default; continue; }
+      if (!isNum(v)) { err(`parameters.${k}`, `must be a ${p.type}`); continue; }
+      if (p.type === 'integer' && !Number.isInteger(v)) { err(`parameters.${k}`, `must be an integer (got ${v})`); continue; }
+      if (v < p.min || v > p.max) { err(`parameters.${k}`, `must be between ${p.min} and ${p.max} (got ${v})`); continue; }
+      plan.parameters[k] = p.type === 'integer' ? v : Math.round(v * 10000) / 10000;
+    }
+  }
+
+  // optional human-facing text (never affects the simulation); null = not provided
+  if (input.title !== undefined && input.title !== null) { checkText(errors, `${prefix}.title`, input.title, 90); if (typeof input.title === 'string') plan.title = input.title.trim(); }
+  if (input.description !== undefined && input.description !== null) { checkText(errors, `${prefix}.description`, input.description, 1000); if (typeof input.description === 'string') plan.description = input.description.trim(); }
+
+  return errors.length ? { ok: false, errors } : { ok: true, errors: [], plan };
+}
+
+/** Validate a full POST /generate body: {scenario: {...}, render?: {...}, source?, allow_duplicate?}. */
+function validateRequest(body) {
+  const errors = [];
+  if (!isObj(body)) return { ok: false, errors: [{ path: '', message: 'request body must be a JSON object' }] };
+  for (const k of Object.keys(body)) if (!REQUEST_KEYS.includes(k)) errors.push({ path: k, message: `unsupported field "${k}"` });
+  if (body.scenario === undefined) errors.push({ path: 'scenario', message: 'is required' });
+  const p = body.scenario !== undefined ? validatePlan(body.scenario) : { ok: false, errors: [] };
+  errors.push(...p.errors);
+
+  const render = { size: '1080x1920', fps: 60, audio: true };
+  if (body.render !== undefined) {
+    if (!isObj(body.render)) errors.push({ path: 'render', message: 'must be an object' });
+    else {
+      for (const k of Object.keys(body.render)) if (!RENDER_KEYS.includes(k)) errors.push({ path: `render.${k}`, message: `unsupported field "${k}"` });
+      const r = body.render;
+      if (r.size !== undefined) { if (!SIZES[r.size]) errors.push({ path: 'render.size', message: `must be one of ${Object.keys(SIZES).join(', ')}` }); else render.size = r.size; }
+      if (r.fps !== undefined) { if (![30, 60].includes(r.fps)) errors.push({ path: 'render.fps', message: 'must be 30 or 60' }); else render.fps = r.fps; }
+      if (r.audio !== undefined) { if (typeof r.audio !== 'boolean') errors.push({ path: 'render.audio', message: 'must be true or false' }); else render.audio = r.audio; }
+    }
+  }
+  let source = 'manual';
+  if (body.source !== undefined) {
+    if (typeof body.source !== 'string' || !/^[\w.:\/@-]{1,64}$/.test(body.source)) errors.push({ path: 'source', message: 'must be a short identifier ([A-Za-z0-9_.:/@-], max 64)' });
+    else source = body.source;
+  }
+  if (body.allow_duplicate !== undefined && typeof body.allow_duplicate !== 'boolean') errors.push({ path: 'allow_duplicate', message: 'must be true or false' });
+
+  if (errors.length) return { ok: false, errors };
+  const [width, height] = SIZES[render.size];
+  return { ok: true, errors: [], plan: p.plan, render: Object.assign(render, { width, height }), source, allowDuplicate: body.allow_duplicate === true };
+}
+
+module.exports = { validatePlan, validateRequest, randomSeed, SIZES };

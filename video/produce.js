@@ -1,0 +1,105 @@
+// The one video pipeline, shared by the CLI (`node main.js generate`) and the
+// engine service (service/worker.js):
+//
+//   simulate (Node pre-pass) -> render (Playwright, N workers, piped to FFmpeg)
+//   -> soundtrack mux -> validate (ffprobe + decode + blank-frame checks)
+//
+// No network, no LLM: given {scenario, defs, seed} it is fully deterministic.
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+
+function headless(scenario, defs, seed, fps) {
+  const Matter = require('matter-js');
+  const { runHeadless } = require('../engine/battle');
+  const objects = require('../engine/objects');
+  const { LAYOUT } = require('../engine/layout');
+  return runHeadless({ Matter, scenario, defs, objects, layout: LAYOUT, seed, fps });
+}
+
+/** Browser copy of the simulation must agree with the Node pre-pass. Returns a problem string or null. */
+function divergence(sm, bs, totalFrames) {
+  if (!bs) return null;
+  if (bs.winner !== sm.winner || bs.frames + 1 < totalFrames - 1 || JSON.stringify(bs.combatants) !== JSON.stringify(sm.combatants)) {
+    return 'browser simulation diverged from the Node pre-pass\n' +
+      '  node:    ' + JSON.stringify({ frames: sm.frames, winner: sm.winner, c: sm.combatants }) + '\n' +
+      '  browser: ' + JSON.stringify({ frames: bs.frames, winner: bs.winner, c: bs.combatants });
+  }
+  return null;
+}
+
+/**
+ * @param {object} o
+ * @param {object} o.scenario, o.defs        resolved scenario + object data
+ * @param {number} o.seed, o.fps, o.width, o.height
+ * @param {string} o.out                     final .mp4 path (written only if validation passes)
+ * @param {boolean} [o.audio=true]
+ * @param {number} [o.workers]
+ * @param {object} [o.expect]                extra validate() expectations (minDuration, maxDuration)
+ * @param {function} [o.onPhase]             (phase, info) => void   simulating|simulated|rendering|encoding|validating
+ * @param {function} [o.onProgress]          (phase, fraction) => void
+ * @returns {Promise<{ok, battle, summary, totalFrames, validation, workers, divergence, out, invalidFile?}>}
+ */
+async function produceVideo(o) {
+  const ff = require('./ffmpeg');
+  ff.findFfmpeg(); // fail fast
+  ff.findFfprobe();
+  const phase = o.onPhase || (() => {});
+  const prog = o.onProgress || (() => {});
+  const { scenario, defs, seed, fps, width, height } = o;
+  const out = path.resolve(o.out);
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+
+  phase('simulating');
+  const battle = headless(scenario, defs, seed, fps);
+  const summary = battle.summary();
+  const totalFrames = summary.frames + 1; // frame 0 (intro) .. final frame
+  prog('simulating', 1);
+  phase('simulated', { summary, totalFrames });
+
+  const { captureVideo } = require('./capture');
+  const base = path.basename(out, '.mp4');
+  const tmpOut = path.join(path.dirname(out), `.${base}.partial.mp4`);
+  phase('rendering');
+  let cap;
+  try {
+    cap = await captureVideo({
+      scenario, defs, seed, fps, width, height, totalFrames, outFile: tmpOut,
+      workers: o.workers, crf: 18, preset: 'medium', onProgress: (f) => prog('rendering', f),
+    });
+  } catch (e) {
+    fs.rmSync(tmpOut, { force: true });
+    throw e;
+  }
+  const div = divergence(summary, cap.browserSummary, totalFrames);
+
+  phase('encoding');
+  let finalTmp = tmpOut;
+  if (o.audio !== false) {
+    // Event-synchronised soundtrack, placed by the exact frame of each combat event.
+    const audio = require('./audio');
+    const wav = path.join(path.dirname(out), `.${base}.wav`);
+    const withAudio = path.join(path.dirname(out), `.${base}.av.mp4`);
+    try {
+      audio.writeWav(wav, audio.synthesize(battle.state.events, { fps, duration: totalFrames / fps, seed, bannerDelay: 0.55 }));
+      ff.muxAudio(tmpOut, wav, withAudio);
+      fs.rmSync(tmpOut, { force: true });
+      finalTmp = withAudio;
+    } finally {
+      fs.rmSync(wav, { force: true });
+    }
+  }
+  prog('encoding', 1);
+
+  phase('validating');
+  const expect = Object.assign({ minDuration: 20, maxDuration: 65 }, o.expect || {});
+  const validation = ff.validate(finalTmp, { width, height, fps, minDuration: expect.minDuration, maxDuration: expect.maxDuration, frames: totalFrames, audio: finalTmp !== tmpOut });
+  prog('validating', 1);
+  const res = { battle, summary, totalFrames, validation, workers: cap.workers, divergence: div, out };
+  if (validation.problems.length) return Object.assign(res, { ok: false, invalidFile: finalTmp });
+  fs.renameSync(finalTmp, out);
+  return Object.assign(res, { ok: true });
+}
+
+module.exports = { produceVideo, headless, divergence };

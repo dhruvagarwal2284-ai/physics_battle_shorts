@@ -1,0 +1,108 @@
+#!/usr/bin/env node
+// Job worker: runs ONE generation job in its own process (spawned by the engine
+// service), so a crash, a hung browser or a heavy render never blocks the HTTP
+// server. Reads <jobDir>/battle.json, writes the artifacts next to it and reports
+// progress to the parent as JSON lines on stdout: {"type":"status"|"progress"|"log"|"done"|"error", ...}
+//
+// It can also be run by hand:   node service/worker.js <jobDir>
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+
+const jobDir = path.resolve(process.argv[2] || '');
+const send = (msg) => process.stdout.write(JSON.stringify(msg) + '\n');
+const logFile = path.join(jobDir, 'logs', 'job.log');
+const stamp = () => new Date().toISOString().replace('T', ' ').slice(0, 19);
+function log(message) {
+  fs.appendFileSync(logFile, `[${stamp()}] ${message}\n`);
+  send({ type: 'log', message });
+}
+const writeJson = (name, obj) => {
+  const f = path.join(jobDir, name), tmp = f + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n');
+  fs.renameSync(tmp, f);
+};
+
+async function main() {
+  fs.mkdirSync(path.join(jobDir, 'logs'), { recursive: true });
+  const job = JSON.parse(fs.readFileSync(path.join(jobDir, 'battle.json'), 'utf8'));
+  const { plan, render } = job;
+  const registry = require('./registry');
+  const { produceVideo } = require('../video/produce');
+  const { runQa } = require('./qa');
+  const { buildResult, buildMetadata, thumbnailTime } = require('./artifacts');
+
+  const { scenario, defs, spec, effective } = registry.resolve(plan);
+  const video = path.join(jobDir, 'video.mp4');
+  // Overall progress weights per phase.
+  const W = { simulating: [0, 5], rendering: [5, 88], encoding: [88, 92], validating: [92, 97] };
+  let lastPct = -1;
+  const t0 = Date.now();
+  log(`job started: ${plan.scenario_id} seed ${plan.seed} arena ${plan.arena} ${render.width}x${render.height}@${render.fps}`);
+
+  const r = await produceVideo({
+    scenario, defs, seed: plan.seed, fps: render.fps, width: render.width, height: render.height, out: video,
+    audio: render.audio,
+    expect: { minDuration: 1, maxDuration: 600 }, // hard duration limits are enforced by the QA gate
+    onPhase: (p, info) => {
+      if (p === 'simulated') {
+        const sm = info.summary;
+        log(`simulation complete: ${sm.winner ? sm.winner + ' wins' : 'draw'} (${sm.decision}) at ${(sm.koTime || sm.duration).toFixed(1)} s, ${info.totalFrames} frames`);
+        return;
+      }
+      send({ type: 'status', status: p });
+      log(p === 'simulating' ? 'simulation started' : p === 'rendering' ? 'rendering started' : p === 'encoding' ? 'rendering complete; encoding audio + mux' : 'encoding complete; validating');
+    },
+    onProgress: (p, f) => {
+      const [a, b] = W[p] || [0, 0];
+      const pct = Math.floor(a + (b - a) * f);
+      if (pct !== lastPct) { lastPct = pct; send({ type: 'progress', progress: pct }); }
+    },
+  });
+  if (r.divergence) log(`WARNING ${r.divergence}`);
+
+  // Thumbnail: the frame right after the biggest hit, from the finished video.
+  const thumb = path.join(jobDir, 'thumbnail.png');
+  let thumbOk = false;
+  if (fs.existsSync(r.ok ? video : (r.invalidFile || ''))) {
+    const ff = require('../video/ffmpeg');
+    const { spawnSync } = require('child_process');
+    const t = thumbnailTime(r.summary, r.battle.state.events, render.fps);
+    const s = spawnSync(ff.findFfmpeg(), ['-hide_banner', '-loglevel', 'error', '-y', '-ss', t.toFixed(3), '-i', r.ok ? video : r.invalidFile, '-frames:v', '1', '-update', '1', thumb], { encoding: 'utf8' });
+    thumbOk = s.status === 0 && fs.existsSync(thumb);
+    if (!thumbOk) log(`thumbnail failed: ${s.stderr}`);
+  }
+
+  const events = r.battle.state.events;
+  const result = buildResult({ plan, summary: r.summary, events, jobId: job.job_id, effective });
+  const qa = runQa({ plan, spec, summary: r.summary, events, validation: r.validation, render, totalFrames: r.totalFrames, divergence: r.divergence, fightStart: scenario.timing.intro });
+  if (!thumbOk) { qa.passed = false; qa.failed.push('thumbnail: could not be extracted'); qa.checks.push({ group: 'file', name: 'thumbnail', pass: false, detail: 'could not be extracted' }); }
+  result.qa = { passed: qa.passed, failed: qa.failed };
+  writeJson('result.json', result);
+  writeJson('qa.json', qa);
+  writeJson('events.json', events);
+  const metadata = buildMetadata({ plan, spec, result, jobId: job.job_id, createdAt: job.created_at });
+  writeJson('metadata.json', metadata);
+
+  const secs = ((Date.now() - t0) / 1000).toFixed(1);
+  if (!qa.passed) {
+    log(`QA FAILED: ${qa.failed.join(' | ')}`);
+    // Keep the failed video for inspection, but under a name nothing will pick up for upload.
+    if (fs.existsSync(video)) fs.renameSync(video, path.join(jobDir, 'rejected_video.mp4'));
+    if (r.invalidFile && fs.existsSync(r.invalidFile)) fs.renameSync(r.invalidFile, path.join(jobDir, 'rejected_video.mp4'));
+    send({ type: 'error', error: `QA failed: ${qa.failed.join('; ')}`, stage: 'qa', qa });
+    return 3;
+  }
+  log(`QA passed (${qa.checks.length} checks); job complete in ${secs} s`);
+  send({ type: 'done', result, seconds: +secs });
+  return 0;
+}
+
+main().then((code) => process.exit(code), (e) => {
+  try { log(`ERROR ${e && e.stack ? e.stack : e}`); } catch (_) { /* no job dir */ }
+  const msg = String(e && e.message ? e.message : e);
+  const stage = /ffmpeg|ffprobe/i.test(msg) ? 'encoding' : /playwright|chromium|browser/i.test(msg) ? 'rendering' : 'engine';
+  send({ type: 'error', error: msg.split('\n')[0].slice(0, 500), stage });
+  process.exit(1);
+});

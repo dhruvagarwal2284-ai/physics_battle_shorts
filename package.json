@@ -1,17 +1,26 @@
 {
   "name": "physics-battle-shorts",
-  "version": "0.1.0",
-  "description": "Generates vertical 2D physics-battle videos (Matter.js + Canvas + Playwright + FFmpeg).",
+  "version": "1.0.0",
+  "description": "Physics Battle Factory: deterministic 2D physics-battle Shorts engine (Matter.js + Canvas + Playwright + FFmpeg) with a local job API for Groq/n8n.",
   "main": "main.js",
   "private": true,
   "scripts": {
+    "engine": "node service/server.js",
+    "health": "node scripts/engine-cli.js health",
+    "test": "node --test --test-concurrency=1 tests/*.test.js",
     "generate": "node main.js generate --scenario sword_vs_bow",
-    "test": "node --test --test-concurrency=1 tests/*.test.js"
+    "generate:test": "node scripts/engine-cli.js generate:test",
+    "groq:test": "node integrations/groq/cli.js test",
+    "pipeline:test": "node integrations/groq/cli.js pipeline",
+    "validate": "node scripts/engine-cli.js validate"
   },
   "license": "UNLICENSED",
   "type": "commonjs",
   "dependencies": {
     "matter-js": "^0.20.0",
     "playwright": "^1.63.0"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }

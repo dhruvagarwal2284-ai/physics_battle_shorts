@@ -72,80 +72,61 @@ function describe(sm) {
 }
 
 async function cmdGenerate(opts) {
-  const id = opts.scenario;
-  if (!id || id === true) throw new UserError('Missing --scenario (see: node main.js list)');
-  const { scenario, defs } = loadScenario(id);
+  let id = opts.scenario, scenario, defs, seedDefault;
+  if (opts.plan && opts.plan !== true) {
+    // Headless from a JSON battle plan (the same format POST /generate accepts under "scenario").
+    const { validatePlan } = require('./service/validate');
+    const registry = require('./service/registry');
+    let raw;
+    try { raw = JSON.parse(fs.readFileSync(path.resolve(opts.plan), 'utf8')); } catch (e) { throw new UserError(`Could not read plan ${opts.plan}: ${e.message}`); }
+    const v = validatePlan(raw.plan && !raw.scenario_id ? raw.plan : raw.scenario && !raw.scenario_id ? raw.scenario : raw);
+    if (!v.ok) throw new UserError(`Invalid plan:\n${v.errors.map((e) => `  ${e.path}: ${e.message}`).join('\n')}`);
+    ({ scenario, defs } = registry.resolve(v.plan));
+    id = v.plan.scenario_id; seedDefault = v.plan.seed;
+  } else {
+    if (!id || id === true) throw new UserError('Missing --scenario (see: node main.js list)');
+    ({ scenario, defs } = loadScenario(id));
+    seedDefault = scenario.seed;
+  }
   const ff = require('./video/ffmpeg');
   ff.findFfmpeg(); // fail fast
   ff.findFfprobe();
-  const seed = parseIntOpt(opts.seed, 'seed', scenario.seed);
+  const seed = parseIntOpt(opts.seed, 'seed', seedDefault);
   const fps = parseIntOpt(opts.fps, 'fps', 60);
   const { width, height } = parseSize(opts.size);
   const out = path.resolve(opts.output && opts.output !== true ? opts.output : path.join(ROOT, 'output', `${id}.mp4`));
-  fs.mkdirSync(path.dirname(out), { recursive: true });
 
   console.log(`Scenario: ${scenario.name}   seed: ${seed}   ${width}x${height} @ ${fps}fps`);
   const t0 = Date.now();
-  const bar1 = progressBar('Simulating');
-  const battle = headless(scenario, defs, seed, fps);
-  bar1.update(1); bar1.done();
-  const sm = battle.summary();
-  const totalFrames = sm.frames + 1; // frame 0 (intro) .. final frame
-  console.log(`Result:   ${describe(sm)}`);
-
-  const { captureVideo } = require('./video/capture');
-  const bar2 = progressBar('Rendering');
-  const tmpOut = path.join(path.dirname(out), `.${path.basename(out, '.mp4')}.partial.mp4`);
-  let cap;
+  const { produceVideo } = require('./video/produce');
+  const bars = {};
+  const bar = (p) => bars[p] || (bars[p] = progressBar(p === 'simulating' ? 'Simulating' : p === 'rendering' ? 'Rendering' : 'Validating'));
+  let r;
   try {
-    cap = await captureVideo({
-      scenario, defs, seed, fps, width, height, totalFrames, outFile: tmpOut,
+    r = await produceVideo({
+      scenario, defs, seed, fps, width, height, out,
+      audio: !(opts.audio === 'off' || opts['no-audio'] === true),
       workers: opts.workers ? parseIntOpt(opts.workers, 'workers') : undefined,
-      crf: 18, preset: 'medium', onProgress: (f) => bar2.update(f),
+      onPhase: (p, info) => {
+        if (p === 'simulated') { bar('simulating').done(); console.log(`Result:   ${describe(info.summary)}`); }
+        if (p === 'encoding') bar('rendering').done();
+      },
+      onProgress: (p, f) => { if (p !== 'encoding') bar(p).update(f); },
     });
-  } catch (e) {
-    fs.rmSync(tmpOut, { force: true });
-    throw e;
   } finally {
-    bar2.done();
+    for (const b of Object.values(bars)) b.done();
   }
-  // The browser ran its own copy of the simulation: it must agree with Node.
-  const bs = cap.browserSummary;
-  if (bs && (bs.winner !== sm.winner || bs.frames + 1 < totalFrames - 1 || JSON.stringify(bs.combatants) !== JSON.stringify(sm.combatants))) {
-    console.warn('WARNING: browser simulation diverged from the Node pre-pass.');
-    console.warn('  node:    ' + JSON.stringify({ frames: sm.frames, winner: sm.winner, c: sm.combatants }));
-    console.warn('  browser: ' + JSON.stringify({ frames: bs.frames, winner: bs.winner, c: bs.combatants }));
-  }
-
-  const bar3 = progressBar('Validating');
-  let finalTmp = tmpOut;
-  if (opts.audio !== 'off' && opts['no-audio'] !== true) {
-    // Event-synchronised soundtrack, placed by the exact frame of each combat event.
-    const audio = require('./video/audio');
-    const wav = path.join(path.dirname(out), `.${path.basename(out, '.mp4')}.wav`);
-    const withAudio = path.join(path.dirname(out), `.${path.basename(out, '.mp4')}.av.mp4`);
-    try {
-      audio.writeWav(wav, audio.synthesize(battle.state.events, { fps, duration: totalFrames / fps, seed, bannerDelay: 0.55 }));
-      ff.muxAudio(tmpOut, wav, withAudio);
-      fs.rmSync(tmpOut, { force: true });
-      finalTmp = withAudio;
-    } finally {
-      fs.rmSync(wav, { force: true });
-    }
-  }
-  const v = ff.validate(finalTmp, { width, height, fps, minDuration: 20, maxDuration: 65, frames: totalFrames, audio: finalTmp !== tmpOut });
-  bar3.update(1); bar3.done();
-  if (v.problems.length) {
-    for (const p of v.problems) console.error(`ERROR: output check failed: ${p}`);
-    console.error(`(invalid output kept at ${finalTmp})`);
+  if (r.divergence) console.warn(`WARNING: ${r.divergence}`);
+  if (!r.ok) {
+    for (const p of r.validation.problems) console.error(`ERROR: output check failed: ${p}`);
+    console.error(`(invalid output kept at ${r.invalidFile})`);
     return 1;
   }
-  fs.renameSync(finalTmp, out);
-  const i = v.info;
+  const i = r.validation.info;
   console.log(`Video:    ${i.width}x${i.height}  ${i.fps}fps  ${i.codec}  ${i.duration.toFixed(2)}s  ${i.frames} frames` +
     (i.audio ? `  + ${i.audio.codec} audio` : ''));
   console.log(`Saved:    ${out}`);
-  console.log(`Complete. (${((Date.now() - t0) / 1000).toFixed(1)}s, ${cap.workers} render workers)`);
+  console.log(`Complete. (${((Date.now() - t0) / 1000).toFixed(1)}s, ${r.workers} render workers)`);
   return 0;
 }
 

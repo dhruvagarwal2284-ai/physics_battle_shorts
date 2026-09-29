@@ -1,0 +1,12 @@
+{
+  "arena_id": "center_block",
+  "name": "Center block",
+  "description": "Two corner ramps and one slightly tilted central ledge with a sloped underside. The ledge splits the arena, so the sword has to go over or round it.",
+  "arena": {
+    "obstacles": [
+      { "type": "wedge", "corner": "bl", "w": 170, "h": 110 },
+      { "type": "wedge", "corner": "br", "w": 170, "h": 110 },
+      { "type": "ledge", "x": 0.5, "y": 0.6, "w": 190, "h": 26, "angle": 0.12, "bevel": 11, "friction": 0.12, "restitution": 0.5, "keel": 40 }
+    ]
+  }
+}

@@ -1,0 +1,226 @@
+#!/usr/bin/env node
+// Physics Battle engine service: a small local HTTP API around the existing
+// engine. No framework: Node's built-in http module.
+//
+//   GET  /health                  engine alive? ffmpeg / physics / browser available?
+//   GET  /scenarios               registered scenarios + their allowed configuration
+//   GET  /objects                 registered fighters / projectiles
+//   GET  /arenas                  registered arenas
+//   GET  /schema/:scenario_id     JSON Schema of a battle plan for that scenario
+//   POST /generate                (token) validate -> create job -> return immediately
+//   GET  /jobs                    recent jobs
+//   GET  /jobs/:job_id            status + progress (+ paths when complete, error when failed)
+//   GET  /result/:job_id          result.json + metadata.json + qa.json of a complete job
+//   GET  /jobs/:job_id/video      the MP4 (only for complete, QA-passed jobs)
+//   GET  /jobs/:job_id/thumbnail  the PNG
+//   GET  /history                 recent completed plans (duplicate avoidance / planner context)
+//   POST /validate                (token) dry-run validation of a plan; nothing is generated
+'use strict';
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { config } = require('./config');
+const registry = require('./registry');
+const { validateRequest } = require('./validate');
+const { createJobStore, TERMINAL } = require('./jobs');
+const { planJsonSchema } = require('./schema');
+
+const VERSION = require('../package.json').version;
+const MAX_BODY = 64 * 1024;
+
+function createServer(opts = {}) {
+  const cfg = Object.assign(config(), opts);
+  const logFile = path.join(cfg.outputDir, 'engine.log');
+  fs.mkdirSync(cfg.outputDir, { recursive: true });
+  const log = (msg) => {
+    const line = `[${new Date().toISOString().replace('T', ' ').slice(0, 19)}] ${msg}`;
+    if (!cfg.quiet) console.log(line);
+    fs.appendFileSync(logFile, line + '\n');
+  };
+  const store = createJobStore({ outputDir: cfg.outputDir, log, jobTimeoutMs: cfg.jobTimeoutMs });
+
+  const rel = (p) => path.relative(cfg.root, p).split(path.sep).join('/');
+  function jobView(j) {
+    const v = { job_id: j.job_id, status: j.status, progress: j.progress, created_at: j.created_at, updated_at: j.updated_at,
+      scenario_id: j.plan.scenario_id, seed: j.plan.seed, arena: j.plan.arena };
+    if (j.status === 'complete') {
+      Object.assign(v, {
+        progress: 100,
+        video_path: rel(path.join(j.dir, 'video.mp4')),
+        thumbnail_path: rel(path.join(j.dir, 'thumbnail.png')),
+        metadata_path: rel(path.join(j.dir, 'metadata.json')),
+        result_path: rel(path.join(j.dir, 'result.json')),
+        battle_path: rel(path.join(j.dir, 'battle.json')),
+        video_abs_path: path.join(j.dir, 'video.mp4'),
+        qa_passed: true,
+        result: j.result,
+        render_seconds: j.seconds,
+      });
+    }
+    if (j.status === 'failed') Object.assign(v, { error: j.error, stage: j.stage || null, qa: j.qa || null, job_dir: rel(j.dir) });
+    return v;
+  }
+
+  // ---- helpers ----
+  function send(res, status, body, headers = {}) {
+    const data = JSON.stringify(body, null, 2);
+    res.writeHead(status, Object.assign({ 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': Buffer.byteLength(data), 'Cache-Control': 'no-store' }, headers));
+    res.end(data);
+  }
+  function sendFile(res, file, type) {
+    if (!fs.existsSync(file)) return send(res, 404, { error: 'file not found' });
+    const st = fs.statSync(file);
+    res.writeHead(200, { 'Content-Type': type, 'Content-Length': st.size, 'Content-Disposition': `inline; filename="${path.basename(file)}"` });
+    fs.createReadStream(file).pipe(res);
+  }
+  function readBody(req) {
+    return new Promise((resolve, reject) => {
+      let size = 0; const chunks = [];
+      req.on('data', (c) => { size += c.length; if (size > MAX_BODY) { reject(Object.assign(new Error('request body too large'), { status: 413 })); req.destroy(); } else chunks.push(c); });
+      req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+      req.on('error', reject);
+    });
+  }
+  function authorized(req) {
+    if (!cfg.apiKey) return { ok: false, status: 503, error: 'ENGINE_API_KEY is not configured on the engine; job creation is disabled' };
+    const h = req.headers.authorization || '';
+    const token = h.startsWith('Bearer ') ? h.slice(7).trim() : (req.headers['x-api-key'] || '').trim();
+    const a = Buffer.from(token), b = Buffer.from(cfg.apiKey);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return { ok: false, status: 401, error: 'missing or invalid API token (use "Authorization: Bearer <ENGINE_API_KEY>")' };
+    return { ok: true };
+  }
+
+  function health() {
+    const ff = require('../video/ffmpeg');
+    let ffmpeg = false, ffprobe = false, physics = false, browser = false;
+    try { ff.findFfmpeg(); ffmpeg = true; } catch (_) { /* reported below */ }
+    try { ff.findFfprobe(); ffprobe = true; } catch (_) { /* reported below */ }
+    try {
+      // A real 1-second headless simulation: proves Matter.js + the engine load and step.
+      const Matter = require('matter-js');
+      const { createBattle } = require('../engine/battle');
+      const objects = require('../engine/objects');
+      const { LAYOUT } = require('../engine/layout');
+      const { scenario, defs } = registry.resolve({ scenario_id: 'sword_vs_bow', seed: 1, arena: 'center_block', duration: 40, parameters: {} });
+      const b = createBattle({ Matter, scenario, defs, objects, layout: LAYOUT, seed: 1, fps: 60 });
+      for (let i = 0; i < 60; i++) b.step();
+      physics = b.state.frame === 60;
+    } catch (_) { physics = false; }
+    try { browser = fs.existsSync(require('playwright').chromium.executablePath()); } catch (_) { browser = false; }
+    const ok = ffmpeg && ffprobe && physics && browser;
+    return {
+      status: ok ? 'ok' : 'degraded', engine: 'physics-battle-factory', version: VERSION,
+      ffmpeg: ffmpeg && ffprobe, physics, browser,
+      auth_configured: !!cfg.apiKey,
+      scenarios: registry.listScenarios().map((s) => s.scenario_id),
+      jobs: store.stats(),
+      youtube_upload_enabled: cfg.youtubeUploadEnabled,
+      time: new Date().toISOString(),
+    };
+  }
+
+  async function handle(req, res) {
+    const url = new URL(req.url, 'http://localhost');
+    const p = url.pathname.replace(/\/+$/, '') || '/';
+    const m = req.method;
+    let mm;
+
+    if (m === 'GET' && (p === '/health' || p === '/')) { const h = health(); return send(res, h.status === 'ok' ? 200 : 503, h); }
+    if (m === 'GET' && p === '/scenarios') return send(res, 200, { scenarios: registry.listScenarios() });
+    if (m === 'GET' && p === '/objects') return send(res, 200, { objects: registry.listObjects() });
+    if (m === 'GET' && p === '/arenas') return send(res, 200, { arenas: registry.listArenas() });
+    if (m === 'GET' && (mm = /^\/schema\/([a-z0-9_]+)$/.exec(p))) {
+      const spec = registry.getScenario(mm[1]);
+      return spec ? send(res, 200, planJsonSchema(spec)) : send(res, 404, { error: `unknown scenario ${mm[1]}` });
+    }
+    if (m === 'GET' && p === '/history') {
+      const n = Math.min(200, Math.max(1, Number(url.searchParams.get('limit')) || 20));
+      return send(res, 200, store.recentCombos(n));
+    }
+    // Ready-made Groq request (prompt + strict JSON schema from the registry + recent
+    // history for variety) and an application-generated seed. The caller (n8n) sends
+    // `groq_request` to Groq with its OWN credential; the engine never needs the Groq key.
+    if (m === 'GET' && p === '/planner/groq-request') {
+      const { buildPlannerRequest } = require('../integrations/groq/planner');
+      const { randomSeed } = require('./validate');
+      const scenarioId = url.searchParams.get('scenario_id') || 'sword_vs_bow';
+      if (!registry.getScenario(scenarioId)) return send(res, 404, { error: `unknown scenario ${scenarioId}` });
+      const model = url.searchParams.get('model') || undefined;
+      if (model && !/^[\w.\/:-]{1,80}$/.test(model)) return send(res, 400, { error: 'invalid model name' });
+      const note = (url.searchParams.get('note') || '').slice(0, 300) || undefined;
+      const history = store.recentCombos(8).last;
+      let seed;
+      for (let i = 0; i < 20; i++) { seed = randomSeed(); if (!store.findDuplicate({ scenario_id: scenarioId, seed })) break; }
+      return send(res, 200, { scenario_id: scenarioId, seed, groq_request: buildPlannerRequest({ scenarioId, history, note, model }) });
+    }
+
+    if (m === 'POST' && (p === '/generate' || p === '/validate')) {
+      const auth = authorized(req);
+      if (!auth.ok) { log(`rejected ${p}: ${auth.error}`); return send(res, auth.status, { error: auth.error }); }
+      if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return send(res, 415, { error: 'Content-Type must be application/json' });
+      let body;
+      try { body = JSON.parse(await readBody(req)); } catch (e) { return send(res, e.status || 400, { error: e.status ? e.message : `invalid JSON: ${e.message}` }); }
+      const v = validateRequest(body);
+      if (!v.ok) { log(`validation failed: ${v.errors.map((e) => `${e.path}: ${e.message}`).join('; ')}`); return send(res, 422, { error: 'validation failed', details: v.errors }); }
+      if (p === '/validate') return send(res, 200, { valid: true, plan: v.plan, render: v.render });
+      const dup = store.findDuplicate(v.plan);
+      if (dup && !v.allowDuplicate) {
+        return send(res, 409, { error: `duplicate: ${v.plan.scenario_id} seed ${v.plan.seed} was already generated or is in progress`, existing_job_id: dup.job_id, existing_status: dup.status });
+      }
+      let job;
+      try { job = store.create({ plan: v.plan, render: v.render, source: v.source }); } catch (e) {
+        if (e.code === 'QUEUE_FULL') return send(res, 429, { error: e.message });
+        throw e;
+      }
+      return send(res, 202, { job_id: job.job_id, status: job.status, seed: job.plan.seed, plan: job.plan, status_url: `/jobs/${job.job_id}` }, { Location: `/jobs/${job.job_id}` });
+    }
+
+    if (m === 'GET' && p === '/jobs') {
+      const n = Math.min(200, Math.max(1, Number(url.searchParams.get('limit')) || 20));
+      return send(res, 200, { jobs: store.list().slice(-n).reverse().map(jobView), stats: store.stats() });
+    }
+    if (m === 'GET' && (mm = /^\/jobs\/([A-Za-z0-9_]+)$/.exec(p))) {
+      const j = store.get(mm[1]);
+      return j ? send(res, 200, jobView(j)) : send(res, 404, { error: `unknown job ${mm[1]}` });
+    }
+    if (m === 'GET' && (mm = /^\/jobs\/([A-Za-z0-9_]+)\/(video|thumbnail)$/.exec(p))) {
+      const j = store.get(mm[1]);
+      if (!j) return send(res, 404, { error: `unknown job ${mm[1]}` });
+      if (j.status !== 'complete') return send(res, 409, { error: `job is ${j.status}; files are only served for complete, QA-passed jobs` });
+      return mm[2] === 'video' ? sendFile(res, path.join(j.dir, 'video.mp4'), 'video/mp4') : sendFile(res, path.join(j.dir, 'thumbnail.png'), 'image/png');
+    }
+    if (m === 'GET' && (mm = /^\/result\/([A-Za-z0-9_]+)$/.exec(p))) {
+      const j = store.get(mm[1]);
+      if (!j) return send(res, 404, { error: `unknown job ${mm[1]}` });
+      if (!TERMINAL.has(j.status)) return send(res, 409, { error: `job is still ${j.status}`, status: j.status, progress: j.progress });
+      const read = (f) => { try { return JSON.parse(fs.readFileSync(path.join(j.dir, f), 'utf8')); } catch (_) { return null; } };
+      return send(res, 200, { job_id: j.job_id, status: j.status, error: j.error || null, result: read('result.json'), metadata: j.status === 'complete' ? read('metadata.json') : null, qa: read('qa.json'), battle: read('battle.json') });
+    }
+    return send(res, 404, { error: `no route ${m} ${p}` });
+  }
+
+  const server = http.createServer((req, res) => {
+    handle(req, res).catch((e) => {
+      log(`ERROR ${req.method} ${req.url}: ${e.stack || e}`);
+      if (!res.headersSent) send(res, 500, { error: 'internal error', detail: String(e.message || e) });
+      else res.destroy();
+    });
+  });
+  return { server, store, cfg, log };
+}
+
+if (require.main === module) {
+  const { server, cfg, log } = createServer();
+  server.listen(cfg.port, cfg.host, () => {
+    log(`physics-battle-factory engine v${VERSION} listening on http://${cfg.host}:${cfg.port}`);
+    log(`output: ${cfg.outputDir}`);
+    if (!cfg.apiKey) log('WARNING: ENGINE_API_KEY is not set — POST /generate will refuse all requests until it is configured (.env or environment).');
+  });
+  const stop = () => { log('shutting down'); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 2000).unref(); };
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+}
+
+module.exports = { createServer };
