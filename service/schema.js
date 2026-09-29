@@ -25,6 +25,18 @@ function planJsonSchema(spec, o = {}) {
     parameters: { type: 'object', properties: params, required: Object.keys(params), additionalProperties: false },
     title: { type: ['string', 'null'], description: 'Optional short neutral video title suggestion (max 90 chars). Must not claim or hint at the winner. null to use the default.' },
   };
+  // Abilities: per fighter slot, an array whose items are an enum of the registered,
+  // weapon-compatible ids (so structured output cannot produce an unknown ability).
+  const opts = registry.abilityOptions(spec), max = registry.maxAbilities(spec);
+  const abProps = {};
+  for (const slot of ['fighter_a', 'fighter_b']) {
+    const weapon = spec.fighters[slot === 'fighter_a' ? 0 : 1];
+    abProps[slot] = opts[slot].length
+      ? { type: 'array', items: { type: 'string', enum: opts[slot] }, maxItems: max, description: `Abilities for ${weapon} (0-${max}, no duplicates).` }
+      : { type: 'array', items: { type: 'string', enum: ['none'] }, maxItems: 0, description: `${weapon} has no registered abilities: empty array.` };
+  }
+  props.abilities = { type: 'object', properties: abProps, required: ['fighter_a', 'fighter_b'], additionalProperties: false,
+    description: `fighter_a = ${spec.fighters[0]}, fighter_b = ${spec.fighters[1]}. Registered abilities only.` };
   if (!o.forLlm) {
     props.seed = { type: 'integer', minimum: spec.seed.min, maximum: spec.seed.max, description: spec.seed.description };
     props.fighters = { type: 'array', items: { type: 'string', enum: spec.fighters }, minItems: spec.fighters.length, maxItems: spec.fighters.length };

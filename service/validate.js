@@ -12,7 +12,7 @@ const registry = require('./registry');
 const SEED_MAX = 4294967295;
 const SIZES = { '1080x1920': [1080, 1920], '720x1280': [720, 1280] };
 const REQUEST_KEYS = ['scenario', 'render', 'source', 'allow_duplicate'];
-const SCENARIO_KEYS = ['scenario_id', 'seed', 'duration', 'arena', 'parameters', 'fighters', 'title', 'description'];
+const SCENARIO_KEYS = ['scenario_id', 'seed', 'duration', 'arena', 'parameters', 'fighters', 'fighter_a', 'fighter_b', 'abilities', 'title', 'description'];
 const RENDER_KEYS = ['size', 'fps', 'audio'];
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -58,6 +58,35 @@ function validatePlan(input, { fillSeed = true, prefix = 'scenario' } = {}) {
     }
   }
   plan.fighters = spec.fighters.slice();
+  // fighter_a / fighter_b: optional explicit names; must match the scenario's fixed pairing.
+  for (const [k, i] of [['fighter_a', 0], ['fighter_b', 1]]) {
+    if (input[k] === undefined) continue;
+    if (input[k] !== spec.fighters[i]) err(k, `must be "${spec.fighters[i]}" for ${spec.scenario_id} (got ${JSON.stringify(input[k])})`);
+  }
+
+  // abilities: { fighter_a: [ids], fighter_b: [ids] }, each id registered AND allowed for that weapon.
+  plan.abilities = { fighter_a: [], fighter_b: [] };
+  if (input.abilities !== undefined && input.abilities !== null) {
+    const opts = registry.abilityOptions(spec), max = registry.maxAbilities(spec);
+    if (!isObj(input.abilities)) err('abilities', 'must be an object {fighter_a: [...], fighter_b: [...]}');
+    else {
+      for (const k of Object.keys(input.abilities)) if (!['fighter_a', 'fighter_b'].includes(k)) err(`abilities.${k}`, 'unsupported key; use fighter_a / fighter_b');
+      for (const slot of ['fighter_a', 'fighter_b']) {
+        const ids = input.abilities[slot];
+        if (ids === undefined || ids === null) continue;
+        if (!Array.isArray(ids) || ids.some((x) => typeof x !== 'string')) { err(`abilities.${slot}`, 'must be an array of ability ids'); continue; }
+        if (ids.length > max) err(`abilities.${slot}`, `at most ${max} abilities per fighter`);
+        if (new Set(ids).size !== ids.length) err(`abilities.${slot}`, 'duplicate ability');
+        const weapon = spec.fighters[slot === 'fighter_a' ? 0 : 1];
+        for (const id of ids) {
+          const a = registry.getAbility(id);
+          if (!a) err(`abilities.${slot}`, `unknown ability "${id}"; registered for ${weapon}: ${opts[slot].join(', ') || 'none'}`);
+          else if (!a.allowed_weapons.includes(weapon)) err(`abilities.${slot}`, `ability "${id}" is not allowed for ${weapon} (allowed weapons: ${a.allowed_weapons.join(', ')})`);
+        }
+        if (ids.length <= max) plan.abilities[slot] = ids.slice();
+      }
+    }
+  }
 
   // seed
   if (input.seed === undefined || input.seed === null) {

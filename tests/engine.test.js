@@ -45,7 +45,7 @@ test('combatants are dynamic compound Matter bodies with the declared parts', ()
 test('gravity pulls bodies down through the physics engine', () => {
   const b = mk(1);
   assert.ok(b.state.engine.gravity.y > 0);
-  stepN(b, Math.round(scenario.timing.intro * 60) + 1); // launch
+  stepN(b, b.state.countdown.releaseFrame + 1); // launch (after the countdown)
   const sword = b.state.combatants[0].body;
   const vy0 = b.velOf(sword).y;
   stepN(b, 6);
@@ -65,7 +65,7 @@ test('bodies rotate (angular velocity) during the fight', () => {
 
 test('bow fires individual arrow bodies with velocity; they are Matter bodies affected by gravity', () => {
   const b = mk(3);
-  stepN(b, Math.round((scenario.timing.fireStart + 2) * 60));
+  stepN(b, b.state.countdown.preFrames + Math.round((scenario.timing.fireStart + 2) * 60));
   const bow = b.state.combatants[1];
   assert.ok(bow.arrowsFired >= 1);
   const flying = b.state.projectiles.filter((p) => p.state === 'flying');
@@ -279,7 +279,7 @@ test('damage follows the physics of the impact (faster/direct = more)', () => {
 // Uncertainty / fairness (this pass): outcomes come from mechanics, not rubber-banding.
 // ---------------------------------------------------------------------------
 const { battleReport, aggregate } = require('../engine/report');
-const reportFor = (seed) => { const b = run(seed); return battleReport(b.summary(), b.state.events, { fightStart: scenario.timing.intro }); };
+const reportFor = (seed) => { const b = run(seed); return battleReport(b.summary(), b.state.events, { fightStart: b.state.fightStart }); };
 
 test('no rubber-banding: damage scaling is identical for both fighters and ignores who is ahead', () => {
   const b = run(scenario.seed);
@@ -288,7 +288,7 @@ test('no rubber-banding: damage scaling is identical for both fighters and ignor
   let total = 0;
   for (const e of hits) {
     const H = scenario.heat;
-    const expected = Math.min(H.max, 1 + H.perHit * total + (H.perSecond ? H.perSecond * Math.max(0, e.t - (H.from || 0)) : 0));
+    const expected = Math.min(H.max, 1 + H.perHit * total + (H.perSecond ? H.perSecond * Math.max(0, (e.frame - b.state.countdown.preFrames) / 60 - (H.from || 0)) : 0));
     const base = e.source === 'melee' ? defs.sword.weapon.basePower : defs.bow.weapon.damage;
     const raw = base * e.factor * e.angleFactor * expected * (e.crit ? scenario.damageModel.critMultiplier : 1);
     const want = Math.min(scenario.damageModel.maxDamage, Math.max(scenario.damageModel.minDamage, Math.round(raw)));
@@ -313,7 +313,7 @@ test('both fighters are viable and outcomes stay uncertain across seeds', () => 
 
 test('battle report has the development metrics and near misses come from real trajectories', () => {
   const b = run(scenario.seed);
-  const r = battleReport(b.summary(), b.state.events, { fightStart: scenario.timing.intro });
+  const r = battleReport(b.summary(), b.state.events, { fightStart: b.state.fightStart });
   for (const k of ['winner', 'duration', 'hits', 'damage_by', 'remaining_hp', 'largest_hit', 'critical_hits', 'near_misses', 'projectiles', 'major_events', 'lead_changes', 'decided_at'])
     assert.ok(k in r, k);
   const near = b.state.events.filter((e) => e.type === 'NEAR_MISS');

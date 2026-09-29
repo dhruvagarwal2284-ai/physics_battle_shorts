@@ -28,9 +28,28 @@ function buildResult({ plan, summary, events, jobId, effective }) {
     damage_by: Object.fromEntries(summary.combatants.map((c) => [c.name, c.damageDealt])),
     deflects: events.filter((e) => e.type === 'DEFLECT' || e.type === 'BLOCK').length,
     parameters: plan.parameters,
+    ability_loadout: plan.abilities,
     effective_parameters: effective || plan.parameters,
   });
   if (by('sword').escapes != null) out.sword_escapes = by('sword').escapes;
+  // Ability metrics (only when abilities were configured): counted from the simulation's events.
+  if (summary.abilities) {
+    out.ability_stats = summary.abilities;
+    out.ability_events = events.filter((e) => /^ABILITY_(TRIGGERED|HIT)$/.test(e.type)).length;
+    // Per fighter: assigned kit, activations, and how each activation ended
+    // (an activation is a hit if any of its effects connected, else a miss).
+    const per = {};
+    for (const c of summary.combatants) per[c.name] = { assigned: [], used: 0, hits: 0, misses: 0 };
+    for (const s of summary.abilities) per[s.owner].assigned.push(s.ability);
+    const ended = events.filter((e) => e.type === 'ABILITY_EXPIRED');
+    for (const e of events.filter((x) => x.type === 'ABILITY_TRIGGERED')) {
+      const p = per[e.by];
+      p.used += 1;
+      const end = ended.find((x) => x.uid === e.uid);
+      if (end) { if (end.hit) p.hits += 1; else p.misses += 1; }
+    }
+    out.abilities = per;
+  }
   return out;
 }
 
@@ -57,7 +76,7 @@ function buildMetadata({ plan, spec, result, jobId, createdAt }) {
     privacy_status: 'private', // uploads always start private; publishing is a manual decision
     made_for_kids: false,
     planner_title: plan.title || null, // optional suggestion from the planner; not used automatically
-    reproduce: { scenario_id: plan.scenario_id, seed: plan.seed, arena: plan.arena, duration: plan.duration, parameters: plan.parameters },
+    reproduce: { scenario_id: plan.scenario_id, seed: plan.seed, arena: plan.arena, duration: plan.duration, parameters: plan.parameters, abilities: plan.abilities },
     created_at: createdAt,
     result_summary_private: { winner: result.winner, decision: result.decision }, // for the operator; not part of the public text
   };

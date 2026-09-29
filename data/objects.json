@@ -57,10 +57,6 @@
       "recoverAfterHit": 1.2,
       "recoverOnHeavy": 0.6
     },
-    "stat": {
-      "label": "Damage",
-      "key": "currentPower"
-    },
     "deflectSpeed": 520,
     "nav": {
       "spinDelay": 0.07,

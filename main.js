@@ -151,7 +151,7 @@ function cmdReport(opts) {
   const seeds = opts.seed ? [parseIntOpt(opts.seed, 'seed')] : Array.from({ length: count }, (_, i) => from + i);
   const reports = seeds.map((seed) => {
     const b = headless(scenario, defs, seed, fps);
-    return battleReport(b.summary(), b.state.events, { fightStart: scenario.timing.intro });
+    return battleReport(b.summary(), b.state.events, { fightStart: b.state.fightStart });
   });
   if (opts.json) { console.log(JSON.stringify({ reports, aggregate: aggregate(reports) }, null, 2)); return 0; }
   for (const r of reports) console.log(formatRow(r));

@@ -25,6 +25,15 @@
     LOW_HEALTH: 'LOW_HEALTH',     // fighter drops below the low-health threshold
     DEFEATED: 'DEFEATED',         // fighter reaches 0 HP
     TIME_UP: 'TIME_UP',           // time limit reached, decision on HP
+    COUNTDOWN: 'COUNTDOWN',       // pre-battle countdown stage ("3", "2", "1", "FIGHT!"); only if configured
+    // Ability system (engine/abilities.js). Only emitted when abilities are configured.
+    ABILITY_READY: 'ABILITY_READY',         // cooldown finished
+    ABILITY_WINDUP: 'ABILITY_WINDUP',       // committed: short visible wind-up (telegraph) before the effect
+    ABILITY_TRIGGERED: 'ABILITY_TRIGGERED', // ability activated (its effects start now)
+    ABILITY_HIT: 'ABILITY_HIT',             // an ability effect connected with the enemy (impulse, zone, damage, pierce, reflect...)
+    ABILITY_MISSED: 'ABILITY_MISSED',       // an activation ended without connecting
+    ABILITY_EXPIRED: 'ABILITY_EXPIRED',     // an activation's duration / effects ended
+    ABILITY_COOLDOWN: 'ABILITY_COOLDOWN',   // its trigger fired but it was still cooling down (suppressed)
   });
 
   const DAMAGE_EVENTS = [EV.HIT, EV.CRITICAL_HIT];

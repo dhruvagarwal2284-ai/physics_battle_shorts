@@ -52,7 +52,7 @@ function createJobStore({ outputDir, log = () => {}, maxQueue = 20, jobTimeoutMs
 
   /** Exact duplicate = same scenario + seed + arena + parameters that previously completed or is in flight. */
   function planKey(plan) {
-    return crypto.createHash('sha1').update(JSON.stringify([plan.scenario_id, plan.seed, plan.arena, plan.duration, plan.parameters])).digest('hex').slice(0, 16);
+    return crypto.createHash('sha1').update(JSON.stringify([plan.scenario_id, plan.seed, plan.arena, plan.duration, plan.parameters, plan.abilities || null])).digest('hex').slice(0, 16);
   }
   function findDuplicate(plan) {
     for (const j of jobs.values()) {
@@ -65,7 +65,7 @@ function createJobStore({ outputDir, log = () => {}, maxQueue = 20, jobTimeoutMs
     const recent = readHistory().filter((h) => h.event === 'completed').slice(-n);
     const counts = {};
     for (const h of recent) { const k = `${h.scenario_id}/${h.arena}`; counts[k] = (counts[k] || 0) + 1; }
-    return { last: recent.map((h) => ({ job_id: h.job_id, scenario_id: h.scenario_id, arena: h.arena, seed: h.seed, winner: h.winner, parameters: h.parameters })), counts };
+    return { last: recent.map((h) => ({ job_id: h.job_id, scenario_id: h.scenario_id, arena: h.arena, seed: h.seed, winner: h.winner, parameters: h.parameters, abilities: h.abilities })), counts };
   }
 
   // ---- ids / folders ----
@@ -89,7 +89,7 @@ function createJobStore({ outputDir, log = () => {}, maxQueue = 20, jobTimeoutMs
     fs.appendFileSync(path.join(dir, 'logs', 'job.log'), `[${created_at.replace('T', ' ').slice(0, 19)}] job created (source: ${source})\n`);
     jobs.set(job_id, job);
     queue.push(job_id);
-    appendHistory({ event: 'accepted', at: created_at, job_id, scenario_id: plan.scenario_id, seed: plan.seed, arena: plan.arena, duration: plan.duration, parameters: plan.parameters, source, plan_key: job.plan_key });
+    appendHistory({ event: 'accepted', at: created_at, job_id, scenario_id: plan.scenario_id, seed: plan.seed, arena: plan.arena, duration: plan.duration, parameters: plan.parameters, abilities: plan.abilities, source, plan_key: job.plan_key });
     saveIndex();
     log(`${job_id} created (${plan.scenario_id} seed ${plan.seed}, ${render.size}, source ${source})`);
     setImmediate(pump);
@@ -103,7 +103,7 @@ function createJobStore({ outputDir, log = () => {}, maxQueue = 20, jobTimeoutMs
 
   function finish(job, ok, extra) {
     update(job, Object.assign({ status: ok ? 'complete' : 'failed', progress: ok ? 100 : job.progress, finished_at: new Date().toISOString() }, extra));
-    appendHistory(Object.assign({ event: ok ? 'completed' : 'failed', at: job.finished_at, job_id: job.job_id, scenario_id: job.plan.scenario_id, seed: job.plan.seed, arena: job.plan.arena, parameters: job.plan.parameters, plan_key: job.plan_key },
+    appendHistory(Object.assign({ event: ok ? 'completed' : 'failed', at: job.finished_at, job_id: job.job_id, scenario_id: job.plan.scenario_id, seed: job.plan.seed, arena: job.plan.arena, parameters: job.plan.parameters, abilities: job.plan.abilities, plan_key: job.plan_key },
       ok ? { winner: job.result.winner, decision: job.result.decision, duration: job.result.duration, video: path.join(job.dir, 'video.mp4') } : { error: job.error, stage: job.stage }));
     log(`${job.job_id} ${ok ? 'complete' : 'FAILED: ' + job.error}`);
     running = null;

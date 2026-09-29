@@ -27,7 +27,16 @@ function load() {
   for (const f of listJson(path.join(REG_DIR, 'scenarios'))) { const s = readJson(f); scenarios[s.scenario_id] = s; }
   for (const f of listJson(path.join(REG_DIR, 'arenas'))) { const a = readJson(f); arenas[a.arena_id] = a; }
   const defs = readJson(path.join(ROOT, 'data', 'objects.json'));
-  cache = { scenarios, arenas, defs };
+  // Ability registry: every definition must pass the engine's own validator.
+  const { validateDef } = require('../engine/abilities');
+  const abilities = {};
+  const abFile = path.join(ROOT, 'data', 'abilities.json');
+  for (const a of fs.existsSync(abFile) ? readJson(abFile).abilities : []) {
+    const errs = validateDef(a);
+    if (errs.length) throw new Error(`data/abilities.json: ${errs.join('; ')}`);
+    abilities[a.id] = a;
+  }
+  cache = { scenarios, arenas, defs, abilities };
   return cache;
 }
 function reload() { cache = null; return load(); }
@@ -52,9 +61,39 @@ function listScenarios() {
   return Object.values(load().scenarios).map((s) => ({
     scenario_id: s.scenario_id, name: s.name, fighters: s.fighters, arenas: s.arenas,
     duration: s.duration, seed: s.seed, parameters: s.parameters,
+    abilities: abilityOptions(s),
+    max_abilities_per_fighter: maxAbilities(s),
   }));
 }
 function getScenario(id) { return load().scenarios[id] || null; }
+
+// ---------------------------------------------------------------- abilities
+const { CAPS: ABILITY_CAPS } = require('../engine/abilities');
+const maxAbilities = (spec) => Math.min(ABILITY_CAPS.per_fighter_max, spec.max_abilities_per_fighter != null ? spec.max_abilities_per_fighter : 2);
+const fighterSlots = (spec) => ({ fighter_a: spec.fighters[0], fighter_b: spec.fighters[1] });
+
+/** Ability ids each fighter slot of a scenario may use (registered AND compatible with that weapon). */
+function abilityOptions(spec) {
+  const all = Object.values(load().abilities);
+  const out = {};
+  for (const [slot, weapon] of Object.entries(fighterSlots(spec))) out[slot] = all.filter((a) => a.allowed_weapons.includes(weapon)).map((a) => a.id);
+  return out;
+}
+
+/** Public listing: the whole registry, with compatibility and whether each is usable today. */
+function listAbilities() {
+  const { abilities, scenarios } = load();
+  const fighters = new Set(Object.values(scenarios).flatMap((s) => s.fighters));
+  return Object.values(abilities).map((a) => ({
+    ability_id: a.id, display_name: a.display_name, description: a.description,
+    allowed_weapons: a.allowed_weapons,
+    available: a.allowed_weapons.some((w) => fighters.has(w)), // false = weapon not registered yet
+    trigger: a.trigger.type, cooldown: a.cooldown, duration: a.duration, charges: a.charges != null ? a.charges : null,
+    rarity: a.rarity, limits: a.limits,
+    components: [...a.physical_effects, ...a.damage_effects].map((f) => f.component),
+  }));
+}
+function getAbility(id) { return load().abilities[id] || null; }
 
 /** Set `obj.a.b.c = v` for path "a.b.c", creating objects on the way. */
 function setPath(obj, dotted, v) {
@@ -100,7 +139,12 @@ function resolve(req) {
     const target = p.maps_to.startsWith('overrides.') ? scenario.overrides : scenario;
     setPath(target, p.maps_to.replace(/^overrides\./, ''), v);
   }
+  // Abilities: resolved to full registered definitions per side (left = fighter_a).
+  const ab = req.abilities || {};
+  const pick = (ids) => (ids || []).map((id) => JSON.parse(JSON.stringify(load().abilities[id])));
+  scenario.abilities = { left: pick(ab.fighter_a), right: pick(ab.fighter_b) };
+  if (!scenario.abilities.left.length && !scenario.abilities.right.length) delete scenario.abilities;
   return { scenario, defs, spec, effective };
 }
 
-module.exports = { REG_DIR, load, reload, listObjects, listArenas, listScenarios, getScenario, resolve };
+module.exports = { REG_DIR, load, reload, listObjects, listArenas, listScenarios, getScenario, listAbilities, getAbility, abilityOptions, maxAbilities, resolve };

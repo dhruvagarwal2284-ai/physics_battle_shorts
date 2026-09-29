@@ -1,0 +1,385 @@
+{
+  "_comment": "Registered fantasy abilities. Engine: engine/abilities.js (generic components only). Every numeric effect value must stay inside the ability's `limits`, which must stay inside the engine CAPS. Weapons listed in allowed_weapons that are not yet registered fighters (hammer, shield) make the ability visible in the registry but not selectable until that fighter exists.",
+  "abilities": [
+    {
+      "id": "flame_slash",
+      "display_name": "Flame Slash",
+      "description": "At close range the blade releases a burst of flame: a radial shockwave that shoves the enemy (and enemy arrows) away and upward, leaving a short-lived fire zone whose hot updraft lifts bodies and arrows passing through it and burns fighters that enter it.",
+      "allowed_weapons": [
+        "sword"
+      ],
+      "trigger": {
+        "type": "ON_COOLDOWN_READY",
+        "conditions": {
+          "max_distance": 340,
+          "not_stunned": true
+        },
+        "delay_jitter": 0.4
+      },
+      "cooldown": 8,
+      "initial_cooldown": 5,
+      "duration": 1.6,
+      "windup": 0.3,
+      "charges": null,
+      "physical_effects": [
+        {
+          "component": "radial_impulse",
+          "origin": "strike_point",
+          "radius": 260,
+          "speed": 620,
+          "up_bias": 0.35,
+          "affects": [
+            "enemy",
+            "enemy_projectiles"
+          ],
+          "projectile_scale": 1.2,
+          "falloff_min": 0.55
+        },
+        {
+          "component": "area_hazard",
+          "id": "fire",
+          "origin": "strike_point",
+          "radius": 150,
+          "duration": 1.6,
+          "lift": 1250,
+          "drag": 1.2,
+          "affects": [
+            "enemy",
+            "projectiles"
+          ]
+        }
+      ],
+      "damage_effects": [
+        {
+          "component": "damage_over_time",
+          "zone": "fire",
+          "amount": 2,
+          "ticks": 3,
+          "interval": 0.4,
+          "via": "burn"
+        }
+      ],
+      "visual_effect": {
+        "kind": "zone",
+        "color": "#ff8a3d",
+        "color2": "#ffd166",
+        "burst": 10
+      },
+      "audio_effect": {
+        "on_trigger": "flame",
+        "on_hit": "sizzle"
+      },
+      "ui": {
+        "short": "FLAME",
+        "icon": "flame",
+        "telegraph": "gather"
+      },
+      "rarity": "uncommon",
+      "limits": {
+        "max_speed": 700,
+        "max_radius": 260,
+        "max_damage": 6,
+        "max_instances": 1
+      }
+    },
+    {
+      "id": "lunge",
+      "display_name": "Lunge",
+      "description": "From mid range the sword dashes straight at where the bow is going: one strong velocity impulse, briefly reduced gravity so the dash flies flat, and its normal hop is held until the dash is over. Any damage comes from the physical impact.",
+      "allowed_weapons": [
+        "sword"
+      ],
+      "trigger": {
+        "type": "ON_COOLDOWN_READY",
+        "conditions": {
+          "min_distance": 520,
+          "max_distance": 900,
+          "not_stunned": true
+        },
+        "delay_jitter": 0.6
+      },
+      "cooldown": 12,
+      "initial_cooldown": 8,
+      "duration": 0.7,
+      "windup": 0.25,
+      "charges": null,
+      "counts_owner_strikes": true,
+      "physical_effects": [
+        {
+          "component": "impulse",
+          "target": "self",
+          "direction": "lead_enemy",
+          "speed": 1150,
+          "keep": 0.3,
+          "spin": 7,
+          "gravity_comp": 0.35
+        },
+        {
+          "component": "status",
+          "kind": "gravity_scale",
+          "target": "self",
+          "value": 0.35,
+          "duration": 0.6
+        },
+        {
+          "component": "status",
+          "kind": "action_lock",
+          "target": "self",
+          "duration": 0.5
+        }
+      ],
+      "damage_effects": [],
+      "visual_effect": {
+        "kind": "trail",
+        "color": "#e8615a",
+        "color2": "#f2f2f0",
+        "burst": 6
+      },
+      "audio_effect": {
+        "on_trigger": "dash"
+      },
+      "ui": {
+        "short": "LUNGE",
+        "icon": "dash",
+        "telegraph": "aim"
+      },
+      "rarity": "common",
+      "limits": {
+        "max_speed": 1200,
+        "max_radius": 0,
+        "max_damage": 0,
+        "max_instances": 1
+      }
+    },
+    {
+      "id": "arcane_volley",
+      "display_name": "Arcane Volley",
+      "description": "The bow looses three arcane bolts: real projectile bodies that barely fall and steer toward the sword with a limited turning force, so they curve, can be dodged, and hit with extra knockback but low damage.",
+      "allowed_weapons": [
+        "bow"
+      ],
+      "trigger": {
+        "type": "ON_COOLDOWN_READY",
+        "conditions": {
+          "min_distance": 350,
+          "not_stunned": true
+        },
+        "delay_jitter": 0.8
+      },
+      "cooldown": 10,
+      "initial_cooldown": 7,
+      "duration": 2.5,
+      "windup": 0.3,
+      "charges": null,
+      "physical_effects": [
+        {
+          "component": "projectile_spawn",
+          "origin": "muzzle",
+          "count": 3,
+          "speed": 1050,
+          "spread": 0.26,
+          "mods": {
+            "homing": 800,
+            "gravity_scale": 0.15,
+            "damage_mul": 0.4,
+            "knock_mul": 1.6,
+            "lifetime": 2.2,
+            "tint": "#a98bff",
+            "trail": true
+          }
+        }
+      ],
+      "damage_effects": [],
+      "visual_effect": {
+        "kind": "bolt",
+        "color": "#a98bff",
+        "color2": "#e3d9ff",
+        "burst": 8
+      },
+      "audio_effect": {
+        "on_trigger": "arcane",
+        "on_hit": "arcane_hit"
+      },
+      "ui": {
+        "short": "VOLLEY",
+        "icon": "burst",
+        "telegraph": "charge"
+      },
+      "rarity": "rare",
+      "limits": {
+        "max_speed": 1100,
+        "max_radius": 0,
+        "max_damage": 12,
+        "max_instances": 3
+      }
+    },
+    {
+      "id": "piercing_arrow",
+      "display_name": "Piercing Arrow",
+      "description": "After the sword blocks one of its arrows, the bow's next arrow flies slightly faster and passes through the blade and guard (the contact becomes non-solid, costing it some speed) to reach the hilt behind it.",
+      "allowed_weapons": [
+        "bow"
+      ],
+      "trigger": {
+        "type": "ON_BLOCK",
+        "role": "enemy"
+      },
+      "cooldown": 10,
+      "duration": 4,
+      "windup": 0,
+      "charges": null,
+      "physical_effects": [
+        {
+          "component": "projectile_modifier",
+          "next_shots": 1,
+          "mods": {
+            "pierce": 1,
+            "pierce_speed_loss": 0.2,
+            "speed_mul": 1.06,
+            "tint": "#dfe8ff",
+            "trail": true
+          }
+        }
+      ],
+      "damage_effects": [],
+      "visual_effect": {
+        "kind": "bolt",
+        "color": "#dfe8ff",
+        "color2": "#8fb6ff",
+        "burst": 5
+      },
+      "audio_effect": {
+        "on_trigger": "pierce",
+        "on_hit": "pierce"
+      },
+      "ui": {
+        "short": "PIERCE",
+        "icon": "pierce",
+        "telegraph": "none"
+      },
+      "rarity": "uncommon",
+      "limits": {
+        "max_speed": 1600,
+        "max_radius": 0,
+        "max_damage": 20,
+        "max_instances": 1
+      }
+    },
+    {
+      "id": "earthquake",
+      "display_name": "Earthquake",
+      "description": "A hard landing sends a ground-directed shockwave: grounded bodies within range are thrown upward and away, and arrows stuck in the floor or walls are shaken loose.",
+      "allowed_weapons": [
+        "hammer"
+      ],
+      "trigger": {
+        "type": "ON_LANDING",
+        "conditions": {
+          "min_speed": 500,
+          "min_air_time": 0.35
+        }
+      },
+      "cooldown": 8,
+      "duration": 0.3,
+      "windup": 0,
+      "charges": null,
+      "physical_effects": [
+        {
+          "component": "radial_impulse",
+          "origin": "landing_point",
+          "radius": 420,
+          "speed": 900,
+          "up_bias": 0.9,
+          "ground_only": true,
+          "affects": [
+            "enemy",
+            "projectiles",
+            "stuck_projectiles"
+          ],
+          "projectile_scale": 1,
+          "falloff_min": 0.3
+        }
+      ],
+      "damage_effects": [
+        {
+          "component": "direct_damage",
+          "when": "radial_hit",
+          "amount": 4
+        }
+      ],
+      "visual_effect": {
+        "kind": "burst",
+        "color": "#c9a46a",
+        "color2": "#6b6f78",
+        "burst": 14
+      },
+      "audio_effect": {
+        "on_trigger": "quake"
+      },
+      "ui": {
+        "short": "QUAKE",
+        "icon": "quake",
+        "telegraph": "shake"
+      },
+      "rarity": "rare",
+      "limits": {
+        "max_speed": 900,
+        "max_radius": 420,
+        "max_damage": 4,
+        "max_instances": 1
+      }
+    },
+    {
+      "id": "reflect",
+      "display_name": "Reflect",
+      "description": "When an enemy projectile is about to arrive, a short reflect window opens: the projectile bounces off elastically (no friction, full restitution), a little faster, and now belongs to the reflector, so it can hit its own shooter.",
+      "allowed_weapons": [
+        "shield"
+      ],
+      "trigger": {
+        "type": "ON_COOLDOWN_READY",
+        "conditions": {
+          "incoming_projectile": {
+            "within": 260
+          }
+        }
+      },
+      "cooldown": 6,
+      "duration": 0.8,
+      "windup": 0,
+      "charges": null,
+      "physical_effects": [
+        {
+          "component": "status",
+          "kind": "reflect",
+          "target": "self",
+          "duration": 0.8,
+          "speed_mul": 1.1
+        }
+      ],
+      "damage_effects": [],
+      "visual_effect": {
+        "kind": "ring",
+        "color": "#7fe0ff",
+        "color2": "#f2f2f0",
+        "burst": 6
+      },
+      "audio_effect": {
+        "on_trigger": "reflect",
+        "on_hit": "reflect"
+      },
+      "ui": {
+        "short": "REFLECT",
+        "icon": "ring",
+        "telegraph": "ring"
+      },
+      "rarity": "uncommon",
+      "limits": {
+        "max_speed": 1600,
+        "max_radius": 0,
+        "max_damage": 10,
+        "max_instances": 1
+      }
+    }
+  ]
+}

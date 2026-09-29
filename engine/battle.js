@@ -20,12 +20,12 @@
 // Units: pixels in the 1080x1920 logical layout, seconds, px/s, px/s^2.
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('./rng'), require('./damage'), require('./detmath'), require('./events'), require('./fx'));
+    module.exports = factory(require('./rng'), require('./damage'), require('./detmath'), require('./events'), require('./fx'), require('./abilities'));
   } else {
     const PBS = (root.PBS = root.PBS || {});
-    PBS.battle = factory(PBS.rng, PBS.damage, PBS.detmath, PBS.events, PBS.fx);
+    PBS.battle = factory(PBS.rng, PBS.damage, PBS.detmath, PBS.events, PBS.fx, PBS.abilities);
   }
-})(typeof self !== 'undefined' ? self : this, function (RNG, DMG, DetMath, Events, FX) {
+})(typeof self !== 'undefined' ? self : this, function (RNG, DMG, DetMath, Events, FX, Abilities) {
   'use strict';
 
   // Bit-identical trig in Node and Chromium (see detmath.js).
@@ -48,6 +48,38 @@
       out[k] = v && typeof v === 'object' && !Array.isArray(v) && a && typeof a[k] === 'object' ? deepMerge(a[k], v) : v;
     }
     return out;
+  }
+
+  /**
+   * Countdown schedule from `scenario.timing.countdown` (all optional):
+   *   { stages: ["3","2","1","FIGHT!"], step: 0.8, lead: 1.0, lead_no_abilities: 0.4, final: 0.5 }
+   * `lead` = seconds before the first stage (fighters + loadout on screen),
+   * `step` = seconds per numeric stage, `final` = how long the last stage (e.g.
+   * "FIGHT!") shows before the fighters are released. The whole pre-roll is
+   * added in front of the old intro; `timing.countdown: false` (or absent)
+   * keeps the old timeline exactly. Everything is in whole frames.
+   */
+  function countdownPlan(timing, fps, hasAbilities) {
+    const C = timing.countdown;
+    const introF = Math.round(timing.intro * fps);
+    if (!C) return { preFrames: 0, releaseFrame: introF, stages: [], lead: 0 };
+    const stages = (C.stages || ['3', '2', '1', 'FIGHT!']).map(String);
+    // A shorter lead-in when there is no ability loadout to show.
+    const leadAb = C.lead != null ? C.lead : 1.0;
+    const lead = hasAbilities ? leadAb : (C.lead_no_abilities != null ? C.lead_no_abilities : leadAb);
+    const step = C.step != null ? C.step : 0.8, fin = C.final != null ? C.final : 0.45;
+    const out = [];
+    let f = Math.round(lead * fps);
+    stages.forEach((label, i) => {
+      const last = i === stages.length - 1;
+      const dur = Math.round((last ? fin : step) * fps);
+      out.push({ label, frame: f, frames: dur });
+      f += dur;
+    });
+    // Release when the last stage has shown for `final` s; the old intro (fighters
+    // hanging in place) is folded into the countdown, so the pre-roll is f - intro.
+    const releaseFrame = Math.max(f, introF);
+    return { preFrames: releaseFrame - introF, releaseFrame, stages: out, lead: Math.round(lead * fps) };
   }
 
   /**
@@ -181,7 +213,7 @@
         arrowsFired: 0, shots: 0,
         hitsLanded: 0, crits: 0, damageDealt: 0, damageTaken: 0,
         fireTimer: 0, fireNext: w.fireInterval || 1, hopTimer: 0, hopNext: w.hop ? w.hop.first : 1e9,
-        stun: 0, recover: 0, lastGround: -1, cooldowns: {}, drawPull: 0, aimBias: 0, aimError: null,
+        stun: 0, recover: 0, lastGround: -1, cooldowns: {}, drawPull: 0, aimBias: 0, aimError: null, actionLock: 0,
         rhythm: { mode: 'calm', left: 2, wait: w.fireInterval || 1 },
         strike: null, // active sword strike (for near-miss tracking)
         launch: {
@@ -203,8 +235,14 @@
 
     const projectiles = [];
     const ctl = { hitStop: 0 }; // frames remaining
+    // Pre-battle countdown (presentation only). The fight rules keep their own clock
+    // (`state.clock` = video time minus the countdown pre-roll), so a battle with a
+    // countdown is the same battle as without one, shifted later in the video.
+    const hasAbil = !!(scenario.abilities && ((scenario.abilities.left || []).length + (scenario.abilities.right || []).length));
+    const CD = countdownPlan(timing, fps, hasAbil);
     const state = {
-      seed, fps, frame: 0, time: 0, simTime: 0, fightStart: timing.intro,
+      seed, fps, frame: 0, time: 0, clock: -CD.preFrames / fps, simTime: 0, fightStart: CD.releaseFrame / fps,
+      intro: timing.intro, pre: CD.preFrames / fps, countdown: CD,
       phase: 'intro', // intro -> fight -> ko -> done
       winner: null, loser: null, decision: null, koTime: null, endTime: null,
       combatants, projectiles, walls, obstacles, inner, engine,
@@ -219,6 +257,27 @@
     state.fx = director.fx;
     state.events = bus.log;
     const emit = bus.emit;
+
+    // ---- fantasy abilities (engine/abilities.js): only created when configured, so
+    // ability-free battles are bit-identical to the plain engine. Own seeded stream.
+    const abilCfg = scenario.abilities || {};
+    const abil = ((abilCfg.left || []).length + (abilCfg.right || []).length) > 0 ? Abilities.create({
+      state, emit, bus, EV, combatants, projectiles, g, caps: Abilities.CAPS,
+      rng: RNG.createRng((seed ^ 0x5bd1e995) >>> 0),
+      velOf, setVel, spinOf, setSpin,
+      hubWorld: (c) => hubWorld(c),
+      muzzleWorld: (c) => (c.obj.muzzle ? muzzleWorld(c) : hubWorld(c)),
+      strikePoint: (c) => strikePoint(c),
+      grounded: (c) => grounded(c),
+      liftOff: (c, vy) => liftOff(c, vy),
+      isVulnerable: (c, part) => isVulnerable(c, part),
+      inArena: (x, y, pad) => x > inner.x0 + pad && x < inner.x1 - pad && y > inner.y0 + pad && y < inner.y1 - pad,
+      makeProjectile: (c, x, y, a, vx, vy) => makeProjectile(c, c.def.weapon.projectile || scenario.projectile, x, y, a, vx, vy),
+      makeLoose: (pr) => makeLoose(pr),
+      unstick: (pr) => unstick(pr),
+      setProjectileOwner: (pr, c) => { pr.owner = c; pr.born = state.simTime; pr.hitTarget = false; pr.bounces = 0; pr.minD = null; setFilter(pr.body, { category: CAT.FLY, mask: CAT.WALL | (c.side === 'left' ? CAT.RIGHT : CAT.LEFT), group: 0 }); },
+      abilityDamage: (att, tgt, amount, pt, meta) => abilityDamage(att, tgt, amount, pt, meta),
+    }, abilCfg) : null;
 
     // ---- contact classification ----
     const queue = [];
@@ -242,6 +301,9 @@
         const rx = va.x - vb.x, ry = va.y - vb.y;
         const speed = Math.abs(rx * n.x + ry * n.y); // closing speed along the normal
         const rel = Math.hypot(rx, ry);                // total relative speed
+        // Abilities may change how this contact resolves (pass-through / elastic reflect)
+        // before Matter's resolver runs for it.
+        if (abil && abil.onPairStart(pair, ra, rb, pa, pb)) continue;
         queue.push({ pa, pb, ra, rb, pt, n: { x: n.x, y: n.y }, speed, rel });
       }
     });
@@ -249,7 +311,7 @@
     // ---- damage (from the physical impact only) ----
     function escalation() {
       const t0 = timing.fireStart, t1 = state.maxDuration - timing.outro;
-      return clamp01((state.time - t0) / (t1 - t0));
+      return clamp01((state.clock - t0) / (t1 - t0));
     }
     function rampMultiplier() {
       // Fight "heat": every damaging hit, by EITHER fighter, makes both weapons
@@ -258,7 +320,7 @@
       const H = scenario.heat;
       if (H) {
         // Plus a neutral late-fight ramp (clock only) so a stalemate still resolves.
-        const late = H.perSecond ? H.perSecond * Math.max(0, state.time - (H.from || 0)) : 0;
+        const late = H.perSecond ? H.perSecond * Math.max(0, state.clock - (H.from || 0)) : 0;
         return Math.min(H.max, 1 + H.perHit * state.totalHits + late);
       }
       const r = scenario.damageRamp;
@@ -272,7 +334,7 @@
       // Critical hit: a physically hard impact (impulse factor above threshold).
       const crit = dmgModel.critFactor != null && res.factor >= dmgModel.critFactor;
       if (crit) res = DMG.computeDamage(dmgModel, Object.assign(hit, { multiplier: hit.multiplier * (dmgModel.critMultiplier || 1.5) }));
-      const amount = Math.min(res.amount, target.hp);
+      const amount = info.cap != null ? Math.min(res.amount, target.hp, info.cap) : Math.min(res.amount, target.hp);
       if (amount <= 0) return 0;
       target.hp -= amount;
       state.totalHits += 1;
@@ -288,11 +350,11 @@
       const af = info.multiplier || 1;
       const cls = crit ? 'critical' : (af < (dmgModel.glancingAngle || 0.7) || res.factor < (dmgModel.glancingFactor || 0.65)) ? 'glancing'
         : (res.factor >= (dmgModel.solidFactor || 1.15) && af >= 0.85) ? 'solid' : 'normal';
-      emit(crit ? EV.CRITICAL_HIT : EV.HIT, {
+      emit(crit ? EV.CRITICAL_HIT : EV.HIT, Object.assign({
         attacker: attacker.name, target: target.name, amount, crit, heavy, cls,
         x: pt.x, y: pt.y, speed: info.impactSpeed, impulse: res.impulse, factor: res.factor, source: info.source,
         angleFactor: info.multiplier, hpLeft: target.hp, ricochet: !!info.ricochet,
-      });
+      }, info.ability ? { ability: info.ability } : {}));
       if (heavy) {
         emit(EV.HEAVY_IMPACT, { attacker: attacker.name, target: target.name, amount, x: pt.x, y: pt.y });
         const stun = target.def.weapon.stunOnHeavy;
@@ -303,21 +365,43 @@
       // Any clean hit on the bow spoils the arrow it was drawing.
       const flinch = target.def.weapon.flinch;
       if (flinch && cls !== 'glancing') target.stun = Math.max(target.stun, flinch);
+      afterDamage(attacker, target);
+      return amount;
+    }
+
+    function afterDamage(attacker, target) {
       if (target.hp <= 0) ko(attacker, target);
       else if (!target.lowHealth && target.hp / target.maxHp <= director.lowHealthFraction) {
         target.lowHealth = true;
         const h = hubWorld(target);
         emit(EV.LOW_HEALTH, { target: target.name, hp: target.hp, x: h.x, y: h.y });
       }
-      return amount;
+    }
+
+    /**
+     * Ability damage that isn't a physical impact (damage-over-time, small direct
+     * damage). Always small and capped per activation by the ability system; it does
+     * not raise fight heat and isn't counted as a hit.
+     */
+    function abilityDamage(attacker, target, amount, pt, meta) {
+      if (!target.alive || state.phase !== 'fight') return 0;
+      const a = Math.min(Math.max(0, Math.round(amount)), target.hp);
+      if (a <= 0) return 0;
+      target.hp -= a;
+      target.damageTaken += a;
+      attacker.damageDealt += a;
+      attacker.abilityDamage = (attacker.abilityDamage || 0) + a;
+      emit(EV.ABILITY_HIT, { ability: meta.ability, by: attacker.name, target: target.name, uid: meta.uid, amount: a, via: meta.via, direct: true, x: pt.x, y: pt.y, hpLeft: target.hp, sfx: meta.sfx });
+      afterDamage(attacker, target);
+      return a;
     }
 
     function ko(winner, loser) {
       loser.alive = false;
       state.phase = 'ko';
       state.winner = winner; state.loser = loser; state.decision = 'ko';
-      state.koTime = state.time;
-      state.endTime = state.time + timing.outro;
+      state.koTime = state.time; state.koClock = state.clock;
+      state.endTime = state.time + timing.outro; state.endClock = state.clock + timing.outro;
       const h = hubWorld(loser);
       emit(EV.DEFEATED, { winner: winner.name, target: loser.name, x: h.x, y: h.y });
     }
@@ -331,6 +415,14 @@
       const b = c.body, o = b.plugin.origin, a = b.angle;
       const hx = o.x + c.obj.hub.x, hy = o.y + c.obj.hub.y;
       return { x: b.position.x + hx * Math.cos(a) - hy * Math.sin(a), y: b.position.y + hx * Math.sin(a) + hy * Math.cos(a) };
+    }
+
+    /** Centre of a fighter's striking parts (e.g. the blade), for abilities that act from the weapon. */
+    function strikePoint(c) {
+      const names = c.def.weapon.strikeParts || [];
+      const parts = c.body.parts.filter((p) => p !== c.body && names.includes(p.label));
+      if (!parts.length) return hubWorld(c);
+      return { x: parts.reduce((s, p) => s + p.position.x, 0) / parts.length, y: parts.reduce((s, p) => s + p.position.y, 0) / parts.length };
     }
 
     const isVulnerable = (c, part) => (c.def.vulnerableParts || ['hub']).includes(part.label);
@@ -351,6 +443,8 @@
       if ((ra.type === 'combatant' && rb.type === 'wall') || (rb.type === 'combatant' && ra.type === 'wall')) {
         const c = ra.type === 'combatant' ? ra.ref : rb.ref;
         const n = ra.type === 'combatant' ? q.n : { x: -q.n.x, y: -q.n.y }; // combatant -> wall
+        // A landing: floor-like surface (push-off normal points up), after time in the air.
+        if (abil && -n.y > 0.5) abil.onLanding(c, { speed: q.speed, airTime: state.simTime - c.lastGround, pt: q.pt });
         c.lastGround = state.simTime;
         c.groundNormal = { x: -n.x, y: -n.y }; // wall -> combatant (push-off direction)
         if (q.speed > 380 && (c.cooldowns.bounce || 0) <= 0) {
@@ -381,6 +475,7 @@
         }, q.pt);
         if (dealt > 0) {
           landed = true;
+          if (abil) abil.onOwnerHit(att, dealt, q.pt);
           if (att.strike) att.strike.hit = true;
           if (w.powerGrowth) att.power += w.powerGrowth;
           // Extra hit impulse on top of Matter's own contact response (n: A -> B).
@@ -411,15 +506,19 @@
         const w = proj.owner.def.weapon;
         if (isVulnerable(tgt, otherPart) && projPart.label === 'head' && headOn > 0.25 && q.speed >= (w.minImpactSpeed || 0)) {
           proj.hitTarget = true;
-          dealDamage(proj.owner, tgt, {
-            source: 'projectile', base: proj.owner.power, impactSpeed: q.speed,
+          const m = proj.mods; // ability modifiers (none on ordinary arrows)
+          const dealt = dealDamage(proj.owner, tgt, {
+            source: 'projectile', base: m && m.damage_mul != null ? proj.owner.power * m.damage_mul : proj.owner.power, impactSpeed: q.speed,
             attackerMass: b.mass, targetMass: tgt.body.mass,
             refImpulse: DMG.reducedMass(b.mass, tgt.body.mass) * w.refSpeed,
             multiplier: 0.5 + 0.5 * headOn, resistance: tgt.def.resistance, ricochet: proj.bounces > 0,
+            cap: abil && proj.inst ? abil.damageCap(proj) : undefined, ability: proj.inst ? proj.inst.slot.id : undefined,
           }, q.pt);
+          if (abil && proj.inst) abil.onProjectileDamage(proj, tgt, dealt, q.pt);
           proj.owner.arrowHits = (proj.owner.arrowHits || 0) + 1;
           if (w.powerGrowth) proj.owner.power += w.powerGrowth;
-          knock(tgt, n.x, n.y, w.knockback * clamp(q.speed / w.refSpeed, 0.5, 1.3));
+          const kb = w.knockback * clamp(q.speed / w.refSpeed, 0.5, 1.3);
+          knock(tgt, n.x, n.y, m && m.knock_mul != null ? kb * m.knock_mul : kb);
           proj.pendingEmbed = { target: tgt, pt: q.pt, dir };
         } else {
           // Weapon part, or a weak/grazing touch: the arrow glances off physically.
@@ -471,7 +570,6 @@
     function fire(c) {
       const w = c.def.weapon;
       const pName = w.projectile;
-      const pObj = objects[pName], pDef = defs[pName];
       const b = c.body;
       // Volley size grows with fight heat (total hits by either side), not with this bow's success.
       if (w.volleyGrowthEvery) c.volley = Math.min(w.maxVolley || 99, (w.volley || 1) + Math.floor(state.totalHits / w.volleyGrowthEvery));
@@ -486,23 +584,16 @@
         const a = b.angle + off + aimNoise;          // where the bow actually points
         const px = m.x + Math.cos(a) * 8, py = m.y + Math.sin(a) * 8;
         if (px < inner.x0 + 40 || px > inner.x1 - 40 || py < inner.y0 + 40 || py > inner.y1 - 40) continue;
-        const body = pObj.build(Matter, px, py, pDef);
-        setFilter(body, { category: CAT.FLY, mask: CAT.WALL | (c.side === 'left' ? CAT.RIGHT : CAT.LEFT), group: 0 });
-        Body.setAngle(body, a);
-        const proj = { name: pName, obj: pObj, body, owner: c, state: 'flying', born: state.simTime, alpha: 1 };
-        body.plugin.pbs = { type: 'projectile', ref: proj };
-        for (const part of body.parts) part.plugin = Object.assign({}, part.plugin, { pbs: body.plugin.pbs });
-        Composite.add(world, body);
         const spd = w.arrowSpeed * (1 + rng.range(-1, 1) * (w.speedJitter || 0));
         const lvx = bv.x * 0.3 + Math.cos(a) * spd, lvy = bv.y * 0.3 + Math.sin(a) * spd;
-        setVel(body, lvx, lvy);
-        Body.setAngle(body, Math.atan2(lvy, lvx)); // leaves the string pointing along its real launch velocity
-        projectiles.push(proj);
+        const proj = makeProjectile(c, pName, px, py, a, lvx, lvy);
+        const body = proj.body;
         // Recoil: momentum conservation (scaled up a little so it reads), plus a
         // small off-axis kick that sets the bow rocking.
         const recoil = (body.mass * spd / b.mass) * (w.recoil || 0);
         knock(c, -Math.cos(a) * recoil, -Math.sin(a) * recoil, 1);
         setSpin(b, spinOf(b) + rng.range(-1, 1) * (w.recoilSpin || 0));
+        if (abil) abil.onProjectileFired(c, proj);
         fired++;
       }
       if (fired) {
@@ -516,6 +607,33 @@
     function setFilter(body, f) {
       body.collisionFilter = f;
       for (const part of body.parts) part.collisionFilter = f;
+    }
+
+    /** Create a flying projectile body (normal shots and ability-spawned ones). */
+    function makeProjectile(c, pName, px, py, a, vx, vy) {
+      const pObj = objects[pName], pDef = defs[pName];
+      const body = pObj.build(Matter, px, py, pDef);
+      setFilter(body, { category: CAT.FLY, mask: CAT.WALL | (c.side === 'left' ? CAT.RIGHT : CAT.LEFT), group: 0 });
+      Body.setAngle(body, a);
+      const proj = { name: pName, obj: pObj, body, owner: c, state: 'flying', born: state.simTime, alpha: 1 };
+      body.plugin.pbs = { type: 'projectile', ref: proj };
+      for (const part of body.parts) part.plugin = Object.assign({}, part.plugin, { pbs: body.plugin.pbs });
+      Composite.add(world, body);
+      setVel(body, vx, vy);
+      Body.setAngle(body, Math.atan2(vy, vx)); // leaves pointing along its real launch velocity
+      projectiles.push(proj);
+      return proj;
+    }
+
+    /** A stuck arrow is shaken free (e.g. by a shockwave): static -> loose physical body again. */
+    function unstick(proj) {
+      if (proj.state !== 'stuck') return;
+      Body.setStatic(proj.body, false);
+      setFilter(proj.body, { category: CAT.LOOSE, mask: CAT.WALL | CAT.LOOSE, group: 0 });
+      proj.body.frictionAir = 0.01;
+      proj.state = 'loose';
+      proj.looseAt = state.simTime;
+      proj.fading = false; proj.alpha = 1;
     }
 
     function makeLoose(proj) {
@@ -889,6 +1007,8 @@
         if (c.recover > 0) c.recover -= hs;
         const w = c.def.weapon;
         if (!c.alive || state.phase !== 'fight') continue;
+        // An ability can hold the fighter's own behaviour for a moment (e.g. mid-dash).
+        if (c.actionLock > 0) { c.actionLock = Math.max(0, c.actionLock - hs); continue; }
         const d = distance();
         // Hops.
         if (w.hop) {
@@ -917,7 +1037,7 @@
             }
           }
         }
-        if (w.type !== 'ranged' || state.time < timing.fireStart) continue;
+        if (w.type !== 'ranged' || state.clock < timing.fireStart) continue;
         // Draw the next arrow (interrupted by being hit: stun resets the draw).
         if (c.stun > 0) { c.fireTimer = 0; c.drawPull = 0; continue; }
         c.fireTimer += hs;
@@ -995,8 +1115,8 @@
       const fa = a.hp / a.maxHp, fb = b.hp / b.maxHp;
       state.phase = 'ko';
       state.decision = 'time';
-      state.koTime = state.time;
-      state.endTime = state.time + timing.outro;
+      state.koTime = state.time; state.koClock = state.clock;
+      state.endTime = state.time + timing.outro; state.endClock = state.clock + timing.outro;
       if (fa !== fb) {
         state.winner = fa > fb ? a : b;
         state.loser = fa > fb ? b : a;
@@ -1009,8 +1129,12 @@
       const h = 1 / fps;
       state.frame += 1;
       state.time = state.frame / fps;
+      state.clock = (state.frame - CD.preFrames) / fps;
       state.escalation = escalation();
-      if (state.phase === 'intro' && state.time >= timing.intro) {
+      for (const [i, s] of CD.stages.entries()) {
+        if (state.frame === s.frame) emit(EV.COUNTDOWN, { label: s.label, index: i, frames: s.frames, final: i === CD.stages.length - 1 });
+      }
+      if (state.phase === 'intro' && state.clock >= timing.intro) {
         state.phase = 'fight';
         release();
         emit(EV.FIGHT, {});
@@ -1020,14 +1144,16 @@
         let n = substeps;
         if (ctl.hitStop > 0) { n = 0; ctl.hitStop -= 1; state.hitStopped = true; }
         // Round over: let the loser drop for a moment, then hold the final physical frame.
-        if (state.phase === 'ko' && state.time - state.koTime > (timing.holdAfter != null ? timing.holdAfter : 0.9)) n = 0;
+        if (state.phase === 'ko' && state.clock - state.koClock > (timing.holdAfter != null ? timing.holdAfter : 0.9)) n = 0;
         for (let s = 0; s < n; s++) {
           for (const c of combatants) { aimTorque(c, dt); pursuit(c, dt); applyPendingSpin(c); }
+          if (abil) abil.substep(dt);
           for (const pr of projectiles) alignArrow(pr);
           queue.length = 0;
           Engine.update(engine, dt * 1000);
           state.simTime += dt;
           for (const q of queue) handleContact(q);
+          if (abil) abil.afterSubstep();
           for (const pr of projectiles) {
             if (pr.pendingEmbed) { embed(pr, pr.pendingEmbed); pr.pendingEmbed = null; pr.pendingLoose = false; pr.pendingStick = null; }
             else if (pr.pendingStick) { stickWall(pr, pr.pendingStick); pr.pendingStick = null; pr.pendingLoose = false; }
@@ -1045,21 +1171,22 @@
             if (pr.state === 'flying' && (state.simTime - pr.born > 3 || Math.hypot(velOf(pr.body).x, velOf(pr.body).y) < 200)) makeLoose(pr);
           }
           updateWeapons(hs);
+          if (abil) abil.update(hs);
           cleanupProjectiles(hs);
         }
-        if (state.phase === 'fight' && state.time >= state.maxDuration - timing.outro) decide();
+        if (state.phase === 'fight' && state.clock >= state.maxDuration - timing.outro) decide();
       }
       director.update(h);
-      if (state.phase === 'ko' && state.time >= state.endTime) state.phase = 'done';
+      if (state.phase === 'ko' && state.clock >= state.endClock) state.phase = 'done';
       return state;
     }
 
     function totalFrames() {
-      return Math.round(state.maxDuration * fps);
+      return Math.round(state.maxDuration * fps) + CD.preFrames;
     }
 
     function summary() {
-      return {
+      const out = {
         seed,
         frames: state.frame,
         duration: state.frame / fps,
@@ -1073,6 +1200,8 @@
         })),
         counts: bus.log.reduce((m, e) => { m[e.type] = (m[e.type] || 0) + 1; return m; }, {}),
       };
+      if (abil) out.abilities = abil.summary();
+      return out;
     }
 
     return { state, step, totalFrames, summary, hubWorld, velOf, spinOf, bus, CAT };

@@ -23,7 +23,13 @@
     },
     header: { y: 212, fontSize: 88, iconSize: 92 },
     arena: { x: 54, y: 290, w: 972, h: 1250, border: 5 },
-    stats: { y: 1612, fontSize: 58 },
+    stats: { y: 1648, fontSize: 58, subFontSize: 50, nominalGap: 50, nominalScale: 4, subGap: 50 },
+    // Ability HUD (only drawn when abilities are configured): rows sit just above the
+    // arena, under each fighter's header name; the header moves up to make room.
+    abilityHud: { headerShift: 86, scale: 5, rowH: 42, rowGap: 6, bottomGap: 12, segs: 8, segW: 12, segH: 20, segGap: 4 },
+    // Pre-fight loadout card (inside the arena, below the fighters' start positions).
+    loadout: { y: 0.81, scale: 4, titleScale: 6, rowH: 48, colGap: 40 },
+    countdown: { y: 0.1, scale: 15, finalScale: 12 },
   };
 
   return { LAYOUT };

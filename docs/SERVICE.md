@@ -45,7 +45,9 @@ All responses are JSON. Only `POST` routes need the token
 | Route | Purpose |
 |---|---|
 | `GET /health` | `status`, `version`, `ffmpeg`, `physics` (a real 1-s simulation), `browser`, job counts |
-| `GET /scenarios` `/objects` `/arenas` | registered content; each scenario lists its parameters with ranges |
+| `GET /scenarios` `/objects` `/arenas` | registered content; each scenario lists its parameters with ranges and its compatible abilities |
+| `GET /abilities` | the ability registry (compatibility, trigger, cooldown, limits, `available`) plus engine caps |
+| `GET /capabilities` | everything a planner may choose in one response: scenarios, objects, arenas, abilities |
 | `GET /schema/:scenario_id` | JSON Schema of a battle plan |
 | `GET /planner/groq-request` | a ready Groq request (prompt + strict schema + recent history) and an app-generated, unused seed |
 | `POST /validate` | dry run: validation only |
@@ -65,7 +67,11 @@ Request:
         "seed": 481927,              // optional: generated if absent
         "duration": 44,              // time limit, 40–55 s
         "arena": "center_block",     // or "open"
-        "parameters": {}             // any subset; the rest use defaults
+        "parameters": {},            // any subset; the rest use defaults
+        "abilities": {               // optional, registered ids only, max 2 per fighter
+          "fighter_a": ["flame_slash"],     // sword
+          "fighter_b": ["arcane_volley"]    // bow
+        }
       },
       "render": { "size": "1080x1920", "fps": 60, "audio": true },   // optional
       "source": "n8n",                                                 // optional label
@@ -104,6 +110,13 @@ Sword vs Bow parameters (the defaults are the tuned showcase values):
 | `bow_burst_chance` | 0.15–0.55 | 0.35 | `bow.weapon.rhythm.pBurst` |
 | `bow_max_volley` | 1–3 | 2 | `bow.weapon.maxVolley` |
 | `heat_per_hit` | 0.04–0.10 | 0.07 | `heat.perHit` |
+
+Abilities come from `data/abilities.json` (see README, "Abilities"). The
+validator accepts only registered ids that are compatible with the fighter's
+weapon. In the Groq schema, each fighter's ability list is an `enum` of exactly
+those ids, so strict structured output cannot name an unknown ability. Abilities
+whose weapon has no registered fighter yet (hammer, shield) are listed with
+`available: false`.
 
 Adding a scenario later (e.g. `axe_vs_shield`) means adding its objects and
 `scenarios/<id>.json`, and then a registry file. The API, validator, Groq schema
@@ -193,7 +206,8 @@ The privacy status is fixed to `private`. Publishing stays a manual decision in 
         video.mp4                      only if QA passed (else rejected_video.mp4)
         thumbnail.png                  frame just after the biggest hit
         metadata.json                  title, description, tags, privacy "private"
-        result.json                    winner, HP, hits, damage, largest hit, crits, projectiles, seed (from the simulation)
+        result.json                    winner, HP, hits, damage, largest hit, crits, projectiles, seed (from the simulation);
+                                       with abilities: ability_loadout, abilities {fighter: {assigned, used, hits, misses}}, ability_stats
         qa.json                        every QA check with details
         events.json                    frame-stamped combat events
         logs/job.log                   timestamped job log

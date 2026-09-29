@@ -19,11 +19,20 @@ function systemPrompt(spec) {
   const arenas = registry.listArenas().filter((a) => spec.arenas.includes(a.arena_id));
   const params = Object.entries(spec.parameters).map(([k, p]) =>
     `- ${k}: ${p.type} ${p.min}..${p.max}${p.unit ? ' ' + p.unit : ''} (default ${p.default}). ${p.description}`).join('\n');
+  const opts = registry.abilityOptions(spec), max = registry.maxAbilities(spec);
+  const abilLines = [];
+  for (const [slot, i] of [['fighter_a', 0], ['fighter_b', 1]]) {
+    abilLines.push(`${slot} = ${spec.fighters[i]}: ${opts[slot].length ? '' : 'no registered abilities (use [])'}`);
+    for (const id of opts[slot]) {
+      const a = registry.getAbility(id);
+      abilLines.push(`  - ${id} (${a.display_name}; trigger ${a.trigger.type}; cooldown ${a.cooldown}s): ${a.description}`);
+    }
+  }
   return [
     'You are generating configurations for a deterministic physics-video engine.',
-    'You are NOT controlling the simulation. The engine alone decides movement, collisions, damage, projectiles and the winner.',
-    'You may ONLY use the registered fighters, arenas and parameters listed below, and only values inside the stated ranges.',
-    'Never invent new weapons, mechanics, parameters, code, file paths or URLs. Output only the JSON object defined by the schema.',
+    'You are NOT controlling the simulation. The engine alone decides movement, collisions, damage, projectiles, ability activation and the winner.',
+    'You may ONLY use the registered fighters, arenas, abilities and parameters listed below, and only values inside the stated ranges.',
+    'Never invent new weapons, abilities, mechanics, parameters, code, file paths or URLs. Output only the JSON object defined by the schema.',
     '',
     `Scenario: ${spec.scenario_id} (${spec.name}). Fighters: ${spec.fighters.join(' vs ')} (fixed).`,
     'Arenas:',
@@ -31,12 +40,16 @@ function systemPrompt(spec) {
     `Time limit ("duration"): ${spec.duration.min}..${spec.duration.max} s. ${spec.duration.description}`,
     'Parameters:',
     params,
+    `Abilities (optional fantasy moves, 0-${max} per fighter; the engine triggers them itself, on its own physical conditions):`,
+    ...abilLines,
     '',
     'Generate a battle that is visually interesting and physically plausible.',
     'Avoid configurations that: trap one fighter permanently; make one fighter overwhelmingly dominant',
-    '(do not push every parameter toward one side); produce long periods with no interaction; produce excessive projectile clutter.',
+    '(do not push every parameter toward one side, and keep the ability counts balanced: usually give both fighters the same number of abilities);',
+    'produce long periods with no interaction; produce excessive projectile clutter.',
     'Prefer configurations that: create meaningful interaction; allow either fighter to win; create varied geometry interaction;',
     'produce different battle rhythms; preserve uncertainty until late in the simulation.',
+    'Abilities are optional: a plain physics battle (no abilities) is also a good choice sometimes. Vary ability choices between videos.',
     'Balanced settings are near the defaults. Vary a few parameters at a time, and vary them differently from the recent battles you are shown.',
     '"title": null, or a short neutral title (max 90 characters) that does not state or hint at the winner and makes no claims about the result.',
   ].join('\n');
@@ -46,7 +59,7 @@ function userPrompt({ history, note }) {
   const lines = ['Choose the configuration for the next battle video.'];
   if (history && history.length) {
     lines.push('Recent battles (avoid repeating the same combination; the outcome is shown only so you can keep variety, not to pick a winner):');
-    for (const h of history.slice(-8)) lines.push(`- arena ${h.arena}, params ${JSON.stringify(h.parameters)}${h.winner ? `, winner ${h.winner}` : ''}`);
+    for (const h of history.slice(-8)) lines.push(`- arena ${h.arena}, params ${JSON.stringify(h.parameters)}${h.abilities ? `, abilities ${JSON.stringify(h.abilities)}` : ''}${h.winner ? `, winner ${h.winner}` : ''}`);
   }
   if (note) lines.push(`Operator note: ${String(note).slice(0, 300)}`);
   return lines.join('\n');

@@ -131,6 +131,11 @@ function createServer(opts = {}) {
     if (m === 'GET' && p === '/scenarios') return send(res, 200, { scenarios: registry.listScenarios() });
     if (m === 'GET' && p === '/objects') return send(res, 200, { objects: registry.listObjects() });
     if (m === 'GET' && p === '/arenas') return send(res, 200, { arenas: registry.listArenas() });
+    if (m === 'GET' && p === '/abilities') return send(res, 200, { abilities: registry.listAbilities(), caps: require('../engine/abilities').CAPS });
+    // Everything a planner may choose, in one place (the capability endpoint for Groq / n8n).
+    if (m === 'GET' && p === '/capabilities') {
+      return send(res, 200, { scenarios: registry.listScenarios(), objects: registry.listObjects(), arenas: registry.listArenas(), abilities: registry.listAbilities() });
+    }
     if (m === 'GET' && (mm = /^\/schema\/([a-z0-9_]+)$/.exec(p))) {
       const spec = registry.getScenario(mm[1]);
       return spec ? send(res, 200, planJsonSchema(spec)) : send(res, 404, { error: `unknown scenario ${mm[1]}` });

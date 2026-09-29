@@ -6,16 +6,21 @@
 // Pure drawing: reads body poses and fx/game state, never mutates them, so every
 // frame is a pure function of the battle state (parallel workers stay seamless).
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./shapes'));
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./shapes'), require('./glyphs'));
   else {
     const PBS = (root.PBS = root.PBS || {});
-    PBS.renderer = factory(PBS.shapes);
+    PBS.renderer = factory(PBS.shapes, PBS.glyphs);
   }
-})(typeof self !== 'undefined' ? self : this, function (S) {
+})(typeof self !== 'undefined' ? self : this, function (S, G) {
   'use strict';
 
   const FONT = '"Anton", "Arial Narrow", Impact, sans-serif';
   const clamp01 = (v) => Math.max(0, Math.min(1, v));
+  const mixHex = (hex, other, k) => {
+    const a = parseInt(hex.slice(1), 16), b = parseInt(other.slice(1), 16);
+    const ch = (s) => Math.round(((a >> s) & 255) * (1 - k) + ((b >> s) & 255) * k);
+    return `rgb(${ch(16)},${ch(8)},${ch(0)})`;
+  };
 
   function makeCanvas(w, h) {
     if (typeof OffscreenCanvas !== 'undefined') return new OffscreenCanvas(w, h);
@@ -115,8 +120,9 @@
         c.lineWidth = 4; c.strokeStyle = TH.border; c.stroke();
       }
       c.restore();
-      // Header: SWORD [icon] VS [icon] BOW
+      // Header: SWORD [icon] VS [icon] BOW  (a little higher when the ability HUD needs the room)
       const H = L.header, fs = H.fontSize, icon = H.iconSize;
+      const HY = H.y - (st.abil && L.abilityHud ? L.abilityHud.headerShift : 0);
       const parts = [
         { t: left.displayName, col: left.color, gap: 18 },
         { icon: left.obj, gap: 34 },
@@ -135,7 +141,7 @@
           const k = Math.max(2, Math.floor(icon / span));
           const img = spriteOf(p.icon).normal;
           c.save();
-          c.translate(x + p.w / 2, H.y - 4);
+          c.translate(x + p.w / 2, HY - 4);
           c.rotate(p.icon.iconAngle || 0);
           c.imageSmoothingEnabled = false;
           c.drawImage(img, -sp.w * k / 2, -sp.h * k / 2, sp.w * k, sp.h * k);
@@ -144,8 +150,8 @@
           const size = p.small ? fs * 0.72 : fs;
           c.font = `${size}px ${FONT}`;
           c.textAlign = 'left'; c.textBaseline = 'middle'; c.lineJoin = 'round';
-          c.lineWidth = Math.round(size * 0.09); c.strokeStyle = TH.ink; c.strokeText(p.t, x, H.y);
-          c.fillStyle = p.col; c.fillText(p.t, x, H.y);
+          c.lineWidth = Math.round(size * 0.09); c.strokeStyle = TH.ink; c.strokeText(p.t, x, HY);
+          c.fillStyle = p.col; c.fillText(p.t, x, HY);
         }
         x += p.w + p.gap;
       }
@@ -153,12 +159,346 @@
     })();
 
     // ---------- dynamic pieces ----------
+    // Ability-tinted sprite variants (magic bolts, piercing arrows): same pixels,
+    // outline kept, fill mixed toward the ability colour. Baked once per colour.
+    const tinted = new Map();
+    function tintVariant(obj, color) {
+      const key = obj.name + color;
+      if (!tinted.has(key)) {
+        const sp = obj.sprite, cv = makeCanvas(sp.w, sp.h), c = cv.getContext('2d');
+        const t = parseInt(color.slice(1), 16);
+        for (let y = 0; y < sp.h; y++) for (let x = 0; x < sp.w; x++) {
+          const col = sp.px[y][x];
+          if (!col) continue;
+          if (col === S.PIXEL_OUTLINE) { c.fillStyle = col; } else {
+            const a = parseInt(col.slice(1), 16), k = 0.7;
+            const ch = (s) => Math.round(((a >> s) & 255) * (1 - k) + ((t >> s) & 255) * k);
+            c.fillStyle = `rgb(${ch(16)},${ch(8)},${ch(0)})`;
+          }
+          c.fillRect(x, y, 1, 1);
+        }
+        tinted.set(key, cv);
+      }
+      return tinted.get(key);
+    }
     function drawProjectiles(filter) {
       for (const p of st.projectiles) {
         if (p.state === 'gone' || !filter(p)) continue;
-        const b = p.body, o = originWorld(b);
-        drawSprite(p.obj, 'normal', o.x, o.y, b.angle, Math.max(0, Math.min(1, p.alpha)));
+        const b = p.body, o = originWorld(b), alpha = Math.max(0, Math.min(1, p.alpha));
+        if (p.mods && p.mods.tint) {
+          const sp = p.obj.sprite, img = tintVariant(p.obj, p.mods.tint);
+          ctx.save(); ctx.globalAlpha *= alpha; ctx.translate(o.x, o.y); ctx.rotate(b.angle); ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(img, (-sp.ox - 0.5) * P, (-sp.oy - 0.5) * P, sp.w * P, sp.h * P);
+          ctx.restore();
+        } else drawSprite(p.obj, 'normal', o.x, o.y, b.angle, alpha);
       }
+    }
+
+    // Small deterministic hash for flicker (pure function of frame + cell => every render worker agrees).
+    const hash = (a, b, c) => { let h = (a * 374761393 + b * 668265263 + c * 2147483647) | 0; h = (h ^ (h >>> 13)) * 1274126177; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+
+    /** Ability zones (e.g. fire): a sparse field of flickering pixel squares, fading out. */
+    function drawZones() {
+      const A2 = st.abil;
+      if (!A2) return;
+      for (const z of A2.zones) {
+        if (z.done) continue;
+        const V = z.inst.slot.def.visual_effect || {};
+        const left = z.until - st.simTime, total = z.inst.slot.def.duration || 1;
+        const fade = clamp01(left / 0.35) * clamp01((st.simTime - z.inst.t0) / 0.08 + 0.3);
+        const cols = [V.color || '#ff8a3d', V.color2 || '#ffd166'];
+        const step = P * 1.5, n = Math.ceil(z.r / step);
+        for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) {
+          const dx = i * step, dy = j * step, d = Math.hypot(dx, dy);
+          if (d > z.r) continue;
+          const f = Math.floor(st.frame / 3);
+          const r0 = hash(i, j, f);
+          if (r0 > 0.34 * (1 - 0.6 * d / z.r) + 0.06) continue; // denser at the centre
+          const rise = ((st.frame * 2 + (i * 7 + j * 13)) % 24) * 1.6;    // embers drift up (updraft)
+          ctx.globalAlpha = fade * (0.5 + 0.5 * (1 - d / z.r)) * (0.6 + 0.4 * (left / total));
+          ctx.fillStyle = cols[hash(j, i, f) < 0.5 ? 0 : 1];
+          ctx.fillRect(Math.round(z.x + dx - P / 2), Math.round(z.y + dy - P / 2 - rise), P, P);
+        }
+        ctx.globalAlpha = 1;
+      }
+    }
+
+    /** Short pixel trails behind dashing fighters / magic bolts, plus tinted afterimages of a dashing fighter. */
+    function drawTrails() {
+      for (const t of fx.trails || []) {
+        if (t.ghosts) {
+          t.ghosts.forEach((g, i) => {
+            const sp = g.c.obj.sprite, img = tintVariant(g.c.obj, t.color), b = g.c.body;
+            // g.x/g.y is the body's centre of mass; draw the sprite at the matching origin.
+            const o = originWorld(b), ox = o.x - b.position.x, oy = o.y - b.position.y;
+            const da = g.a - b.angle, cs = Math.cos(da), sn = Math.sin(da);
+            ctx.save(); ctx.globalAlpha = 0.16 + 0.12 * i; ctx.translate(g.x + ox * cs - oy * sn, g.y + ox * sn + oy * cs); ctx.rotate(g.a); ctx.imageSmoothingEnabled = false;
+            ctx.drawImage(img, (-sp.ox - 0.5) * P, (-sp.oy - 0.5) * P, sp.w * P, sp.h * P);
+            ctx.restore();
+          });
+        }
+        const n = t.pts.length;
+        for (let i = 0; i < n - 1; i++) {
+          const a = t.pts[i], b = t.pts[i + 1];
+          const k = (i + 1) / n, steps = Math.max(1, Math.round(Math.hypot(b.x - a.x, b.y - a.y) / P));
+          ctx.fillStyle = t.color;
+          for (let s = 0; s < steps; s++) {
+            const u = s / steps, x = a.x + (b.x - a.x) * u, y = a.y + (b.y - a.y) * u;
+            ctx.globalAlpha = 0.8 * k;
+            const sz = Math.max(3, Math.round(P * (0.5 + 0.7 * k)));
+            ctx.fillRect(Math.round(x - sz / 2), Math.round(y - sz / 2), sz, sz);
+          }
+        }
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    /** Status overlays: a pixel ring while reflecting. */
+    function drawStatuses() {
+      const A2 = st.abil;
+      if (!A2) return;
+      for (const s of A2.statuses) {
+        if (s.done || s.kind !== 'reflect') continue;
+        const V = s.inst.slot.def.visual_effect || {};
+        const h = battle.hubWorld(s.target), r = s.target.obj.hub.r + 26;
+        const m = Math.round((2 * Math.PI * r) / (P * 2));
+        ctx.fillStyle = V.color || '#7fe0ff';
+        ctx.globalAlpha = 0.85 * clamp01((s.until - st.simTime) / 0.2);
+        for (let i = 0; i < m; i++) {
+          if ((i + Math.floor(st.frame / 2)) % 3 === 0) continue;
+          const a = (i / m) * Math.PI * 2;
+          ctx.fillRect(Math.round(h.x + Math.cos(a) * r - P / 2), Math.round(h.y + Math.sin(a) * r - P / 2), P, P);
+        }
+        ctx.globalAlpha = 1;
+      }
+    }
+
+    function drawTags() {
+      for (const tg of fx.tags || []) {
+        const k = tg.age / tg.life;
+        const a = k < 0.7 ? 1 : 1 - (k - 0.7) / 0.3;
+        const s = tg.small ? 4 : 5;
+        const pop = tg.age < 0.08 ? 1 : 0; // one pixel step bigger for the first few frames
+        // Keep the label inside the arena: clamp sideways; if there is no room above
+        // the fighter, show it below instead.
+        const w = pixTextW(tg.text, s + pop);
+        const x = Math.max(A.x + w / 2 + 10, Math.min(A.x + A.w - w / 2 - 10, tg.x));
+        let y = tg.y;
+        const c = st.combatants.find((cc) => cc.name === tg.who);
+        if (c && y < A.y + 40) { const h = battle.hubWorld(c); y = h.y + c.obj.hub.r + 90 + (tg.y - (h.y - c.obj.hub.r - 120)) * -1; }
+        pixText(tg.text, x, y, s + pop, tg.color, a, 'center');
+        if (tg.sub) pixText(tg.sub, x, y + (s + pop) * 11, 4, tg.missed ? TH.dim : tg.sub.startsWith('-') ? TH.hurt : TH.text, a, 'center');
+      }
+    }
+
+    // ---------- pixel UI (bitmap font + authored icons, same pixel language as the sprites) ----------
+    const pixCache = new Map();
+    /** Bake a glyph bitmap (values '#'/letters, 'o' outline) to a 1px-per-pixel canvas. */
+    function bakeBitmap(bm, colors) {
+      const cv = makeCanvas(bm[0].length, bm.length), c = cv.getContext('2d');
+      for (let y = 0; y < bm.length; y++) for (let x = 0; x < bm[y].length; x++) {
+        const v = bm[y][x];
+        if (!v || v === '.') continue;
+        c.fillStyle = v === 'o' ? S.PIXEL_OUTLINE : (colors[v] || colors['#']);
+        c.fillRect(x, y, 1, 1);
+      }
+      return cv;
+    }
+    function textImg(str, color) {
+      const key = 't' + str + color;
+      if (!pixCache.has(key)) pixCache.set(key, bakeBitmap(G.textBitmap(str), { '#': color }));
+      return pixCache.get(key);
+    }
+    function iconImg(name, V, dimmed) {
+      const key = 'i' + name + (V.color || '') + (V.color2 || '') + (dimmed ? 'd' : '');
+      if (!pixCache.has(key)) {
+        const a = V.color || '#f2f2f0', b = V.color2 || '#f2f2f0';
+        const cols = dimmed ? { a: mixHex(a, TH.arena, 0.4), b: mixHex(b, TH.arena, 0.4), w: mixHex('#f2f2f0', TH.arena, 0.4) } : { a, b, w: '#f2f2f0' };
+        pixCache.set(key, bakeBitmap(G.iconBitmap(name), cols));
+      }
+      return pixCache.get(key);
+    }
+    /** Pixel text at `s` screen px per font pixel. align: left | center | right. Returns width. */
+    function pixText(str, x, y, s, color, alpha = 1, align = 'left') {
+      const img = textImg(str, color), w = img.width * s, h = img.height * s;
+      const x0 = Math.round(align === 'center' ? x - w / 2 : align === 'right' ? x - w : x);
+      ctx.save(); ctx.globalAlpha *= alpha; ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(img, x0, Math.round(y - h / 2), w, h);
+      ctx.restore();
+      return w;
+    }
+    const pixTextW = (str, s) => G.textWidth(str) * s;
+
+    // ---------- ability HUD ----------
+    const AB = st.abil;
+    const HUD = L.abilityHud;
+    const slotsOf = (c) => (AB ? AB.slots.filter((s) => s.owner === c) : []);
+    const uiOf = (d) => Object.assign({ short: d.display_name.toUpperCase().slice(0, 10), icon: 'burst', telegraph: 'none' }, d.ui || {});
+    const readyColor = '#f2f2f0';
+
+    /**
+     * One compact row per ability, above the arena on the owner's side:
+     *   [icon] NAME  ▮▮▮▮▮▯▯▯   (cooldown meter, fills with the real cooldown)
+     *   [icon] NAME  READY       (blinks briefly when it becomes ready)
+     * State comes from the engine slot (s.state / s.progress); the pulse ages come
+     * from ABILITY_READY / ABILITY_TRIGGERED events (fx.slotFx).
+     */
+    function drawAbilityRow(s, side, y, alpha) {
+      const d = s.def, U = uiOf(d), V = d.visual_effect || {}, P4 = HUD.scale;
+      const ev = (fx.slotFx || {})[`${s.owner.name}:${s.id}`] || { ready: 9, fired: 9, miss: 9 };
+      const state = s.state;
+      const locked = state === 'LOCKED';
+      const charging = state === 'CHARGING' || state === 'COOLDOWN';
+      const col = V.color || '#f2f2f0';
+      const icon = iconImg(U.icon, V, locked || charging);
+      const iw = icon.width * P4, ih = icon.height * P4;
+      const name = U.short + (s.charges != null ? ` ×${s.charges}` : '');
+      const nameCol = locked ? TH.dim : charging ? mixHex(col, TH.dim, 0.35) : col;
+      const nameW = pixTextW(name, P4);
+      const mW = HUD.segs * (HUD.segW + HUD.segGap) - HUD.segGap;
+      const gap = 12, total = iw + gap + nameW + gap + mW;
+      const x0 = side === 'left' ? A.x : A.x + A.w - total;
+      // Ready pulse: the row's icon steps up one pixel size for ~0.45 s after ABILITY_READY.
+      const pulse = ev.ready < 0.45 && Math.floor(ev.ready / 0.075) % 2 === 0;
+      ctx.save(); ctx.globalAlpha *= alpha; ctx.imageSmoothingEnabled = false;
+      const ps = pulse ? P4 + 1 : P4, pw = icon.width * ps, ph = icon.height * ps;
+      ctx.drawImage(icon, Math.round(x0 + iw / 2 - pw / 2), Math.round(y - ph / 2), pw, ph);
+      ctx.restore();
+      pixText(name, x0 + iw + gap, y, P4, nameCol, alpha);
+      // Meter / READY / active.
+      const mx = x0 + iw + gap + nameW + gap, my = Math.round(y - HUD.segH / 2);
+      ctx.save(); ctx.globalAlpha *= alpha;
+      if (state === 'READY' || state === 'WINDUP') {
+        // READY blinks a few times right after the ABILITY_READY event (full meter in the off phase).
+        const blink = ev.ready < 0.6 ? Math.floor(ev.ready / 0.1) % 2 === 0 : true;
+        if (blink) pixText('READY', mx, y, P4, state === 'WINDUP' ? '#ffffff' : readyColor, alpha);
+        else drawMeter(mx, my, 1, col, true);
+      } else if (state === 'ACTIVE' || state === 'EXPIRED') {
+        // Just fired: meter empty, restarting from the real cooldown; the icon/name stay lit briefly.
+        drawMeter(mx, my, s.progress, col, true);
+      } else {
+        drawMeter(mx, my, locked ? 0 : s.progress, col, false);
+      }
+      ctx.restore();
+      return total;
+    }
+    function drawMeter(x, y, prog, col, justFired) {
+      const n = HUD.segs, full = Math.floor(prog * n + 1e-9), part = prog * n - full;
+      for (let i = 0; i < n; i++) {
+        const sx = Math.round(x + i * (HUD.segW + HUD.segGap));
+        ctx.fillStyle = S.PIXEL_OUTLINE; ctx.fillRect(sx - 2, y - 2, HUD.segW + 4, HUD.segH + 4);
+        ctx.fillStyle = '#3a3d45'; ctx.fillRect(sx, y, HUD.segW, HUD.segH);
+        if (i < full) { ctx.fillStyle = justFired ? mixHex(col, '#ffffff', 0.3) : col; ctx.fillRect(sx, y, HUD.segW, HUD.segH); }
+        else if (i === full && part > 0) { ctx.fillStyle = col; const h = Math.round(HUD.segH * part); ctx.fillRect(sx, y + HUD.segH - h, HUD.segW, h); }
+      }
+    }
+    /** Persistent rows above the arena, one side per fighter; they appear at FIGHT! (after the loadout card). */
+    function drawAbilityHud() {
+      if (!AB) return;
+      const cdS = st.countdown && st.countdown.stages;
+      const showF = cdS && cdS.length ? cdS[cdS.length - 1].frame : 0;
+      for (const [side, c] of [['left', left], ['right', right]]) {
+        const list = slotsOf(c);
+        list.forEach((s, i) => {
+          const y = A.y - HUD.bottomGap - HUD.rowH / 2 - (list.length - 1 - i) * (HUD.rowH + HUD.rowGap);
+          const a = clamp01((st.frame - showF - 4 * i) / 8);
+          if (a > 0) drawAbilityRow(s, side, y, a);
+        });
+      }
+    }
+
+    /** Short telegraph while an ability winds up (engine WINDUP state), chosen by the registry's ui.telegraph. */
+    function drawTelegraphs() {
+      if (!AB) return;
+      for (const s of AB.slots) {
+        if (s.state !== 'WINDUP') continue;
+        const U = uiOf(s.def), V = s.def.visual_effect || {}, k = s.activeFrac, col = V.color || '#f2f2f0', col2 = V.color2 || col;
+        const c = s.owner, o = AB.originOf(s), h = battle.hubWorld(c);
+        const px = (x, y, cc, sz = P) => { ctx.fillStyle = cc; ctx.fillRect(Math.round(x - sz / 2), Math.round(y - sz / 2), sz, sz); };
+        ctx.save();
+        if (U.telegraph === 'gather') {
+          // Two rings of pixels converge on the origin (e.g. flame gathering on the blade),
+          // plus a flicker at the centre that grows as the wind-up completes.
+          for (let ring = 0; ring < 2; ring++) {
+            for (let i = 0; i < 10; i++) {
+              const a = (i / 10) * Math.PI * 2 + ring * 0.31 + k * 1.2, r = (150 - ring * 50) * (1 - k) + 16;
+              ctx.globalAlpha = 0.55 + 0.45 * k; px(o.x + Math.cos(a) * r, o.y + Math.sin(a) * r, (i + ring) % 2 ? col : col2);
+            }
+          }
+          const core = Math.round(P * (0.6 + 0.8 * k));
+          ctx.globalAlpha = 0.6 + 0.4 * k; px(o.x, o.y, (st.frame >> 1) % 2 ? col2 : '#ffffff', core);
+        } else if (U.telegraph === 'aim') {
+          // A dotted line of outlined pixels toward the enemy (where the dash will go), growing out.
+          const e = battle.hubWorld(c.enemy), dx = e.x - h.x, dy = e.y - h.y, d = Math.hypot(dx, dy) || 1;
+          const n = 7, shown = Math.min(n, 1 + Math.floor(k * n));
+          for (let i = 1; i <= shown; i++) {
+            const x = h.x + (dx / d) * (c.obj.hub.r + 20 + i * 38), y = h.y + (dy / d) * (c.obj.hub.r + 20 + i * 38);
+            ctx.globalAlpha = 1 - (i - 1) * 0.08;
+            px(x, y, S.PIXEL_OUTLINE, Math.round(P * 1.3) + 6); px(x, y, i === shown ? '#ffffff' : col, Math.round(P * 1.3));
+          }
+        } else if (U.telegraph === 'charge') {
+          // Three outlined pixels light up one by one in front of the fighter along the aim
+          // (e.g. the bow's shot line), and its sprite flickers in the ability colour.
+          const e = battle.hubWorld(c.enemy), dx = e.x - o.x, dy = e.y - o.y, d = Math.hypot(dx, dy) || 1;
+          const lit = Math.min(3, 1 + Math.floor(k * 3));
+          for (let i = 0; i < lit; i++) {
+            const r = c.obj.hub.r + 40 + i * P * 2.6, x = o.x + (dx / d) * r, y = o.y + (dy / d) * r;
+            ctx.globalAlpha = 1; px(x, y, S.PIXEL_OUTLINE, Math.round(P * 1.4) + 6); px(x, y, i === lit - 1 ? '#ffffff' : col, Math.round(P * 1.4));
+          }
+          // (the fighter's colour flicker is drawn with the sprite, under its HP circle: drawFighter)
+        } else if (U.telegraph === 'shake') {
+          for (let i = -3; i <= 3; i++) { ctx.globalAlpha = 0.8; px(o.x + i * P * 1.4, o.y + ((st.frame + i) % 2 ? -3 : 3), col2); }
+        } else if (U.telegraph === 'ring') {
+          const r = c.obj.hub.r + 26, m = 16;
+          for (let i = 0; i < m; i++) { if (i / m > k) break; const a = (i / m) * Math.PI * 2; ctx.globalAlpha = 0.8; px(h.x + Math.cos(a) * r, h.y + Math.sin(a) * r, col); }
+        }
+        ctx.restore();
+      }
+    }
+
+    /** 3 / 2 / 1 / FIGHT! : centred in the upper arena, pixel font, a one-step "pop" in, quick fade out. */
+    function drawCountdown() {
+      const cd = fx.countdown;
+      if (!cd) return;
+      const C = L.countdown, final = cd.final;
+      const fade = final ? clamp01(1 - (cd.age - cd.life) / 0.35) : clamp01((cd.life - cd.age) / 0.12);
+      const s = (final ? C.finalScale : C.scale) + (cd.age < 0.06 ? 2 : 0);
+      pixText(cd.label, L.width / 2, A.y + A.h * C.y, s, final ? TH.hurt : TH.text, fade, 'center');
+    }
+
+    /**
+     * Pre-fight loadout: each fighter's name and its abilities (icon + registered
+     * display name), two columns, in the empty lower arena. Shown from the start of
+     * the countdown lead-in until FIGHT!, then the compact HUD rows take over.
+     */
+    function drawLoadout() {
+      if (!AB || !st.countdown || !st.countdown.stages.length) return;
+      const O = L.loadout, cdS = st.countdown.stages, fightF = cdS[cdS.length - 1].frame;
+      const t = st.frame;
+      const inA = clamp01((t - 12) / 8), out = clamp01((fightF + 10 - t) / 12);
+      const a = Math.min(inA, out);
+      if (a <= 0) return;
+      const cols = [left, right].map((c) => ({ c, list: slotsOf(c) }));
+      const colW = (A.w - O.colGap) / 2;
+      const y0 = A.y + A.h * O.y - ((Math.max(...cols.map((x) => x.list.length)) + 1) * O.rowH) / 2;
+      cols.forEach(({ c, list }, ci) => {
+        const cx = A.x + (ci === 0 ? colW / 2 : colW + O.colGap + colW / 2);
+        pixText(c.displayName, cx, y0, O.titleScale, c.color, a, 'center');
+        if (!list.length) { pixText('NO ABILITIES', cx, y0 + O.rowH * 1.1, O.scale, TH.dim, a, 'center'); return; }
+        list.forEach((s, i) => {
+          const U = uiOf(s.def), V = s.def.visual_effect || {};
+          const nm = s.def.display_name.toUpperCase(), icon = iconImg(U.icon, V, false);
+          const iw = icon.width * O.scale, w = iw + 12 + pixTextW(nm, O.scale);
+          const x = cx - w / 2, y = y0 + O.rowH * (i + 1.15);
+          // Rows slide in one step (one sprite pixel) as they appear, staggered.
+          const ra = Math.min(a, clamp01((t - 16 - 8 * i) / 8));
+          ctx.save(); ctx.globalAlpha *= ra; ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(icon, Math.round(x), Math.round(y - icon.height * O.scale / 2), iw, icon.height * O.scale);
+          ctx.restore();
+          pixText(nm, x + iw + 12, y, O.scale, V.color || TH.text, ra);
+        });
+      });
+      pixText('VS', L.width / 2, y0, O.titleScale, TH.text, a, 'center');
     }
 
     function drawFighter(c) {
@@ -170,6 +510,18 @@
         drawSprite(projObj, 'normal', o.x + Math.cos(b.angle) * lx, o.y + Math.sin(b.angle) * lx, b.angle);
       }
       drawSprite(c.obj, variant, o.x, o.y, b.angle);
+      // Wind-up flicker: the fighter's sprite pulses in the ability colour while a
+      // 'charge' telegraph is winding up (engine WINDUP state).
+      if (AB && c.alive && (st.frame >> 2) % 2 === 0) {
+        const s = AB.slots.find((x) => x.owner === c && x.state === 'WINDUP' && uiOf(x.def).telegraph === 'charge');
+        if (s) {
+          const sp = c.obj.sprite;
+          ctx.save();
+          ctx.globalAlpha = 0.7; ctx.translate(o.x, o.y); ctx.rotate(b.angle); ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(tintVariant(c.obj, (s.def.visual_effect || {}).color || '#f2f2f0'), (-sp.ox - 0.5) * P, (-sp.oy - 0.5) * P, sp.w * P, sp.h * P);
+          ctx.restore();
+        }
+      }
     }
 
     function drawHp(c) {
@@ -219,15 +571,54 @@
         const s = pp.age < 0.06 ? 1.15 : 1;
         ctx.translate(pp.x, pp.y); ctx.scale(s, s);
         if (pp.crit) text('CRIT!', 0, -pp.size * 0.72, Math.round(pp.size * 0.5), TH.hurt);
-        text(pp.text, 0, 0, pp.size, pp.big ? TH.hurt : pp.glance ? TH.dim : TH.text, { stroke: Math.round(pp.size * 0.14) });
+        text(pp.text, 0, 0, pp.size, pp.color || (pp.big ? TH.hurt : pp.glance ? TH.dim : TH.text), { stroke: Math.round(pp.size * 0.14) });
         ctx.restore();
       }
     }
 
+    /**
+     * Bottom stats, per side in the fighter's colour:
+     *   Damage: N   total damage this fighter has dealt so far (fx.dmg, summed from the
+     *               real damage events); every event pops a "+N" (exact amount) from it
+     *   DMG ~X      small, dim reference: the weapon's nominal hit right now =
+     *               registered base damage x current fight heat (the engine's
+     *               c.currentPower). "~" because every real hit is scaled by the
+     *               physics (impact speed, mass, angle), so hits vary around it.
+     *   extra stat  from data/objects.json if the fighter has one (bow: "Arrows: N",
+     *               arrows fired so far)
+     */
     function drawStats() {
-      const y = L.stats.y, fs = L.stats.fontSize;
-      text(`${left.def.stat.label}: ${Math.round(left[left.def.stat.key])}`, A.x, y, fs, left.color, { align: 'left' });
-      text(`${right.def.stat.label}: ${Math.round(right[right.def.stat.key])}`, A.x + A.w, y, fs, right.color, { align: 'right' });
+      const y = L.stats.y, fs = L.stats.fontSize, fs2 = L.stats.subFontSize || Math.round(fs * 0.8);
+      for (const [c, side] of [[left, 'left'], [right, 'right']]) {
+        const total = (fx.dmg && fx.dmg[c.name]) || 0;
+        const label = 'Damage: ', num = String(total);
+        const edge = side === 'left' ? A.x : A.x + A.w;
+        // Tiny bump of the counter itself when it changes (6 %, ~0.1 s).
+        const bump = fx.dmgBump && fx.dmgBump[c.name] < 0.1 ? 1.06 : 1;
+        ctx.save();
+        ctx.translate(edge, y); ctx.scale(bump, bump);
+        text(label + num, 0, 0, fs, c.color, { align: side });
+        ctx.restore();
+        const numX = side === 'left' ? edge + textWidth(label, fs) + textWidth(num, fs) / 2 : edge - textWidth(num, fs) / 2;
+        // Popups that are alive at the same time sit side by side (newest furthest toward
+        // the middle), spaced by their real pixel widths, so rapid hits never overlap.
+        let cursor = 0;
+        for (const pp of (fx.dmgPops || [])) {
+          if (pp.who !== c.name) continue;
+          const k = pp.age / pp.life;
+          const a = k < 0.55 ? 1 : 1 - (k - 0.55) / 0.45;
+          const rise = 18 * Math.min(1, pp.age / 0.35);
+          const dir = side === 'left' ? 1 : -1;
+          const s = pp.age < 0.07 ? 6 : 5, str = `+${pp.amount}`, w = pixTextW(str, 5);
+          const px = numX + dir * (cursor + (cursor ? w / 2 : 0)), py = y - fs * 0.5 - 24 - rise;
+          cursor += (cursor ? w : w / 2) + 14;
+          pixText(str, px, py, s, c.color, a, 'center');
+        }
+        let ly = y + L.stats.nominalGap;
+        pixText(`DMG ~${Math.round(c.currentPower)}`, edge, ly, L.stats.nominalScale, mixHex(c.color, TH.dim, 0.45), 1, side);
+        ly += L.stats.subGap;
+        if (c.def.stat) text(`${c.def.stat.label}: ${Math.round(c[c.def.stat.key])}`, edge, ly, fs2, c.color, { align: side });
+      }
     }
 
     function drawResult() {
@@ -241,10 +632,12 @@
       ctx.save();
       ctx.globalAlpha = a;
       ctx.fillStyle = 'rgba(14,15,18,0.88)';
-      ctx.fillRect(A.x, cy - 150, A.w, 330);
+      ctx.fillRect(A.x, cy - 150, A.w, AB ? 380 : 330);
       text(w ? `${w.displayName} WINS` : 'DRAW', L.width / 2, cy - 60, 124, w ? w.color : TH.text);
       if (w) {
         const rows = [['HP LEFT', Math.max(0, Math.ceil(w.hp))], ['HITS', w.hitsLanded], ['DAMAGE DEALT', w.damageDealt]];
+        // One extra line when abilities were in play: how many times the winner used them (from the engine counters).
+        if (AB) { const used = slotsOf(w).reduce((n, s) => n + s.stats.triggered, 0); rows.push(['ABILITIES USED', used]); }
         rows.forEach(([k, v], i) => {
           const ry = cy + 48 + i * 50;
           text(k, L.width / 2 - 20, ry, 42, TH.dim, { align: 'right', stroke: 0 });
@@ -266,15 +659,23 @@
       if (sh > 0.05) ctx.translate(Math.round(Math.sin(st.frame * 2.3) * sh), Math.round(Math.cos(st.frame * 3.1) * sh));
       drawProjectiles((p) => p.state === 'stuck' || p.state === 'loose');
       drawProjectiles((p) => p.state === 'embedded');
+      drawZones();
+      drawTrails();
       const order = st.loser ? [st.loser, st.winner] : [left, right];
       for (const c of order) drawFighter(c);
       drawProjectiles((p) => p.state === 'flying');
+      drawStatuses();
       for (const c of order) drawHp(c);
+      drawTelegraphs();
       drawEffects();
+      drawTags();
       drawPopups();
       ctx.restore();
       ctx.lineWidth = A.border; ctx.strokeStyle = TH.border;
       ctx.strokeRect(A.x, A.y, A.w, A.h);
+      drawAbilityHud();
+      drawLoadout();
+      drawCountdown();
       drawResult();
       drawStats();
     }

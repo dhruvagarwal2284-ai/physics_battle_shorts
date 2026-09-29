@@ -111,6 +111,55 @@ const SFX = {
     // An arrow passing close by: a short, quiet band-passed air sound.
     addNoise(mix, t - 0.04, r, { dur: 0.16, amp: 0.1, attack: 0.05, decay: 18, lp: 0.35, hp: 0.93 });
   },
+  // ---- ability sounds (chosen by the ability's `audio_effect`) ----
+  flame(mix, t, r) {
+    // Whoomph: low swell + crackle.
+    addNoise(mix, t, r, { dur: 0.45, amp: 0.3, attack: 0.03, decay: 7, lp: 0.12 });
+    addTone(mix, t, { f0: 90, f1: 60, dur: 0.3, amp: 0.25, decay: 10 });
+    for (let i = 0; i < 5; i++) addNoise(mix, t + 0.08 + i * 0.07 * r.range(0.6, 1.4), r, { dur: 0.02, amp: 0.1, decay: 150, lp: 0.9 });
+  },
+  sizzle(mix, t, r) {
+    addNoise(mix, t, r, { dur: 0.15, amp: 0.1, attack: 0.01, decay: 18, lp: 0.7, hp: 0.9 });
+  },
+  dash(mix, t, r) {
+    // Fast rising whoosh.
+    addNoise(mix, t, r, { dur: 0.3, amp: 0.2, attack: 0.02, decay: 9, lp: 0.3, hp: 0.95 });
+    addTone(mix, t, { f0: 180, f1: 420, dur: 0.18, amp: 0.08, decay: 12, type: 'tri' });
+  },
+  arcane(mix, t, r) {
+    // Three short chiming square blips (the volley).
+    const base = r.range(620, 700);
+    for (let i = 0; i < 3; i++) addTone(mix, t + i * 0.05, { f0: base * (1 + 0.25 * i), f1: base * (1.5 + 0.25 * i), dur: 0.12, amp: 0.07, decay: 18, type: 'square' });
+  },
+  arcane_hit(mix, t, r) {
+    addTone(mix, t, { f0: 900, f1: 300, dur: 0.14, amp: 0.1, decay: 20, type: 'square' });
+  },
+  pierce(mix, t, r) {
+    // Sharp high tick + short scrape.
+    addTone(mix, t, { f0: 2600, f1: 1800, dur: 0.07, amp: 0.08, decay: 45 });
+    addNoise(mix, t, r, { dur: 0.06, amp: 0.1, decay: 60, lp: 0.8, hp: 0.95 });
+  },
+  quake(mix, t, r) {
+    addTone(mix, t, { f0: 55, f1: 35, dur: 0.6, amp: 0.5, decay: 5 });
+    addNoise(mix, t, r, { dur: 0.5, amp: 0.25, decay: 7, lp: 0.08 });
+  },
+  reflect(mix, t, r) {
+    const base = r.range(1200, 1400);
+    for (const m of [1, 2.01]) addTone(mix, t, { f0: base * m, dur: 0.25, amp: 0.06, decay: 14 });
+  },
+  // ---- presentation cues (quiet, short) ----
+  ready(mix, t, r) {
+    // Two rising square blips: "ability ready".
+    addTone(mix, t, { f0: 660, dur: 0.06, amp: 0.05, decay: 30, type: 'square' });
+    addTone(mix, t + 0.06, { f0: 990, dur: 0.08, amp: 0.05, decay: 26, type: 'square' });
+  },
+  countTick(mix, t, r) {
+    addTone(mix, t, { f0: 520, dur: 0.1, amp: 0.09, decay: 24, type: 'square' });
+  },
+  countGo(mix, t, r) {
+    addTone(mix, t, { f0: 780, dur: 0.22, amp: 0.1, decay: 10, type: 'square' });
+    addTone(mix, t, { f0: 1170, dur: 0.22, amp: 0.05, decay: 10, type: 'square' });
+  },
 };
 
 /**
@@ -142,6 +191,11 @@ function synthesize(events, o) {
       case 'NEAR_MISS': if (e.kind === 'arrow' && allow('whiz', t, 0.2)) SFX.whiz(mix, (e.atFrame != null ? e.atFrame : e.frame) / o.fps, r); break;
       case 'DEFEATED': SFX.defeat(mix, t, r); break;
       case 'TIME_UP': SFX.whistle(mix, t, r); break;
+      case 'COUNTDOWN': (e.final ? SFX.countGo : SFX.countTick)(mix, t, r); break;
+      case 'ABILITY_READY': if (allow('ready', t, 0.4)) SFX.ready(mix, t, r); break;
+      // Abilities: the event carries the registered sound name (unknown names are ignored).
+      case 'ABILITY_TRIGGERED': if (e.sfx && SFX[e.sfx] && allow('ab:' + e.ability, t, 0.1)) SFX[e.sfx](mix, t, r, e); break;
+      case 'ABILITY_HIT': if (e.sfx && SFX[e.sfx] && allow('abh:' + e.ability, t, 0.12)) SFX[e.sfx](mix, t, r, e); break;
       default: break;
     }
   }

@@ -76,7 +76,7 @@ async function main() {
 
   const events = r.battle.state.events;
   const result = buildResult({ plan, summary: r.summary, events, jobId: job.job_id, effective });
-  const qa = runQa({ plan, spec, summary: r.summary, events, validation: r.validation, render, totalFrames: r.totalFrames, divergence: r.divergence, fightStart: scenario.timing.intro });
+  const qa = runQa({ plan, spec, summary: r.summary, events, validation: r.validation, render, totalFrames: r.totalFrames, divergence: r.divergence, fightStart: r.battle.state.fightStart });
   if (!thumbOk) { qa.passed = false; qa.failed.push('thumbnail: could not be extracted'); qa.checks.push({ group: 'file', name: 'thumbnail', pass: false, detail: 'could not be extracted' }); }
   result.qa = { passed: qa.passed, failed: qa.failed };
   writeJson('result.json', result);

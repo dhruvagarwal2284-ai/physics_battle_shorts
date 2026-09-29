@@ -172,8 +172,151 @@ configurable lifetime, and anything leaving the arena is removed.
   (seconds after `from`), capped at `max`. It is the same for both fighters and never
   looks at who is ahead, so there's no rubber-banding (a test checks every hit
   against this neutral formula). Late exchanges carry more weight for whoever lands
-  them, so a fighter on low HP can still win with one good hit. The bottom
-  `Damage:` counter shows the sword's base power × heat.
+  them, so a fighter on low HP can still win with one good hit.
+
+**Bottom stats.** These are per fighter, in the fighter's colour, on its side.
+
+| Element | Meaning | Source |
+|---|---|---|
+| `Damage: N` (main) | total damage dealt so far | the sum of that fighter's real damage events (`HIT`, `CRITICAL_HIT`, direct `ABILITY_HIT`); it equals `result.json` `damage_by` |
+| `+N` (popup) | exactly what one hit dealt | the event's `amount`, including physics variation and ability modifiers |
+| `DMG ~X` (small, dim) | the weapon's nominal hit right now | the registered base (sword `basePower` 8.5, bow `damage` 6.8) × the current heat |
+| `Arrows: N` (bow) | arrows fired so far | the engine's `arrowsFired` |
+
+The `DMG` value has a "~" because the base is only the scale. Every real hit multiplies it by the impact factor (impulse relative to a typical hit, 0.4–1.9) and by the angle factor. Over 60 seeds, a hit's actual damage relative to `DMG` has these quartiles:
+
+- sword: 0.78 / 0.99 / 1.24
+- bow: 0.61 / 0.85 / 1.10
+
+`DMG` grows with heat, starting at ~9 and ~7.
+
+## Abilities (fantasy moves on top of the physics)
+
+Abilities are registered capabilities, stored in `data/abilities.json`.
+`engine/abilities.js` runs them. It contains only generic physical components and
+never names a weapon or an ability. With no abilities configured the engine never
+creates the system, so ability-free battles are bit-identical to before (a test
+checks this, and seeds 1–30 were compared by hash).
+
+Each ability is built from components, and every component acts on real bodies:
+
+| Component | What it does physically |
+|---|---|
+| `impulse` | One velocity change applied to the owner, e.g. a dash toward the enemy's predicted position |
+| `radial_impulse` | A shockwave that shoves enemy bodies and projectiles away from a point. Strength falls off with distance. It can shake stuck arrows loose. |
+| `area_hazard` | A zone that exists for a set time. Inside it: an updraft (upward force), drag, and optional burn ticks. |
+| `projectile_spawn` | Extra projectile bodies with their own gravity scale and a limited homing force, so they curve and can be dodged |
+| `projectile_modifier` | Changes the owner's next shots, e.g. pierce (non-solid contact through the weapon, with a speed loss) or a speed multiplier |
+| `status` | Temporary gravity scale, action lock, or a reflect window (an elastic mirror bounce about the contact normal; the projectile changes owner) |
+| `damage_over_time` / `direct_damage` | Small, capped damage tied to a zone or shockwave. It doesn't raise heat and doesn't count as a hit. |
+
+The engine never teleports anything and never sets a position. Every effect is a
+velocity change or a force.
+
+**Triggers.** Supported triggers: `ON_COOLDOWN_READY` (with distance and
+incoming-projectile conditions), `ON_HEAVY_HIT`, `ON_CRITICAL_HIT`, `ON_LOW_HEALTH`,
+`ON_PROJECTILE_HIT`, `ON_PROJECTILE_MISS`, `ON_LANDING`, `ON_BOUNCE`, `ON_BLOCK`,
+`ON_DEFLECT`, `ON_DEFEAT_NEAR` and `ON_RANDOM_WINDOW`. Abilities use their own
+seeded RNG stream, so the same seed and configuration always give the same battle
+(verified in Node and Chromium).
+
+**Limits.**
+
+- Each ability declares a cooldown, a duration, and `limits` (max speed, radius,
+  damage, simultaneous instances).
+- Every value must sit inside the ability's limits, and those limits must sit
+  inside the engine `CAPS`.
+- A definition that breaks this is rejected at load time.
+- At most 2 abilities per fighter.
+
+**Registry.**
+
+| Ability | Weapon | Trigger | Cooldown | Effect |
+|---|---|---|---|---|
+| `flame_slash` | sword | ready and within 340 px | 8 s | Shockwave shove plus a 1.6 s fire zone (updraft and burn, max 6 dmg) |
+| `lunge` | sword | ready at 520–900 px | 12 s | Dash impulse toward the bow's lead point, with gravity at 0.35× for 0.6 s |
+| `arcane_volley` | bow | ready and at least 350 px away | 10 s | 3 homing bolts: low gravity, 0.4× damage, 1.6× knockback |
+| `piercing_arrow` | bow | the sword blocks an arrow | 10 s | The next arrow passes through the blade or guard (−20 % speed) |
+| `earthquake` | hammer | a hard landing | 8 s | A ground shockwave that also frees stuck arrows. Not selectable until a hammer fighter exists. |
+| `reflect` | shield | an incoming projectile | 6 s | A 0.8 s elastic reflect window. Not selectable until a shield fighter exists. |
+
+Balance: I tested 80 seeds per pairing.
+
+- Mirrored kits ranged from 35/80 to 47/80 sword wins; with no abilities it was 48/80.
+- Abilities account for only 3–10 % of all damage.
+- These figures were re-measured after the wind-ups were added.
+- Basic combat still decides fights: the ability damage share is also covered by a test.
+
+**Visuals** stay in the existing pixel style, with nothing full-screen and no bloom:
+
+- a short name tag above the fighter;
+- a burst of pixel chips;
+- a flickering pixel ember field for zones;
+- square-pixel trails and two faint tinted afterimages for a dash;
+- tinted sprites for magic or piercing arrows;
+- a dotted pixel ring for reflect.
+
+Each ability names a short procedural sound (`video/audio.js`).
+
+Events emitted: `ABILITY_READY`, `ABILITY_WINDUP`, `ABILITY_TRIGGERED`, `ABILITY_HIT`,
+`ABILITY_MISSED`, `ABILITY_EXPIRED`, `ABILITY_COOLDOWN`.
+
+`result.json` gains three fields:
+
+- `ability_loadout`: the chosen kit.
+- `abilities`: per fighter, `{assigned, used, hits, misses}`, counted from the events.
+- `ability_stats`: per ability.
+
+### Making abilities readable (presentation)
+
+The UI is built so the viewer learns the rules just by watching: anticipation, then action, then consequence. Every element reads the real engine state or events. Nothing is timed by the UI on its own.
+
+**Countdown.** `scenario.timing.countdown` sets the stages. The default is `3, 2, 1, FIGHT!`, with 0.75 s per stage.
+
+- The countdown adds a short pre-roll: 3.1 s with a loadout to show, 2.5 s without one (`lead_no_abilities`).
+- The fight keeps its own clock (`state.clock`), so it is the same battle as before, just shifted.
+- With `countdown: false`, a battle is bit-identical to the old engine.
+- `stages` can be changed, e.g. `["READY","3","2","1","GO"]`.
+- The countdown is drawn in pixel type in the empty top band of the arena, with a quiet tick sound.
+
+**Loadout card.** During the countdown, a compact two-column card sits in the empty lower arena. Each fighter's name appears above its abilities, shown as icon plus registered `display_name`. A fighter with no abilities shows `NO ABILITIES`. The card fades out at FIGHT!.
+
+**HUD rows.** Above the arena on each fighter's side there is one compact row per ability: `[icon] SHORT-NAME` plus an 8-segment pixel meter.
+
+- The meter is the engine's real cooldown progress (`slot.progress`).
+- While charging, the icon and name are dimmed.
+- READY shows as white `READY` text. It blinks with a pulse of the icon and a quiet two-blip sound for about 0.5 s after `ABILITY_READY`.
+- Abilities with charges show `×N`.
+- The header moves up 86 px to make room, but only when abilities exist.
+
+**Engine states.** Each slot has `state`, one of LOCKED, CHARGING, COOLDOWN, READY, WINDUP, ACTIVE, EXPIRED.
+
+- CHARGING is the first charge; COOLDOWN is after a use.
+- `progress` is 0 to 1, taken from the real timers.
+
+**Telegraph.** An ability with `windup` > 0 commits when its trigger conditions hold, then fires after the wind-up (0.25–0.3 s here). During that time the engine is in `WINDUP` and a short telegraph is drawn. The fighters keep moving, so the ability can still miss. The kind comes from `ui.telegraph` in the registry:
+
+| Telegraph | Look | Used by |
+|---|---|---|
+| `gather` | pixel rings converge on the origin | flame slash |
+| `aim` | an outlined dotted line toward the enemy | lunge |
+| `charge` | three pixels light up along the aim, and the sprite flickers in the ability colour | arcane volley |
+| `shake` | ground pixels jitter | earthquake |
+| `ring` | a ring closes around the fighter | reflect |
+
+**Activation label.** The registered display name appears near the fighter, e.g. `FLAME SLASH!`, and fades after 0.9 s.
+
+- An extra line shows the consequence from the events: `-N` for ability damage, `HIT`, or `×3` for a volley.
+- A dim `MISS` appears when `ABILITY_MISSED` arrives.
+- Labels are clamped inside the arena.
+
+**Result card.** When abilities were in play, it adds one line: `ABILITIES USED`.
+
+All of this is generic. The registry's `ui` block (`short`, `icon`, `telegraph`) plus `display_name` and `visual_effect.color` drive it. No UI code names an ability, and a test checks that. Icons are authored 7×7 pixel art with the standard outline, in `engine/glyphs.js`, along with a 5×7 bitmap font. The available icons are `flame`, `dash`, `bolt`, `burst`, `pierce`, `quake`, `ring` and `crest`.
+
+Adding an ability means adding a JSON entry built from existing components. If
+it passes validation, the API, the Groq schema and the n8n flow pick it up with
+no code changes.
 
 ## Battle-quality report (development only)
 
@@ -220,8 +363,10 @@ No frame files are written to disk. The CLI and the service share one pipeline
 | Module | Role |
 |--------|------|
 | `engine/battle.js` | Physics and combat logic on Matter.js. It emits typed events and never draws. |
-| `engine/events.js` | Event bus plus a frame-stamped log. Event types: `HIT`, `CRITICAL_HIT`, `BLOCK`, `DEFLECT`, `BOUNCE`, `HEAVY_IMPACT`, `LOW_HEALTH`, `DEFEATED`, `FIRE`, `STICK`, `CLASH`, `LUNGE`, `FIGHT`, `TIME_UP` |
+| `engine/abilities.js` | Generic ability components (impulses, zones, spawned or modified projectiles, statuses), triggers and limits. Created only when abilities are configured. |
+| `engine/events.js` | Event bus plus a frame-stamped log. Event types: `HIT`, `CRITICAL_HIT`, `BLOCK`, `DEFLECT`, `BOUNCE`, `HEAVY_IMPACT`, `LOW_HEALTH`, `DEFEATED`, `FIRE`, `STICK`, `CLASH`, `LUNGE`, `FIGHT`, `TIME_UP`, `COUNTDOWN`, and the `ABILITY_*` events |
 | `engine/fx.js` | Restrained feedback: damage numbers, a small pixel flash, a few pixel chips, a sprite hit-flash, HP-bar easing, and a tiny shake / 50–70 ms hit-stop only on heavy hits and crits |
+| `engine/glyphs.js` | 5×7 pixel font and the authored 7×7 ability icons (outlined like the sprites) |
 | `engine/renderer.js` | Flat Canvas 2D. It reads body poses and fx state and never mutates them. |
 | `video/audio.js` | Simple physical SFX (bow release, arrow thwack, light/heavy metal impact, deflection clink, wall tap, final clatter) placed at `event.frame / fps`. No music or stingers. |
 
