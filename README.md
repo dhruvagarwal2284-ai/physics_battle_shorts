@@ -9,7 +9,9 @@ It also runs as a local **content-generation service** that n8n and Groq can dri
 (`npm run engine`, port 3810). Groq only *chooses* a configuration from the registered
 fighters, arenas and parameter ranges. The engine alone runs the physics, decides the
 winner, renders, encodes and runs QA, with no LLM involved.
-See **[docs/SERVICE.md](docs/SERVICE.md)** for the API, Groq, n8n workflows and the output audit trail.
+See **[docs/SERVICE.md](docs/SERVICE.md)** for the API, Groq, n8n workflows and the output audit trail,
+and **§8 Operations** there for the daily 18:00 IST automation (start/stop, disabling uploads,
+the schedule switch, recovery, OAuth renewal).
 
 The output is 1080x1920, 60 fps, H.264 with an AAC soundtrack. Each video runs
 until someone is knocked out (roughly 19–52 s, median about 38 s) plus a short
@@ -51,6 +53,16 @@ Service (details in docs/SERVICE.md):
     npm run generate:test     # known-good plan -> running engine -> MP4 -> QA -> prints the output folder
     npm run groq:test         # Groq -> structured JSON -> validation (no engine run; needs GROQ_API_KEY)
     npm run pipeline:test     # Groq -> engine -> MP4 -> QA (needs GROQ_API_KEY + running engine)
+
+Daily automation (n8n; details in docs/SERVICE.md §5 and §8):
+
+    npm run n8n:build         # regenerate n8n/*.json (production_daily.json, production_error_alert.json, legacy phase 1-3)
+    npm run n8n:setup         # import into the local n8n + wire credentials (n8n stopped); never activates the schedule
+    npm run n8n:status        # imported / published workflows and required credentials
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\install-startup-tasks.ps1   # engine + n8n at logon
+    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\windows\stop-services.ps1           # stop both now
+
+Uploads stay off until `.env` has `YOUTUBE_UPLOAD_ENABLED=true` (default `false`, visibility default `private`).
 
 None of the CLI commands need Groq, n8n, a network or any API key.
 
@@ -396,6 +408,6 @@ and register it in `engine/objects/index.js`.
 
 ## Not yet built (by design)
 
-Other matchups (the registry is ready for them), LLM-written titles, analytics
-feedback, and enabled YouTube upload. The upload is prepared in the phase-3 n8n
-workflow but disabled, and fixed to private.
+Other matchups (the registry is ready for them), LLM-written titles and analytics
+feedback. YouTube upload is implemented in the production n8n workflow (idempotent,
+switch and visibility in `.env`, default off and private); see docs/SERVICE.md §8.

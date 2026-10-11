@@ -33,10 +33,19 @@ function config() {
     host: env.ENGINE_HOST || '127.0.0.1',
     apiKey: env.ENGINE_API_KEY || '',
     outputDir: out,
-    engineUrl: env.ENGINE_URL || `http://127.0.0.1:${Number(env.ENGINE_PORT || 3810)}`,
+    engineUrl: env.ENGINE_API_URL || env.ENGINE_URL || `http://127.0.0.1:${Number(env.ENGINE_PORT || 3810)}`,
     groqKey: env.GROQ_API_KEY || '',
     groqModel: env.GROQ_MODEL || '',
     youtubeUploadEnabled: /^(1|true|yes)$/i.test(env.YOUTUBE_UPLOAD_ENABLED || 'false'),
+    // Visibility for automated uploads: private | unlisted | public (anything else -> private).
+    youtubeVisibility: ['private', 'unlisted', 'public'].includes(String(env.YOUTUBE_VISIBILITY || '').trim().toLowerCase()) ? String(env.YOUTUBE_VISIBILITY).trim().toLowerCase() : 'private',
+    // Telegram target for the production workflow's success message (the bot token lives in n8n).
+    telegramChatId: String(env.TELEGRAM_CHAT_ID || '').trim(),
+    // Where the n8n error workflow drops failure records when the engine is unreachable.
+    // Must be inside n8n's allowed file folder (N8N_RESTRICT_FILE_ACCESS_TO, default ~/.n8n-files).
+    pendingRunsDir: env.PBS_PENDING_RUNS_DIR && env.PBS_PENDING_RUNS_DIR.trim()
+      ? path.resolve(ROOT, env.PBS_PENDING_RUNS_DIR.trim())
+      : path.join(require('os').homedir(), '.n8n-files', 'physics_battle_shorts', 'pending_runs'),
   };
 }
 

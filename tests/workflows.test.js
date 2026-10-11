@@ -1,0 +1,318 @@
+// Production n8n workflows: structure (what can reach what) and the decision logic of every
+// Code node, executed with a stubbed n8n context. No n8n, network or engine needed.
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = path.resolve(__dirname, '..');
+const gen = require('../scripts/build-n8n-workflows');
+const C = gen.CODE;
+
+const prod = gen.buildProductionWorkflow();
+const errWf = gen.buildErrorWorkflow();
+const byName = (wf, n) => wf.nodes.find((x) => x.name === n);
+const edges = (wf) => {
+  const out = {};
+  for (const [from, c] of Object.entries(wf.connections)) out[from] = (c.main || []).flatMap((o, i) => (o || []).map((l) => ({ to: l.node, out: i })));
+  return out;
+};
+/** Every simple path from `from` to `to` (cycles cut). */
+function paths(wf, from, to) {
+  const E = edges(wf), res = [];
+  const walk = (n, seen) => {
+    if (n === to) { res.push(seen); return; }
+    for (const e of E[n] || []) if (!seen.includes(e.to)) walk(e.to, seen.concat(e.to));
+  };
+  walk(from, [from]);
+  return res;
+}
+const reachable = (wf, from) => {
+  const E = edges(wf), seen = new Set([from]), q = [from];
+  while (q.length) for (const e of E[q.shift()] || []) if (!seen.has(e.to)) { seen.add(e.to); q.push(e.to); }
+  return seen;
+};
+
+// ---- run a Code node's JS with a fake n8n context
+function run(js, { json = {}, nodes = {}, runIndex = 0, input = null, now } = {}) {
+  const $ = (name) => {
+    if (!(name in nodes)) throw new Error(`Referenced node is unexecuted: ${name}`);
+    const v = nodes[name];
+    const item = v && v.__item ? v.__item : { json: v };
+    return { first: () => item, last: () => item, all: () => [item] };
+  };
+  const realNow = Date.now;
+  if (now) Date.now = () => now;
+  try {
+    // eslint-disable-next-line no-new-func
+    const fn = new Function('$json', '$', '$runIndex', '$execution', '$workflow', '$input', js);
+    return fn(json, $, runIndex, { id: '4711' }, { name: 'PBS production — daily Short 18:00 IST' }, { first: () => input || { json } });
+  } finally { Date.now = realNow; }
+}
+const CTX = { run_key: 'pbs-2026-10-11', run_date_ist: '2026-10-11', engine_url: 'http://127.0.0.1:3810', execution_id: '4711', started_at: '2026-10-11T12:30:00.000Z', health_wait_seconds: 15, health_max_checks: 8, poll_seconds: 15, max_polls: 120, max_failed_jobs_per_run: 3 };
+
+// ================================================================= structure
+test('production workflow: manual + daily 18:00 trigger in Asia/Kolkata, failure workflow attached, imported inactive', () => {
+  assert.equal(prod.active, false);
+  assert.equal(prod.settings.timezone, 'Asia/Kolkata');
+  assert.equal(prod.settings.errorWorkflow, errWf.id);
+  const sched = prod.nodes.find((n) => n.type === 'n8n-nodes-base.scheduleTrigger');
+  assert.deepEqual(sched.parameters.rule.interval, [{ field: 'days', daysInterval: 1, triggerAtHour: 18, triggerAtMinute: 0 }]);
+  assert.ok(prod.nodes.find((n) => n.type === 'n8n-nodes-base.manualTrigger'));
+  assert.equal(prod.nodes.indexOf(byName(prod, 'Manual trigger')), 0, 'manual trigger first (n8n CLI starts at the first starting node)');
+  const names = new Set(prod.nodes.map((n) => n.name));
+  assert.equal(names.size, prod.nodes.length, 'unique node names');
+  for (const wf of [prod, errWf]) for (const [from, c] of Object.entries(wf.connections)) {
+    assert.ok(wf.nodes.find((n) => n.name === from), from);
+    for (const o of c.main) for (const l of o) assert.ok(wf.nodes.find((n) => n.name === l.node), `${from} -> ${l.node}`);
+  }
+  assert.equal(errWf.settings.errorWorkflow, undefined, 'the failure workflow never calls itself');
+  assert.ok(errWf.nodes[0].type === 'n8n-nodes-base.errorTrigger');
+});
+
+test('production workflow: YouTube can only be reached after QA, the upload switch, the download and the recorded "uploading" state', () => {
+  for (const trigger of ['Manual trigger', 'Daily 18:00 IST']) {
+    const ps = paths(prod, trigger, 'YouTube upload');
+    assert.ok(ps.length > 0, 'YouTube is reachable');
+    for (const p of ps) {
+      for (const must of ['Engine healthy?', 'Get automation config', 'Decide job', 'Job ref', 'QA gate', 'Get upload record', 'Upload decision', 'Upload enabled?', 'Check download', 'Mark uploading', 'Check uploading']) {
+        assert.ok(p.includes(must), `${must} on every path to YouTube: ${p.join(' > ')}`);
+      }
+      assert.ok(p.indexOf('QA gate') < p.indexOf('Mark uploading') && p.indexOf('Mark uploading') < p.indexOf('YouTube upload'));
+    }
+  }
+  // the switch's TRUE output leads to the upload; FALSE to Mark skipped
+  const E = edges(prod);
+  assert.deepEqual(E['Upload enabled?'], [{ to: 'Download video', out: 0 }, { to: 'Mark skipped', out: 1 }]);
+  assert.match(byName(prod, 'Upload enabled?').parameters.conditions.conditions[0].leftValue, /action === 'upload'/);
+  // an already-uploaded job never reaches YouTube again
+  for (const p of paths(prod, 'Already uploaded?', 'YouTube upload')) assert.ok(p[1] !== 'Final upload record', 'already-uploaded branch bypasses upload');
+  assert.deepEqual(E['Already uploaded?'][0], { to: 'Final upload record', out: 0 });
+});
+
+test('production workflow: the video id is recorded right after the upload, before thumbnail, run record and Telegram', () => {
+  const E = edges(prod);
+  assert.deepEqual(E['YouTube upload'], [{ to: 'Check upload response', out: 0 }, { to: 'Classify upload error', out: 1 }]);
+  assert.deepEqual(E['Check upload response'], [{ to: 'Record uploaded', out: 0 }]);
+  assert.deepEqual(E['Record uploaded'], [{ to: 'Check recorded upload', out: 0 }]);
+  const p = paths(prod, 'Record uploaded', 'Telegram success')[0];
+  assert.ok(p.indexOf('Set thumbnail') > 0 && p.indexOf('Record run') > p.indexOf('Set thumbnail') && p.indexOf('Telegram success') > p.indexOf('Record run'));
+  // the YouTube upload sends the configured visibility, never a constant
+  const yt = byName(prod, 'YouTube upload');
+  assert.equal(yt.onError, 'continueErrorOutput');
+  assert.equal(yt.disabled, undefined, 'no disabled node that would silently pass items through');
+  assert.equal(yt.parameters.options.privacyStatus, "={{ $('Check config').first().json.youtube_visibility }}");
+});
+
+test('production workflow: notifications and thumbnails are best-effort and can never fail the run', () => {
+  for (const n of ['Telegram success', 'Download thumbnail', 'Set thumbnail', 'Record thumbnail']) assert.equal(byName(prod, n).onError, 'continueRegularOutput', n);
+  assert.deepEqual(edges(prod)['Telegram success'] || [], [], 'nothing runs after the notification');
+  for (const rec of ['Record run', 'Record uploaded', 'Record thumbnail', 'Mark uploading']) {
+    assert.equal(reachable(prod, 'Telegram success').has(rec), false, `Telegram cannot influence ${rec}`);
+  }
+  const tgErr = byName(errWf, 'Telegram failure');
+  assert.equal(tgErr.onError, 'continueRegularOutput');
+  for (const n of ['Pending record file', 'Write pending record']) assert.equal(byName(errWf, n).onError, 'continueRegularOutput', n);
+});
+
+test('production workflow: every loop is bounded (health wait and job polling only)', () => {
+  const E = edges(prod);
+  const back = [];
+  for (const [from, list] of Object.entries(E)) for (const e of list) if (reachable(prod, e.to).has(from)) back.push(`${from}->${e.to}`);
+  // the only cycles: health wait loop and job poll loop
+  const cycleNodes = new Set(back.flatMap((s) => s.split('->')));
+  for (const n of cycleNodes) assert.ok(['Engine health', 'Health check', 'Engine healthy?', 'Wait for engine', 'Job status', 'Job state', 'Job finished?', 'Wait for job'].includes(n), `unexpected loop through ${n}`);
+  // and the code that drives each loop throws at its limit
+  assert.throws(() => run(C.HEALTH_CHECK, { json: { error: { message: 'ECONNREFUSED' } }, nodes: { 'Run context': CTX }, runIndex: 7 }), /not healthy after 8 checks/);
+  assert.throws(() => run(C.JOB_STATE, { json: { statusCode: 200, body: { job_id: 'j', status: 'rendering' } }, nodes: { 'Run context': CTX, 'Job ref': { job_id: 'j' } }, runIndex: 119 }), /Timed out after 120 polls/);
+  assert.throws(() => run(C.JOB_STATE, { json: { error: { message: 'ECONNREFUSED' } }, nodes: { 'Run context': CTX, 'Job ref': { job_id: 'j' } }, runIndex: 119 }), /unreachable while polling/);
+  for (const w of ['Wait for engine', 'Wait for job']) assert.equal(byName(prod, w).parameters.unit, 'seconds');
+  assert.ok(byName(prod, 'Plan battle').parameters.options.timeout <= 300000);
+});
+
+test('production workflow: configuration comes from /automation/config only (no copied switches)', () => {
+  const txt = JSON.stringify(prod);
+  assert.doesNotMatch(txt, /youtube_upload_enabled:\s*(true|false)/, 'no hard-coded upload switch');
+  assert.doesNotMatch(txt, /privacyStatus":\s*"(private|public|unlisted)"/, 'no hard-coded visibility');
+  assert.match(byName(prod, 'Get automation config').parameters.url, /\/automation\/config$/);
+  assert.equal(byName(prod, 'Get automation config').credentials.httpHeaderAuth.name, 'Physics Engine API');
+  for (const n of ['Plan battle', 'Validate plan', 'Create job', 'Mark skipped', 'Mark uploading', 'Record uploaded', 'Record upload failed', 'Record thumbnail', 'Record run']) {
+    assert.equal(byName(prod, n).credentials.httpHeaderAuth.name, 'Physics Engine API', n);
+  }
+  assert.equal(prod.nodes.some((n) => n.credentials && n.credentials.httpHeaderAuth && n.credentials.httpHeaderAuth.name === 'Groq API'), false, 'Groq is called by the engine, not by n8n');
+  assert.match(byName(prod, 'Plan battle').parameters.url, /\/planner\/plan$/);
+});
+
+test('generated workflow files are up to date and contain no secrets', () => {
+  const all = gen.buildAll();
+  for (const [f, wf] of Object.entries(all)) {
+    const onDisk = fs.readFileSync(path.join(ROOT, 'n8n', f), 'utf8');
+    assert.equal(onDisk, JSON.stringify(wf, null, 2) + '\n', `n8n/${f} is stale: run node scripts/build-n8n-workflows.js`);
+    assert.doesNotMatch(onDisk, /gsk_[A-Za-z0-9]{10,}|Bearer [A-Za-z0-9]{16,}/, `${f}: no secrets`);
+  }
+  const e = fs.readFileSync(path.join(ROOT, 'n8n', 'production_error_alert.json'), 'utf8');
+  assert.match(e, /__TELEGRAM_CHAT_ID__/); assert.match(e, /__PENDING_RUNS_DIR__/);
+  assert.doesNotMatch(fs.readFileSync(path.join(ROOT, 'n8n', 'production_daily.json'), 'utf8'), /__TELEGRAM_CHAT_ID__|\b\d{8,12}\b"/, 'no chat id in the production workflow');
+});
+
+// ================================================================= node logic
+test('run context: run key is the India calendar date (stable all day, switches at IST midnight)', () => {
+  const at = (iso) => run(C.RUN_CONTEXT, { now: Date.parse(iso) })[0].json.run_key;
+  assert.equal(at('2026-10-11T12:30:00Z'), 'pbs-2026-10-11');      // 18:00 IST
+  assert.equal(at('2026-10-11T18:29:59Z'), 'pbs-2026-10-11');      // 23:59:59 IST
+  assert.equal(at('2026-10-11T18:30:00Z'), 'pbs-2026-10-12');      // 00:00 IST next day
+  assert.equal(at('2026-10-10T19:00:00Z'), 'pbs-2026-10-11');      // 00:30 IST
+  assert.equal(run(C.RUN_CONTEXT)[0].json.execution_id, '4711');
+});
+
+test('health check: healthy passes, unhealthy waits, the limit throws', () => {
+  const ok = run(C.HEALTH_CHECK, { json: { statusCode: 200, body: { status: 'ok', version: '1.0.0' } }, nodes: { 'Run context': CTX } });
+  assert.equal(ok[0].json.healthy, true);
+  const degraded = run(C.HEALTH_CHECK, { json: { statusCode: 503, body: { status: 'degraded' } }, nodes: { 'Run context': CTX }, runIndex: 2 });
+  assert.equal(degraded[0].json.healthy, false);
+});
+
+test('config check: refuses missing switch or invalid visibility; empty Telegram target is allowed', () => {
+  const base = { 'Run context': CTX };
+  assert.throws(() => run(C.CHECK_CONFIG, { json: { statusCode: 401, body: { error: 'x' } }, nodes: base }), /automation\/config/);
+  assert.throws(() => run(C.CHECK_CONFIG, { json: { statusCode: 200, body: { youtube_upload_enabled: 'true', youtube_visibility: 'private' } }, nodes: base }), /boolean/);
+  assert.throws(() => run(C.CHECK_CONFIG, { json: { statusCode: 200, body: { youtube_upload_enabled: false, youtube_visibility: 'secret' } }, nodes: base }), /visibility/);
+  const c = run(C.CHECK_CONFIG, { json: { statusCode: 200, body: { youtube_upload_enabled: false, youtube_visibility: 'private', telegram_configured: false, telegram_chat_id: null } }, nodes: base })[0].json;
+  assert.deepEqual([c.youtube_upload_enabled, c.youtube_visibility, c.telegram_chat_id], [false, 'private', '']);
+});
+
+test('decide job: reuse any live job of the run key, generate only after failures, and stop after 3 failures', () => {
+  const base = { 'Run context': CTX };
+  const list = (jobs) => ({ statusCode: 200, body: { jobs } });
+  let r = run(C.DECIDE_JOB, { json: list([{ job_id: 'b', status: 'complete', seed: 5 }, { job_id: 'a', status: 'failed' }]), nodes: base })[0].json;
+  assert.deepEqual([r.action, r.job_id, r.reused], ['reuse', 'b', true]);
+  r = run(C.DECIDE_JOB, { json: list([{ job_id: 'c', status: 'rendering' }]), nodes: base })[0].json;
+  assert.equal(r.action, 'reuse', 'a job still rendering is followed, not duplicated');
+  assert.equal(run(C.DECIDE_JOB, { json: list([]), nodes: base })[0].json.action, 'generate');
+  assert.equal(run(C.DECIDE_JOB, { json: list([{ job_id: 'a', status: 'failed' }, { job_id: 'b', status: 'failed' }]), nodes: base })[0].json.action, 'generate');
+  assert.throws(() => run(C.DECIDE_JOB, { json: list([{ status: 'failed' }, { status: 'failed' }, { status: 'failed' }]), nodes: base }), /3 failed jobs/);
+  assert.throws(() => run(C.DECIDE_JOB, { json: { error: { message: 'ECONNREFUSED' } }, nodes: base }), /Could not list the jobs/);
+});
+
+test('planner / validation / job creation checks stop on every failure mode', () => {
+  const base = { 'Run context': CTX };
+  assert.throws(() => run(C.CHECK_PLAN, { json: { statusCode: 502, body: { error: 'Groq did not produce a valid plan after 3 attempts' } }, nodes: base }), /Planner failed \(HTTP 502\)/);
+  assert.throws(() => run(C.CHECK_PLAN, { json: { statusCode: 200, body: { seed: 5, plan: { seed: 6 } } }, nodes: base }), /seed/);
+  const p = run(C.CHECK_PLAN, { json: { statusCode: 200, body: { seed: 5, seed_basis: 'x', plan: { scenario_id: 'sword_vs_bow', seed: 5 }, attempts: [{}, {}], model: 'm', groq_raw: { arena: 'open' } } }, nodes: base })[0].json;
+  assert.deepEqual(p.request, { scenario: { scenario_id: 'sword_vs_bow', seed: 5 }, source: 'pbs-2026-10-11' }, 'the job is tagged with the run key');
+  assert.equal(p.groq_attempts, 2);
+  const withPlan = Object.assign({ 'Check plan': p }, base);
+  assert.throws(() => run(C.CHECK_VALID, { json: { statusCode: 422, body: { details: [{ path: 'scenario.arena', message: 'unknown' }] } }, nodes: withPlan }), /scenario.arena: unknown/);
+  assert.deepEqual(run(C.CHECK_VALID, { json: { statusCode: 200, body: { valid: true } }, nodes: withPlan })[0].json.request, p.request);
+  assert.throws(() => run(C.CHECK_JOB, { json: { statusCode: 409, body: { existing_job_id: 'j' } }, nodes: base }), /Duplicate battle/);
+  assert.equal(run(C.CHECK_JOB, { json: { statusCode: 202, body: { job_id: 'j', seed: 5 } }, nodes: base })[0].json.reused, false);
+});
+
+test('QA gate: only a complete, QA-passed job with every deliverable continues', () => {
+  const nodes = { 'Run context': CTX, 'Job ref': { job_id: 'j' } };
+  const files = Object.fromEntries(['video.mp4', 'thumbnail.png', 'metadata.json', 'result.json', 'qa.json', 'battle.json', 'events.json'].map((f) => [f, true]));
+  const good = { job_id: 'j', status: 'complete', files, qa: { passed: true, checks: [1, 2] }, result: { seed: 5, winner: 'bow', decision: 'ko', duration: 40 }, metadata: { title: 'T', tags: ['a'] } };
+  assert.equal(run(C.QA_GATE, { json: { statusCode: 200, body: good }, nodes })[0].json.title, 'T');
+  assert.throws(() => run(C.QA_GATE, { json: { statusCode: 200, body: Object.assign({}, good, { status: 'failed', error: 'QA failed', qa: { passed: false, failed: ['fps'] } }) }, nodes }), /did not complete .*QA: fps/);
+  assert.throws(() => run(C.QA_GATE, { json: { statusCode: 200, body: Object.assign({}, good, { qa: { passed: false, failed: ['x'] } }) }, nodes }), /QA did not pass/);
+  assert.throws(() => run(C.QA_GATE, { json: { statusCode: 200, body: Object.assign({}, good, { files: Object.assign({}, files, { 'thumbnail.png': false }) }) }, nodes }), /Missing deliverables .*thumbnail.png/);
+  assert.throws(() => run(C.QA_GATE, { json: { statusCode: 404, body: {} }, nodes }), /Could not fetch/);
+});
+
+test('upload decision: uploaded -> never again; uploading -> stop for reconciliation; switch off -> skip', () => {
+  const nodes = (enabled) => ({ 'Run context': CTX, 'Check config': { youtube_upload_enabled: enabled, youtube_visibility: 'private' }, 'QA gate': { job_id: 'j' } });
+  const rec = (u) => ({ statusCode: 200, body: u });
+  assert.equal(run(C.UPLOAD_DECISION, { json: rec({ status: 'uploaded', video_id: 'VID_123456' }), nodes: nodes(true) })[0].json.action, 'already_uploaded');
+  assert.equal(run(C.UPLOAD_DECISION, { json: rec({ status: 'uploaded', video_id: 'VID_123456' }), nodes: nodes(false) })[0].json.action, 'already_uploaded');
+  assert.throws(() => run(C.UPLOAD_DECISION, { json: rec({ status: 'uploading', attempt_started_at: 't' }), nodes: nodes(true) }), /UPLOAD OUTCOME UNCERTAIN/);
+  assert.throws(() => run(C.UPLOAD_DECISION, { json: rec({ status: 'uploading' }), nodes: nodes(false) }), /UPLOAD OUTCOME UNCERTAIN/, 'even with uploads switched off');
+  assert.throws(() => run(C.UPLOAD_DECISION, { json: rec({ status: 'unreadable', error: 'bad json' }), nodes: nodes(true) }), /reconcile manually/);
+  for (const s of ['none', 'skipped', 'failed']) {
+    assert.equal(run(C.UPLOAD_DECISION, { json: rec({ status: s, attempts: 1 }), nodes: nodes(false) })[0].json.action, 'skip', s);
+    assert.equal(run(C.UPLOAD_DECISION, { json: rec({ status: s, attempts: 1 }), nodes: nodes(true) })[0].json.action, 'upload', s);
+  }
+  assert.throws(() => run(C.UPLOAD_DECISION, { json: rec({ status: 'failed', attempts: 3 }), nodes: nodes(true) }), /exhausted/);
+});
+
+test('upload outcome: a missing video id or an unclear error is UNCERTAIN; only clear refusals are definite failures', () => {
+  const nodes = { 'Run context': CTX, 'QA gate': { job_id: 'j' } };
+  assert.equal(run(C.CHECK_UPLOAD_RESPONSE, { json: { uploadId: 'dQw4w9WgXcQ' }, nodes })[0].json.video_id, 'dQw4w9WgXcQ');
+  assert.throws(() => run(C.CHECK_UPLOAD_RESPONSE, { json: { kind: 'youtube#video' }, nodes }), /UPLOAD OUTCOME UNCERTAIN/);
+  const cls = (error) => run(C.CLASSIFY_UPLOAD_ERROR, { json: { error } })[0].json.definite;
+  assert.equal(cls('Authorization failed - please check your credentials'), true);
+  assert.equal(cls('Forbidden - perhaps check your credentials?'), true);
+  assert.equal(cls('The request cannot be completed because you have exceeded your quota.'), true);
+  assert.equal(cls('invalid_grant'), true);
+  assert.equal(cls('The credential "YouTube account" needs to be reconnected.'), true, 'token refresh fails before any upload request');
+  assert.equal(cls('Request failed with status code 401'), true);
+  assert.equal(cls('Request failed with status code 503'), false);
+  assert.equal(cls('socket hang up'), false);
+  assert.equal(cls('ETIMEDOUT'), false);
+  assert.equal(cls('The service was not able to process your request'), false);
+  assert.equal(cls(''), false);
+  assert.throws(() => run(C.STOP_UPLOAD_UNCERTAIN, { json: { message: 'socket hang up' }, nodes }), /UPLOAD OUTCOME UNCERTAIN .*stays "uploading"/);
+  assert.throws(() => run(C.STOP_UPLOAD_FAILED, { json: { statusCode: 200 }, nodes: Object.assign({ 'Classify upload error': { message: 'quota' } }, nodes) }), /recorded as failed/);
+});
+
+test('upload records: a failed "uploading" mark stops before YouTube; a lost video-id record is flagged', () => {
+  const nodes = { 'Run context': CTX, 'QA gate': { job_id: 'j' }, 'Check download': { __item: { json: {}, binary: { data: { mimeType: 'video/mp4' } } } } };
+  assert.throws(() => run(C.CHECK_MARK_UPLOADING, { json: { statusCode: 409, body: { error: 'did not report back', interrupted: true } }, nodes }), /UPLOAD OUTCOME UNCERTAIN/);
+  assert.throws(() => run(C.CHECK_MARK_UPLOADING, { json: { statusCode: 409, body: { error: 'upload attempts exhausted (3/3)' } }, nodes }), /Could not start the upload .*exhausted/);
+  const ok = run(C.CHECK_MARK_UPLOADING, { json: { statusCode: 200, body: { status: 'uploading' } }, nodes });
+  assert.equal(ok[0].binary.data.mimeType, 'video/mp4', 'the video travels on to the YouTube node');
+  const n2 = Object.assign({ 'Check upload response': { video_id: 'dQw4w9WgXcQ' } }, nodes);
+  assert.throws(() => run(C.CHECK_RECORDED_UPLOAD, { json: { statusCode: 500, body: {} }, nodes: n2 }), /UPLOAD RECORD MISSING: video dQw4w9WgXcQ IS on YouTube/);
+  assert.throws(() => run(C.CHECK_DOWNLOAD, { json: {}, input: { json: {}, binary: {} }, nodes }), /did not return the video/);
+});
+
+test('thumbnail outcome is recorded either way and never throws', () => {
+  assert.deepEqual(run(C.THUMB_OUTCOME, { json: { statusCode: 200, body: {} } })[0].json, { thumbnail: 'uploaded', thumbnail_error: null });
+  const f = run(C.THUMB_OUTCOME, { json: { statusCode: 403, body: { error: { message: 'The authenticated user does not have permissions to upload and set custom video thumbnails.' } } } })[0].json;
+  assert.equal(f.thumbnail, 'failed'); assert.match(f.thumbnail_error, /permissions/);
+  assert.equal(run(C.THUMB_OUTCOME, { json: { error: { message: 'No binary data' } } })[0].json.thumbnail, 'failed');
+});
+
+test('run summary: success record carries job, seed, video id, visibility and thumbnail; reused jobs have no planner data', () => {
+  const base = { 'Run context': CTX, 'QA gate': { job_id: 'j', scenario_id: 'sword_vs_bow', seed: 5, winner: 'bow', decision: 'ko', duration: 40 }, 'Job ref': { job_id: 'j', reused: true } };
+  const up = run(C.RUN_SUMMARY, { json: { statusCode: 200, body: { status: 'uploaded', video_id: 'dQw4w9WgXcQ', visibility: 'private', url: 'https://www.youtube.com/shorts/dQw4w9WgXcQ', thumbnail: 'failed', uploaded_at: '2026-10-11T12:40:00.000Z' } }, nodes: base })[0].json;
+  for (const [k, v] of Object.entries({ run_key: 'pbs-2026-10-11', status: 'success', job_id: 'j', job_reused: true, seed: 5, upload_status: 'uploaded', youtube_video_id: 'dQw4w9WgXcQ', visibility: 'private', thumbnail: 'failed', execution_id: '4711', groq_plan: null })) assert.deepEqual(up.record[k], v, k);
+  assert.match(up.message, /Upload: uploaded · private · https:\/\/www.youtube.com\/shorts\/dQw4w9WgXcQ/);
+  const earlier = run(C.RUN_SUMMARY, { json: { statusCode: 200, body: { status: 'uploaded', video_id: 'dQw4w9WgXcQ', visibility: 'private', url: 'u', uploaded_at: '2026-10-11T08:00:00.000Z' } }, nodes: base })[0].json;
+  assert.match(earlier.message, /already uploaded earlier \(not uploaded again\)/);
+  const sk = run(C.RUN_SUMMARY, { json: { statusCode: 200, body: { status: 'skipped' } }, nodes: Object.assign({ 'Check plan': { groq_model: 'm', groq_attempts: 1, groq_plan: { a: 1 } } }, base, { 'Job ref': { job_id: 'j', reused: false } }) })[0].json;
+  assert.equal(sk.record.upload_status, 'skipped'); assert.equal(sk.record.youtube_video_id, null); assert.deepEqual(sk.record.groq_plan, { a: 1 });
+  assert.match(sk.message, /skipped \(YOUTUBE_UPLOAD_ENABLED is false\)/);
+  assert.throws(() => run(C.RUN_SUMMARY, { json: { statusCode: 200, body: { status: 'uploading' } }, nodes: base }), /Unexpected final upload state/);
+});
+
+// ================================================================= failure workflow
+test('failure workflow: scrubs secrets, keeps the run key, flags uncertain uploads, records via engine or pending file', () => {
+  const ctx = run(C.FAILURE_CONTEXT, { json: { execution: { id: 88, url: 'http://localhost:5678/x', lastNodeExecuted: 'Check uploading', error: { message: '[pbs-2026-10-09] UPLOAD OUTCOME UNCERTAIN for j: Bearer abcdefghijklmnop0123 gsk_ABCDEFGHIJKLMNOPQRSTUVWX' } }, workflow: { id: 'w', name: 'PBS production' } } })[0].json;
+  assert.equal(ctx.run_key, 'pbs-2026-10-09', 'run key taken from the error, not today');
+  assert.equal(ctx.uncertain_upload, true);
+  assert.equal(ctx.stage, 'Check uploading');
+  assert.doesNotMatch(ctx.error, /abcdefghijklmnop0123|gsk_ABCDEF/);
+  const noJob = run(C.FAILED_RUN_RECORD, { json: { error: { message: 'ECONNREFUSED' } }, nodes: { 'Failure context': ctx } })[0].json.record;
+  assert.equal(noJob.job_id, null, 'engine down: no job, but still a record');
+  assert.equal(noJob.status, 'failed'); assert.equal(noJob.recorded_via, 'n8n-error-workflow');
+  const withJob = run(C.FAILED_RUN_RECORD, { json: { statusCode: 200, body: { jobs: [{ job_id: 'battle_1', seed: 9 }] } }, nodes: { 'Failure context': ctx } })[0].json.record;
+  assert.deepEqual([withJob.job_id, withJob.seed], ['battle_1', 9]);
+  const pend = run(C.PENDING_RECORD, { nodes: { 'Record outcome': { recorded: false, record: noJob } } })[0].json;
+  assert.equal(pend.recorded_via, 'pending-file'); assert.equal(pend.run_key, 'pbs-2026-10-09');
+  // message: engine recorded / pending file written / nothing written
+  const msg = (nodes) => run(C.FAILURE_MESSAGE.replace('__TELEGRAM_CHAT_ID__', '123456789'), { nodes: Object.assign({ 'Failure context': ctx }, nodes) })[0].json;
+  assert.match(msg({ 'Record outcome': { recorded: true } }).text, /saved by the engine/);
+  assert.match(msg({ 'Record outcome': { recorded: false }, 'Write pending record': { fileName: 'x' } }).text, /saved to a pending file/);
+  assert.match(msg({ 'Record outcome': { recorded: false }, 'Write pending record': { error: 'EACCES' } }).text, /NOT saved/);
+  assert.match(msg({ 'Record outcome': { recorded: true } }).text, /UPLOAD NEEDS RECONCILIATION/);
+  assert.equal(msg({ 'Record outcome': { recorded: true } }).telegram_configured, true);
+  assert.equal(run(C.FAILURE_MESSAGE, { nodes: { 'Failure context': ctx, 'Record outcome': { recorded: true } } })[0].json.telegram_configured, false, 'unfilled placeholder = no Telegram');
+});
+
+test('failure workflow: a failure before the run context existed still gets a dated run key', () => {
+  const ctx = run(C.FAILURE_CONTEXT, { json: { execution: { id: 1, lastNodeExecuted: 'Engine health', error: { message: 'boom' } } }, now: Date.parse('2026-10-11T12:31:00Z') })[0].json;
+  assert.equal(ctx.run_key, 'pbs-2026-10-11');
+  assert.equal(ctx.uncertain_upload, false);
+});

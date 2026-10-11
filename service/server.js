@@ -15,6 +15,15 @@
 //   GET  /jobs/:job_id/thumbnail  the PNG
 //   GET  /history                 recent completed plans (duplicate avoidance / planner context)
 //   POST /validate                (token) dry-run validation of a plan; nothing is generated
+//
+// Automation (n8n production workflow):
+//   GET  /planner/groq-request?run_key=K   deterministic seed for run K + the Groq request
+//   POST /planner/plan            (token) {run_key, scenario_id?, note?} -> Groq plan (max 3 attempts, validated)
+//   GET  /jobs?source=K           the job(s) a run already created (retries resume, never re-generate)
+//   GET  /jobs/:job_id/upload     upload record (none|uploading|uploaded|failed|skipped + video id)
+//   POST /jobs/:job_id/upload     (token) upload-state transition; an uploaded job can never be re-uploaded
+//   POST /runs                    (token) append the run record to output/runs.jsonl (+ <job>/run.json)
+//   GET  /runs                    recent run records
 'use strict';
 
 const http = require('http');
@@ -26,6 +35,7 @@ const registry = require('./registry');
 const { validateRequest } = require('./validate');
 const { createJobStore, TERMINAL } = require('./jobs');
 const { planJsonSchema } = require('./schema');
+const uploads = require('./uploads');
 
 const VERSION = require('../package.json').version;
 const MAX_BODY = 64 * 1024;
@@ -40,6 +50,17 @@ function createServer(opts = {}) {
     fs.appendFileSync(logFile, line + '\n');
   };
   const store = createJobStore({ outputDir: cfg.outputDir, log, jobTimeoutMs: cfg.jobTimeoutMs });
+
+  // Deterministic, collision-free seed for an automation run: sha256("<scenario>|<run_key>[|k]")
+  // -> 1..2^31-1; k counts up while that scenario+seed already exists (existing duplicate guard).
+  function seedForRunKey(scenarioId, runKey) {
+    for (let k = 0; k < 50; k++) {
+      const basis = k ? `${scenarioId}|${runKey}|${k}` : `${scenarioId}|${runKey}`;
+      const seed = (crypto.createHash('sha256').update(basis).digest().readUInt32BE(0) % 2147483646) + 1;
+      if (!store.findDuplicate({ scenario_id: scenarioId, seed })) return { seed, basis };
+    }
+    return null;
+  }
 
   const rel = (p) => path.relative(cfg.root, p).split(path.sep).join('/');
   function jobView(j) {
@@ -117,6 +138,7 @@ function createServer(opts = {}) {
       scenarios: registry.listScenarios().map((s) => s.scenario_id),
       jobs: store.stats(),
       youtube_upload_enabled: cfg.youtubeUploadEnabled,
+      youtube_visibility: cfg.youtubeVisibility,
       time: new Date().toISOString(),
     };
   }
@@ -157,8 +179,47 @@ function createServer(opts = {}) {
       const note = (url.searchParams.get('note') || '').slice(0, 300) || undefined;
       const history = store.recentCombos(8).last;
       let seed;
-      for (let i = 0; i < 20; i++) { seed = randomSeed(); if (!store.findDuplicate({ scenario_id: scenarioId, seed })) break; }
-      return send(res, 200, { scenario_id: scenarioId, seed, groq_request: buildPlannerRequest({ scenarioId, history, note, model }) });
+      // Deterministic seed for automated runs: ?run_key=<schedule date + run id> always
+      // maps to the same seed (sha256 -> 1..2^31-1); if that scenario+seed was already
+      // generated, a counter is appended until an unused seed is found (logged in seed_basis).
+      const runKey = url.searchParams.get('run_key');
+      let seedBasis = null;
+      if (runKey != null) {
+        if (!/^[\w.:#@-]{1,64}$/.test(runKey)) return send(res, 400, { error: 'invalid run_key' });
+        const s = seedForRunKey(scenarioId, runKey);
+        if (!s) return send(res, 409, { error: `no unused seed found for run_key ${runKey}` });
+        seed = s.seed; seedBasis = s.basis;
+      } else {
+        for (let i = 0; i < 20; i++) { seed = randomSeed(); if (!store.findDuplicate({ scenario_id: scenarioId, seed })) break; }
+      }
+      return send(res, 200, Object.assign({ scenario_id: scenarioId, seed, groq_request: buildPlannerRequest({ scenarioId, history, note, model }) }, seedBasis ? { run_key: runKey, seed_basis: seedBasis } : {}));
+    }
+
+    // Engine-side planner for the automation: Groq picks a plan (existing planner:
+    // registry-derived strict schema, validator feedback, max 3 attempts, 60 s timeout
+    // per call); the seed is derived from run_key by the engine, never by the model.
+    // Uses GROQ_API_KEY / GROQ_MODEL from the engine's .env; the key is never returned.
+    if (m === 'POST' && p === '/planner/plan') {
+      const auth = authorized(req);
+      if (!auth.ok) return send(res, auth.status, { error: auth.error });
+      let body;
+      try { body = JSON.parse(await readBody(req) || '{}'); } catch (e) { return send(res, 400, { error: `invalid JSON: ${e.message}` }); }
+      const scenarioId = body.scenario_id || 'sword_vs_bow';
+      if (!registry.getScenario(scenarioId)) return send(res, 404, { error: `unknown scenario ${scenarioId}` });
+      if (typeof body.run_key !== 'string' || !/^[\w.:#@-]{1,64}$/.test(body.run_key)) return send(res, 400, { error: 'run_key is required (short identifier)' });
+      const s = seedForRunKey(scenarioId, body.run_key);
+      if (!s) return send(res, 409, { error: `no unused seed found for run_key ${body.run_key}` });
+      const { generateBattlePlan } = require('../integrations/groq/planner');
+      const note = typeof body.note === 'string' ? body.note.slice(0, 300) : undefined;
+      try {
+        const r = await (opts.planner || generateBattlePlan)({ scenarioId, seed: s.seed, history: store.recentCombos(8).last, note, maxAttempts: 3 });
+        log(`planner ${body.run_key}: seed ${s.seed} (${s.basis}), ${r.attempts.length} attempt(s), model ${r.model}`);
+        return send(res, 200, { scenario_id: scenarioId, run_key: body.run_key, seed: s.seed, seed_basis: s.basis, plan: r.plan, groq_raw: r.raw, attempts: r.attempts, model: r.model });
+      } catch (e) {
+        const scrub = (t) => String(t || '').replace(/gsk_[A-Za-z0-9]+/g, '[REDACTED]').slice(0, 600);
+        log(`planner ${body.run_key}: failed: ${scrub(e.message)}`);
+        return send(res, /GROQ_API_KEY is not set/.test(e.message) ? 503 : 502, { error: scrub(e.message), attempts: (e.attempts || []).map((a) => ({ attempt: a.attempt, error: scrub(a.error) })), seed: s.seed });
+      }
     }
 
     if (m === 'POST' && (p === '/generate' || p === '/validate')) {
@@ -184,7 +245,11 @@ function createServer(opts = {}) {
 
     if (m === 'GET' && p === '/jobs') {
       const n = Math.min(200, Math.max(1, Number(url.searchParams.get('limit')) || 20));
-      return send(res, 200, { jobs: store.list().slice(-n).reverse().map(jobView), stats: store.stats() });
+      // ?source=<run_key>: the automation looks up the job it already created for a run
+      // (a retried run resumes that job instead of generating a second battle).
+      const src = url.searchParams.get('source');
+      const all = src ? store.list().filter((j) => j.source === src) : store.list();
+      return send(res, 200, { jobs: all.slice(-n).reverse().map(jobView), stats: store.stats() });
     }
     if (m === 'GET' && (mm = /^\/jobs\/([A-Za-z0-9_]+)$/.exec(p))) {
       const j = store.get(mm[1]);
@@ -201,7 +266,67 @@ function createServer(opts = {}) {
       if (!j) return send(res, 404, { error: `unknown job ${mm[1]}` });
       if (!TERMINAL.has(j.status)) return send(res, 409, { error: `job is still ${j.status}`, status: j.status, progress: j.progress });
       const read = (f) => { try { return JSON.parse(fs.readFileSync(path.join(j.dir, f), 'utf8')); } catch (_) { return null; } };
-      return send(res, 200, { job_id: j.job_id, status: j.status, error: j.error || null, result: read('result.json'), metadata: j.status === 'complete' ? read('metadata.json') : null, qa: read('qa.json'), battle: read('battle.json') });
+      // Which deliverables actually exist on disk (the n8n QA gate refuses to upload without all of them).
+      const files = Object.fromEntries(['video.mp4', 'thumbnail.png', 'metadata.json', 'result.json', 'qa.json', 'battle.json', 'events.json'].map((f) => {
+        const fp = path.join(j.dir, f); return [f, fs.existsSync(fp) && fs.statSync(fp).size > 0];
+      }));
+      return send(res, 200, { job_id: j.job_id, status: j.status, error: j.error || null, job_dir: rel(j.dir), files, result: read('result.json'), metadata: j.status === 'complete' ? read('metadata.json') : null, qa: read('qa.json'), battle: read('battle.json'), upload: uploads.readUpload(j.dir, j.job_id) });
+    }
+
+    // ---- upload state (idempotency for the YouTube step; rules in service/uploads.js)
+    if ((mm = /^\/jobs\/([A-Za-z0-9_]+)\/upload$/.exec(p)) && (m === 'GET' || m === 'POST')) {
+      const j = store.get(mm[1]);
+      if (!j) return send(res, 404, { error: `unknown job ${mm[1]}` });
+      if (m === 'GET') return send(res, 200, uploads.readUpload(j.dir, j.job_id));
+      const auth = authorized(req);
+      if (!auth.ok) return send(res, auth.status, { error: auth.error });
+      if (j.status !== 'complete') return send(res, 409, { error: `job is ${j.status}; only complete, QA-passed jobs can be uploaded` });
+      let body;
+      try { body = JSON.parse(await readBody(req)); } catch (e) { return send(res, 400, { error: `invalid JSON: ${e.message}` }); }
+      const r = uploads.updateUpload(j.dir, j.job_id, body);
+      if (r.ok) log(`${j.job_id} upload: ${r.body.status}${r.body.video_id ? ' ' + r.body.video_id : ''}${body.thumbnail ? ' thumbnail ' + body.thumbnail : ''}`);
+      return send(res, r.status, r.body);
+    }
+
+    // ---- automation run log (every n8n run, success or failure)
+    // Failure records the error workflow wrote to disk while the engine was down are
+    // folded in first, so /runs always shows them.
+    const ingestPending = () => {
+      try {
+        return uploads.ingestPendingRuns(cfg.outputDir, cfg.pendingRunsDir, (id) => { const j = store.get(id); return j ? j.dir : null; }, VERSION, log);
+      } catch (e) { log(`could not ingest pending run records from ${cfg.pendingRunsDir}: ${e.message}`); return 0; }
+    };
+    if (m === 'POST' && p === '/runs') {
+      const auth = authorized(req);
+      if (!auth.ok) return send(res, auth.status, { error: auth.error });
+      let body;
+      try { body = JSON.parse(await readBody(req)); } catch (e) { return send(res, 400, { error: `invalid JSON: ${e.message}` }); }
+      ingestPending();
+      const j = body && body.job_id ? store.get(String(body.job_id)) : null;
+      const r = uploads.appendRun(cfg.outputDir, j ? j.dir : null, body, VERSION);
+      if (r.ok) log(`run ${r.body.run_key}: ${r.body.status}${r.body.stage ? ' at ' + r.body.stage : ''}${r.body.job_id ? ' (' + r.body.job_id + ')' : ''}${r.body.youtube_video_id ? ' video ' + r.body.youtube_video_id : ''}`);
+      return send(res, r.status, r.ok ? { ok: true, run: Object.assign({}, r.body, { groq_plan: undefined }) } : r.body);
+    }
+    if (m === 'GET' && p === '/runs') {
+      ingestPending();
+      const n = Math.min(200, Math.max(1, Number(url.searchParams.get('limit')) || 20));
+      return send(res, 200, { runs: uploads.readRuns(cfg.outputDir, n).reverse().map((r) => Object.assign({}, r, { groq_plan: undefined })) });
+    }
+
+    // ---- publishing switches for the n8n workflow (from .env; token required).
+    // Visibility / upload switch / Telegram target live in ONE place (.env), not inside the workflow.
+    if (m === 'GET' && p === '/automation/config') {
+      const auth = authorized(req);
+      if (!auth.ok) return send(res, auth.status, { error: auth.error });
+      return send(res, 200, {
+        engine_version: VERSION,
+        youtube_upload_enabled: cfg.youtubeUploadEnabled === true,
+        youtube_visibility: cfg.youtubeVisibility,
+        telegram_configured: !!cfg.telegramChatId,
+        telegram_chat_id: cfg.telegramChatId || null,
+        groq_configured: !!cfg.groqKey,
+        groq_model: cfg.groqModel || 'openai/gpt-oss-20b',
+      });
     }
     return send(res, 404, { error: `no route ${m} ${p}` });
   }
@@ -213,15 +338,29 @@ function createServer(opts = {}) {
       else res.destroy();
     });
   });
-  return { server, store, cfg, log };
+  return { server, store, cfg, log, ingestPending: () => uploads.ingestPendingRuns(cfg.outputDir, cfg.pendingRunsDir, (id) => { const j = store.get(id); return j ? j.dir : null; }, VERSION, log) };
 }
 
 if (require.main === module) {
-  const { server, cfg, log } = createServer();
+  const { server, cfg, log, ingestPending } = createServer();
+  // A second instance must not crash with a stack trace (or touch the running one's state).
+  server.on('error', (e) => {
+    if (e && e.code === 'EADDRINUSE') {
+      console.error(`ERROR: port ${cfg.port} on ${cfg.host} is already in use — another engine instance is probably running (check: npm run health). Not starting a second one.`);
+      process.exit(2);
+    }
+    console.error(`ERROR: the engine could not listen on ${cfg.host}:${cfg.port}: ${e && e.message}`);
+    process.exit(1);
+  });
   server.listen(cfg.port, cfg.host, () => {
     log(`physics-battle-factory engine v${VERSION} listening on http://${cfg.host}:${cfg.port}`);
     log(`output: ${cfg.outputDir}`);
     if (!cfg.apiKey) log('WARNING: ENGINE_API_KEY is not set — POST /generate will refuse all requests until it is configured (.env or environment).');
+    try {
+      fs.mkdirSync(cfg.pendingRunsDir, { recursive: true });
+      const n = ingestPending();
+      if (n) log(`ingested ${n} pending run record(s) from ${cfg.pendingRunsDir}`);
+    } catch (e) { log(`WARNING: pending run records folder ${cfg.pendingRunsDir} is not usable: ${e.message}`); }
   });
   const stop = () => { log('shutting down'); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 2000).unref(); };
   process.on('SIGINT', stop);

@@ -1,0 +1,424 @@
+{
+  "id": "pbsProdFailAlert1",
+  "name": "PBS production — failure alert",
+  "nodes": [
+    {
+      "id": "pbs-err-trigger",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "pbs-failure-context",
+      "name": "Failure context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const d = $json || {};\nconst ex = d.execution || {};\nconst err = ex.error || (d.trigger && d.trigger.error) || {};\nconst scrub = (s) => String(s || '').replace(/gsk_[A-Za-z0-9]+/g, '[REDACTED]').replace(/Bearer\\s+[A-Za-z0-9._~+\\/=-]+/gi, 'Bearer [REDACTED]');\nconst message = scrub(err.message || err.description || JSON.stringify(err)).slice(0, 700);\nconst IST_OFFSET_MS = 330 * 60 * 1000;\nconst m = message.match(/pbs-\\d{4}-\\d{2}-\\d{2}/);\nreturn [{ json: {\n  run_key: m ? m[0] : 'pbs-' + new Date(Date.now() + IST_OFFSET_MS).toISOString().slice(0, 10),\n  engine_url: 'http://127.0.0.1:3810',\n  execution_id: ex.id != null ? String(ex.id) : null,\n  execution_url: ex.url || null,\n  workflow: (d.workflow && d.workflow.name) || null,\n  stage: ex.lastNodeExecuted || 'trigger',\n  error: message,\n  uncertain_upload: /UPLOAD OUTCOME UNCERTAIN|UPLOAD RECORD MISSING|UPLOAD RECORD NOT UPDATED/.test(message),\n  at: new Date().toISOString(),\n} }];"
+      }
+    },
+    {
+      "id": "pbs-find-run-job",
+      "name": "Find run job",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 10000
+        },
+        "url": "={{ $('Failure context').first().json.engine_url }}/jobs?source={{ $('Failure context').first().json.run_key }}&limit=5"
+      }
+    },
+    {
+      "id": "pbs-failed-run-record",
+      "name": "Failed run record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const c = $('Failure context').first().json;\nconst r = $json || {};\nconst jobs = (!r.error && r.statusCode === 200 && r.body && Array.isArray(r.body.jobs)) ? r.body.jobs : [];\nconst job = jobs[0] || null;   // newest job of this run, if any\nreturn [{ json: { record: {\n  run_key: c.run_key, status: 'failed', stage: c.stage, error: c.error,\n  job_id: job ? job.job_id : null, seed: job && Number.isInteger(job.seed) ? job.seed : null,\n  uncertain_upload: c.uncertain_upload, execution_id: c.execution_id, execution_url: c.execution_url,\n  workflow: c.workflow, recorded_via: 'n8n-error-workflow', at: c.at,\n} } }];"
+      }
+    },
+    {
+      "id": "pbs-record-failed-run",
+      "name": "Record failed run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 10000
+        },
+        "method": "POST",
+        "url": "={{ $('Failure context').first().json.engine_url }}/runs",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.record) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "pbsEngineApiKey01",
+          "name": "Physics Engine API"
+        }
+      }
+    },
+    {
+      "id": "pbs-record-outcome",
+      "name": "Record outcome",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const r = $json || {};\nreturn [{ json: { recorded: !r.error && r.statusCode === 200, record: $('Failed run record').first().json.record } }];"
+      }
+    },
+    {
+      "id": "pbs-engine-recorded-it-",
+      "name": "Engine recorded it?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1320,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.recorded }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "pbs-pending-record",
+      "name": "Pending record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// The engine is unreachable: hand the record to the engine through a file it ingests on restart.\nconst rec = Object.assign({}, $('Record outcome').first().json.record, { recorded_via: 'pending-file' });\nreturn [{ json: rec }];"
+      }
+    },
+    {
+      "id": "pbs-pending-file",
+      "name": "Pending record file",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [
+        1760,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "operation": "toJson",
+        "mode": "each",
+        "binaryPropertyName": "data",
+        "options": {
+          "fileName": "run.json"
+        }
+      }
+    },
+    {
+      "id": "pbs-write-pending",
+      "name": "Write pending record",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        1980,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "operation": "write",
+        "fileName": "=__PENDING_RUNS_DIR__/run_{{ $('Failure context').first().json.execution_id || 'x' }}_{{ Date.now() }}.json",
+        "dataPropertyName": "data",
+        "options": {}
+      }
+    },
+    {
+      "id": "pbs-failure-message",
+      "name": "Failure message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const c = $('Failure context').first().json;\nconst o = $('Record outcome').first().json;\nlet where = o.recorded ? 'saved by the engine (output/runs.jsonl)' : 'engine unreachable';\nif (!o.recorded) {\n  let wrote = false;\n  try { const w = $('Write pending record').first().json; wrote = !!w && !w.error; } catch (e) { wrote = false; }\n  where += wrote ? ' - saved to a pending file; the engine ingests it when it starts' : ' - NOT saved (pending file write failed); see the n8n execution';\n}\nconst chat = '__TELEGRAM_CHAT_ID__';\nconst lines = ['❌ Physics Battle Short FAILED — ' + c.run_key, 'Stage: ' + c.stage, 'Error: ' + String(c.error).slice(0, 500), 'Run record: ' + where];\nif (c.uncertain_upload) lines.push('⚠️ UPLOAD NEEDS RECONCILIATION: check YouTube Studio for this job before any re-run (docs/SERVICE.md).');\nlines.push('n8n execution ' + (c.execution_id || '?'));\nreturn [{ json: { text: lines.join('\\n'), chat_id: chat, telegram_configured: /^-?\\d+$/.test(chat) || /^@\\w{4,}$/.test(chat) } }];"
+      }
+    },
+    {
+      "id": "pbs-telegram-configured-",
+      "name": "Telegram configured?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2420,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.telegram_configured }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "pbs-telegram-failure",
+      "name": "Telegram failure",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2640,
+        300
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "pbsTelegramCred01",
+          "name": "Telegram account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Failure context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Failure context": {
+      "main": [
+        [
+          {
+            "node": "Find run job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find run job": {
+      "main": [
+        [
+          {
+            "node": "Failed run record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Failed run record": {
+      "main": [
+        [
+          {
+            "node": "Record failed run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record failed run": {
+      "main": [
+        [
+          {
+            "node": "Record outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record outcome": {
+      "main": [
+        [
+          {
+            "node": "Engine recorded it?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Engine recorded it?": {
+      "main": [
+        [
+          {
+            "node": "Failure message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Pending record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pending record": {
+      "main": [
+        [
+          {
+            "node": "Pending record file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pending record file": {
+      "main": [
+        [
+          {
+            "node": "Write pending record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write pending record": {
+      "main": [
+        [
+          {
+            "node": "Failure message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Failure message": {
+      "main": [
+        [
+          {
+            "node": "Telegram configured?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram configured?": {
+      "main": [
+        [
+          {
+            "node": "Telegram failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "callerPolicy": "workflowsFromSameOwner",
+    "timezone": "Asia/Kolkata"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

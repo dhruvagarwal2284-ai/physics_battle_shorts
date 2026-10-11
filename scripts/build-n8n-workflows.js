@@ -1,15 +1,31 @@
 #!/usr/bin/env node
-// Builds the importable n8n workflows in n8n/ from one set of node definitions:
+// Builds the importable n8n workflows in n8n/ from one set of node definitions.
+//
+// Production (use these):
+//   n8n/production_daily.json        Manual + daily 18:00 Asia/Kolkata -> run key -> engine health
+//                                    (bounded) -> /automation/config -> reuse job for the run key or
+//                                    /planner/plan -> /validate -> /generate -> poll (bounded) -> QA gate
+//                                    -> upload switch -> upload state -> YouTube -> video id -> thumbnail
+//                                    (best effort) -> run record -> Telegram (best effort)
+//   n8n/production_error_alert.json  Error Trigger -> run record (engine, or a pending file when the
+//                                    engine is down) -> Telegram (best effort)
+//
+// Legacy test workflows (kept for reference; superseded by production_*):
 //   n8n/phase1_manual_test.json     Manual -> Groq -> Engine -> poll -> QA -> result
 //   n8n/phase2_scheduled.json       Schedule -> same chain -> result archived (no upload)
 //   n8n/phase3_youtube_private.json Schedule -> same chain -> YouTube upload (PRIVATE; node disabled)
 //
 //   node scripts/build-n8n-workflows.js [--engine-url URL] [--groq-url URL] [--out DIR] [--suffix S]
 //
-// Credentials are referenced by name only (created once in n8n, never stored here):
+// Credentials are referenced by name only (created once in n8n, never stored here). The ids
+// below are placeholders; scripts/n8n-setup.js swaps in the real ids when it imports:
 //   "Physics Engine API"  Header Auth: Authorization = Bearer <ENGINE_API_KEY>
-//   "Groq API"            Header Auth: Authorization = Bearer <GROQ_API_KEY>
-//   "YouTube account"     YouTube OAuth2 (phase 3 only)
+//   "Groq API"            Header Auth (legacy phase 1-3 only)
+//   "YouTube account"     YouTube OAuth2
+//   "Telegram account"    Telegram bot
+// The failure workflow also carries two placeholders filled at import time from .env:
+//   __TELEGRAM_CHAT_ID__  and  __PENDING_RUNS_DIR__   (the engine may be down when it runs,
+//   so it cannot ask the engine for them).
 'use strict';
 
 const fs = require('fs');
@@ -23,6 +39,12 @@ const OUT = path.resolve(opt('--out', path.join(__dirname, '..', 'n8n')));
 const SUFFIX = opt('--suffix', '');
 const CRED_ENGINE = { httpHeaderAuth: { id: 'pbsEngineApiKey01', name: 'Physics Engine API' } };
 const CRED_GROQ = { httpHeaderAuth: { id: 'pbsGroqApiKey0001', name: 'Groq API' } };
+const CRED_YOUTUBE = { youTubeOAuth2Api: { id: 'pbsYouTubeOAuth001', name: 'YouTube account' } };
+const CRED_TELEGRAM = { telegramApi: { id: 'pbsTelegramCred01', name: 'Telegram account' } };
+
+const PRODUCTION_ID = 'pbsProdDaily0001';
+const ERROR_WF_ID = 'pbsProdFailAlert1';
+const SCHEDULE = { hour: 18, minute: 0, timezone: 'Asia/Kolkata' };
 
 let x = 0;
 const pos = () => [(x++) * 220, 300];
@@ -36,6 +58,13 @@ const http = (name, p, extra = {}) => Object.assign({
   onError: 'continueRegularOutput',
   parameters: Object.assign({ options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 } }, p),
 }, extra);
+const ifTrue = (name, leftValue, extra = {}) => Object.assign({
+  id: id(name.toLowerCase().replace(/\W+/g, '-')), name, type: 'n8n-nodes-base.if', typeVersion: 2.2, position: pos(),
+  parameters: { conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'strict', version: 2 },
+    conditions: [{ id: 'c1', leftValue, rightValue: '', operator: { type: 'boolean', operation: 'true', singleValue: true } }], combinator: 'and' }, options: {} },
+}, extra);
+const wait = (name, amountExpr, webhookId) => ({ id: id(name.toLowerCase().replace(/\W+/g, '-')), name, type: 'n8n-nodes-base.wait', typeVersion: 1.1, position: pos(), webhookId,
+  parameters: { resume: 'timeInterval', amount: amountExpr, unit: 'seconds' } });
 
 const CONFIG = `// ---- Edit these for your setup (no secrets here: keys live in n8n credentials) ----
 const cfg = {
@@ -209,24 +238,392 @@ const manual = { id: id('manual'), name: 'Manual trigger', type: 'n8n-nodes-base
 const schedule = { id: id('schedule'), name: 'Schedule', type: 'n8n-nodes-base.scheduleTrigger', typeVersion: 1.2, position: [0, 300],
   parameters: { rule: { interval: [{ field: 'days', daysInterval: 1, triggerAtHour: 10 }] } } };
 
-// ---------------------------------------------------------------- phase 1 / 2
-const p1 = workflow('PBS phase 1 — manual test (Groq → engine → QA)', manual, [], [], 'pbsPhase1Manual01');
-const p2 = workflow('PBS phase 2 — scheduled generation (no upload)', schedule, [
-  code('Archive summary', `// The engine already archives everything under output/<date>/<job_id>/ and
+function buildLegacyWorkflows() {
+  // ---------------------------------------------------------------- phase 1 / 2
+  const p1 = workflow('PBS phase 1 — manual test (Groq → engine → QA)', manual, [], [], 'pbsPhase1Manual01');
+  const p2 = workflow('PBS phase 2 — scheduled generation (no upload)', schedule, [
+    code('Archive summary', `// The engine already archives everything under output/<date>/<job_id>/ and
 // output/history.jsonl. This node just emits one compact line for n8n's execution log.
 const r = $json;
 return [{ json: { archived: true, job_id: r.job_id, seed: r.seed, scenario_id: r.scenario_id, arena: r.arena, winner: r.result.winner, video_path: r.video_path } }];`),
-], [['QA gate', 'Archive summary']], 'pbsPhase2Sched001');
+  ], [['QA gate', 'Archive summary']], 'pbsPhase2Sched001');
 
-// ---------------------------------------------------------------- phase 3 (upload prepared, disabled)
-const p3 = workflow('PBS phase 3 — YouTube PRIVATE upload (disabled)', schedule, [
-  { id: id('if-upload'), name: 'Upload enabled?', type: 'n8n-nodes-base.if', typeVersion: 2.2, position: [4400, 300],
-    parameters: { conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'strict', version: 2 },
-      conditions: [{ id: 'u1', leftValue: "={{ $('Config').first().json.youtube_upload_enabled }}", rightValue: '', operator: { type: 'boolean', operation: 'true', singleValue: true } }], combinator: 'and' }, options: {} } },
-  http('Download video', { url: "={{ $('Config').first().json.engine_url }}/jobs/{{ $json.job_id }}/video",
-    options: { response: { response: { responseFormat: 'file', outputPropertyName: 'data' } }, timeout: 120000 } }, { onError: 'stopWorkflow', position: [4620, 200] }),
-  { id: id('youtube'), name: 'YouTube upload (PRIVATE)', type: 'n8n-nodes-base.youTube', typeVersion: 1, position: [4840, 200], disabled: true,
-    credentials: { youTubeOAuth2Api: { id: 'pbsYouTubeOAuth001', name: 'YouTube account' } },
+  // ---------------------------------------------------------------- phase 3 (upload prepared, disabled)
+  const p3 = workflow('PBS phase 3 — YouTube PRIVATE upload (disabled)', schedule, [
+    { id: id('if-upload'), name: 'Upload enabled?', type: 'n8n-nodes-base.if', typeVersion: 2.2, position: [4400, 300],
+      parameters: { conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'strict', version: 2 },
+        conditions: [{ id: 'u1', leftValue: "={{ $('Config').first().json.youtube_upload_enabled }}", rightValue: '', operator: { type: 'boolean', operation: 'true', singleValue: true } }], combinator: 'and' }, options: {} } },
+    http('Download video', { url: "={{ $('Config').first().json.engine_url }}/jobs/{{ $json.job_id }}/video",
+      options: { response: { response: { responseFormat: 'file', outputPropertyName: 'data' } }, timeout: 120000 } }, { onError: 'stopWorkflow', position: [4620, 200] }),
+    { id: id('youtube'), name: 'YouTube upload (PRIVATE)', type: 'n8n-nodes-base.youTube', typeVersion: 1, position: [4840, 200], disabled: true,
+      credentials: { youTubeOAuth2Api: { id: 'pbsYouTubeOAuth001', name: 'YouTube account' } },
+      parameters: {
+        resource: 'video', operation: 'upload',
+        title: "={{ $('QA gate').first().json.title }}",
+        regionCode: 'US', categoryId: '28', binaryProperty: 'data',
+        options: {
+          description: "={{ $('QA gate').first().json.description }}",
+          tags: "={{ $('QA gate').first().json.tags.join(',') }}",
+          privacyStatus: 'private', // NEVER public from automation
+          selfDeclaredMadeForKids: false,
+        },
+      } },
+    code('Skipped upload', `return [{ json: { uploaded: false, reason: 'youtube_upload_enabled is false', job_id: $('QA gate').first().json.job_id, video_path: $('QA gate').first().json.video_path } }];`, { position: [4620, 420] }),
+  ], [['QA gate', 'Upload enabled?'], ['Upload enabled?', 'Download video', 0], ['Upload enabled?', 'Skipped upload', 1], ['Download video', 'YouTube upload (PRIVATE)']], 'pbsPhase3YouTube1');
+  return { p1, p2, p3 };
+}
+
+// =====================================================================================
+// PRODUCTION: daily Short at 18:00 Asia/Kolkata
+// =====================================================================================
+// Every Code node below is plain JavaScript that tests/workflows.test.js evaluates with a
+// stubbed n8n context ($json, $('Node'), $input, $runIndex, $execution, $workflow).
+
+const P = {};
+
+P.RUN_CONTEXT = `// Stable run key = the calendar date in India (UTC+05:30, no DST). One run key per day:
+// every retry on the same day finds the same job and can never upload a second video.
+const IST_OFFSET_MS = 330 * 60 * 1000;
+const day = new Date(Date.now() + IST_OFFSET_MS).toISOString().slice(0, 10);
+return [{ json: {
+  run_key: 'pbs-' + day,
+  run_date_ist: day,
+  engine_url: '${ENGINE_URL}',
+  execution_id: String($execution.id),
+  started_at: new Date().toISOString(),
+  // Bounded waits (workflow wiring, not engine configuration):
+  health_wait_seconds: 15, health_max_checks: 8,   // the engine gets up to ~2 min to become healthy
+  poll_seconds: 15, max_polls: 120,                // one job gets up to 30 min
+  max_failed_jobs_per_run: 3,                      // after 3 failed jobs on one day, stop and alert
+} }];`;
+
+P.HEALTH_CHECK = `const ctx = $('Run context').first().json;
+const r = $json;
+const checks = $runIndex + 1;
+const ok = !r.error && r.statusCode === 200 && r.body && r.body.status === 'ok';
+if (ok) return [{ json: { healthy: true, checks, engine_version: r.body.version } }];
+const why = r.error ? (r.error.message || JSON.stringify(r.error)) : ('HTTP ' + r.statusCode + ' ' + JSON.stringify(r.body).slice(0, 300));
+if (checks >= ctx.health_max_checks) throw new Error('[' + ctx.run_key + '] Engine not healthy after ' + checks + ' checks (~' + (checks * ctx.health_wait_seconds) + ' s) at ' + ctx.engine_url + ': ' + why);
+return [{ json: { healthy: false, checks, why } }];`;
+
+P.CHECK_CONFIG = `const ctx = $('Run context').first().json;
+const r = $json;
+if (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not read /automation/config (' + (r.statusCode || 'no response') + '): ' + JSON.stringify(r.error || r.body).slice(0, 300));
+const c = r.body || {};
+if (typeof c.youtube_upload_enabled !== 'boolean') throw new Error('[' + ctx.run_key + '] /automation/config has no boolean youtube_upload_enabled');
+if (!['private', 'unlisted', 'public'].includes(c.youtube_visibility)) throw new Error('[' + ctx.run_key + '] /automation/config has an invalid youtube_visibility: ' + c.youtube_visibility);
+return [{ json: {
+  youtube_upload_enabled: c.youtube_upload_enabled,
+  youtube_visibility: c.youtube_visibility,
+  telegram_chat_id: c.telegram_configured && c.telegram_chat_id ? String(c.telegram_chat_id) : '',
+  engine_version: c.engine_version || null,
+} }];`;
+
+P.DECIDE_JOB = `// Resume, never duplicate: a run key that already has a live (queued/running/complete) job
+// reuses it. Only when every earlier job of this run failed is a new one generated (bounded).
+const ctx = $('Run context').first().json;
+const r = $json;
+if (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not list the jobs of this run: ' + JSON.stringify(r.error || r.body).slice(0, 300));
+const jobs = Array.isArray(r.body && r.body.jobs) ? r.body.jobs : [];   // newest first
+const live = jobs.find((j) => j.status !== 'failed');
+if (live) return [{ json: { action: 'reuse', job_id: live.job_id, seed: live.seed, status: live.status, reused: true } }];
+const failed = jobs.filter((j) => j.status === 'failed').length;
+if (failed >= ctx.max_failed_jobs_per_run) throw new Error('[' + ctx.run_key + '] already has ' + failed + ' failed jobs; not generating another one automatically (see docs/SERVICE.md "Recover a failed job")');
+return [{ json: { action: 'generate', failed_jobs: failed, reused: false } }];`;
+
+P.CHECK_PLAN = `const ctx = $('Run context').first().json;
+const r = $json;
+if (r.error) throw new Error('[' + ctx.run_key + '] Engine unreachable while planning: ' + (r.error.message || JSON.stringify(r.error)));
+if (r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Planner failed (HTTP ' + r.statusCode + '): ' + String(r.body && r.body.error ? r.body.error : JSON.stringify(r.body)).slice(0, 500));
+const b = r.body || {};
+if (!b.plan || !Number.isInteger(b.seed) || b.plan.seed !== b.seed) throw new Error('[' + ctx.run_key + '] Planner returned no plan, or a seed that does not match the run key');
+return [{ json: {
+  request: { scenario: b.plan, source: ctx.run_key },
+  seed: b.seed, seed_basis: b.seed_basis || null,
+  groq_model: b.model || null, groq_attempts: Array.isArray(b.attempts) ? b.attempts.length : null, groq_plan: b.groq_raw || null,
+} }];`;
+
+P.CHECK_VALID = `const ctx = $('Run context').first().json;
+const r = $json;
+if (r.error) throw new Error('[' + ctx.run_key + '] Engine unreachable during validation: ' + (r.error.message || ''));
+if (r.statusCode === 422) throw new Error('[' + ctx.run_key + '] Plan rejected by the engine validator: ' + ((r.body && r.body.details) || []).map((d) => d.path + ': ' + d.message).join('; '));
+if (r.statusCode !== 200 || !r.body || r.body.valid !== true) throw new Error('[' + ctx.run_key + '] Validation call failed (HTTP ' + r.statusCode + '): ' + JSON.stringify(r.body).slice(0, 300));
+return [{ json: { request: $('Check plan').first().json.request } }];`;
+
+P.CHECK_JOB = `const ctx = $('Run context').first().json;
+const r = $json;
+if (r.error) throw new Error('[' + ctx.run_key + '] Engine unreachable when creating the job: ' + (r.error.message || ''));
+if (r.statusCode === 409) throw new Error('[' + ctx.run_key + '] Duplicate battle (' + (r.body && r.body.existing_job_id) + '); not generated again');
+if (r.statusCode !== 202 || !r.body || !r.body.job_id) throw new Error('[' + ctx.run_key + '] Job was not created (HTTP ' + r.statusCode + '): ' + JSON.stringify(r.body).slice(0, 300));
+return [{ json: { job_id: r.body.job_id, seed: r.body.seed, reused: false } }];`;
+
+P.JOB_REF = `const j = $json;
+if (!j.job_id) throw new Error('No job id to follow');
+return [{ json: { job_id: j.job_id, seed: j.seed == null ? null : j.seed, reused: j.reused === true } }];`;
+
+P.JOB_STATE = `const ctx = $('Run context').first().json;
+const jobId = $('Job ref').first().json.job_id;
+const r = $json;
+const polls = $runIndex + 1;
+if (r.error || r.statusCode !== 200) {
+  // Transient: keep polling, but give up if the engine stays away.
+  if (polls >= ctx.max_polls) throw new Error('[' + ctx.run_key + '] Engine unreachable while polling ' + jobId + ' (' + polls + ' polls): ' + JSON.stringify(r.error || r.body).slice(0, 300));
+  return [{ json: { done: false, status: 'unreachable', polls } }];
+}
+const j = r.body;
+const done = j.status === 'complete' || j.status === 'failed';
+if (!done && polls >= ctx.max_polls) throw new Error('[' + ctx.run_key + '] Timed out after ' + polls + ' polls (~' + Math.round(polls * ctx.poll_seconds / 60) + ' min) waiting for ' + jobId + ' (last status ' + j.status + ')');
+return [{ json: { done, status: j.status, progress: j.progress, polls } }];`;
+
+P.QA_GATE = `// Only a complete job whose QA passed and whose deliverables all exist may continue.
+const ctx = $('Run context').first().json;
+const jobId = $('Job ref').first().json.job_id;
+const r = $json;
+if (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not fetch the result of ' + jobId + ': ' + JSON.stringify(r.error || r.body).slice(0, 300));
+const b = r.body || {};
+if (b.status !== 'complete') throw new Error('[' + ctx.run_key + '] Job ' + jobId + ' did not complete (' + b.status + '): ' + b.error + (b.qa && b.qa.failed ? ' | QA: ' + b.qa.failed.join('; ') : ''));
+if (!b.qa || b.qa.passed !== true) throw new Error('[' + ctx.run_key + '] QA did not pass for ' + jobId + ': ' + JSON.stringify(b.qa && b.qa.failed));
+const REQUIRED = ['video.mp4', 'thumbnail.png', 'metadata.json', 'result.json', 'qa.json', 'battle.json', 'events.json'];
+const missing = REQUIRED.filter((f) => !(b.files && b.files[f] === true));
+if (missing.length) throw new Error('[' + ctx.run_key + '] Missing deliverables for ' + jobId + ': ' + missing.join(', '));
+if (!b.result || !b.metadata || !b.metadata.title) throw new Error('[' + ctx.run_key + '] Result/metadata missing for ' + jobId);
+return [{ json: {
+  job_id: b.job_id, job_dir: b.job_dir, seed: b.result.seed, scenario_id: b.result.scenario_id, arena: b.result.arena,
+  winner: b.result.winner || null, decision: b.result.decision || null, duration: b.result.duration,
+  title: b.metadata.title, description: b.metadata.description || '', tags: Array.isArray(b.metadata.tags) ? b.metadata.tags : [],
+  qa_checks: b.qa.checks.length,
+} }];`;
+
+P.UPLOAD_DECISION = `// The engine's upload record (not n8n memory) decides. An "uploading" record means an earlier
+// attempt never reported back: the video may already exist, so stop and ask for reconciliation.
+const ctx = $('Run context').first().json;
+const cfg = $('Check config').first().json;
+const job = $('QA gate').first().json;
+const r = $json;
+if (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not read the upload record of ' + job.job_id + ': ' + JSON.stringify(r.error || r.body).slice(0, 300));
+const u = r.body || {};
+if (u.status === 'uploaded') {
+  if (!u.video_id) throw new Error('[' + ctx.run_key + '] Upload record of ' + job.job_id + ' says uploaded but has no video id; reconcile manually');
+  return [{ json: { action: 'already_uploaded', video_id: u.video_id } }];
+}
+if (u.status === 'uploading') throw new Error('[' + ctx.run_key + '] UPLOAD OUTCOME UNCERTAIN for ' + job.job_id + ': an attempt started at ' + u.attempt_started_at + ' never reported back and may already be on YouTube. Not retrying automatically; check YouTube Studio and reconcile (docs/SERVICE.md "Recover an uncertain upload").');
+if (!['none', 'skipped', 'failed'].includes(u.status)) throw new Error('[' + ctx.run_key + '] Upload record of ' + job.job_id + ' is in state "' + u.status + '"' + (u.error ? ' (' + u.error + ')' : '') + '; reconcile manually');
+if (cfg.youtube_upload_enabled !== true) return [{ json: { action: 'skip' } }];
+if ((u.attempts || 0) >= 3) throw new Error('[' + ctx.run_key + '] Upload attempts exhausted for ' + job.job_id + ' (' + u.attempts + '/3); last error: ' + u.error);
+return [{ json: { action: 'upload', visibility: cfg.youtube_visibility } }];`;
+
+P.CHECK_MARK_SKIPPED = `const ctx = $('Run context').first().json;
+const r = $json;
+if (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not record the skipped upload: ' + JSON.stringify(r.error || r.body).slice(0, 300));
+return [{ json: { upload_status: 'skipped' } }];`;
+
+P.CHECK_DOWNLOAD = `const ctx = $('Run context').first().json;
+const item = $input.first();
+if (!item.binary || !item.binary.data || !item.binary.data.mimeType || !/^video\\//.test(item.binary.data.mimeType)) throw new Error('[' + ctx.run_key + '] The engine did not return the video file for upload');
+return [item];`;
+
+P.CHECK_MARK_UPLOADING = `// The engine has now recorded "uploading" BEFORE YouTube is called. If n8n dies during the
+// upload, this record stays and blocks any automatic retry (uncertain outcome).
+const ctx = $('Run context').first().json;
+const job = $('QA gate').first().json;
+const r = $json;
+if (r.error || r.statusCode !== 200) {
+  const b = r.body || {};
+  const prefix = b.interrupted ? 'UPLOAD OUTCOME UNCERTAIN for ' + job.job_id + ': ' : 'Could not start the upload of ' + job.job_id + ': ';
+  throw new Error('[' + ctx.run_key + '] ' + prefix + String(b.error || JSON.stringify(r.error || b)).slice(0, 400));
+}
+return [{ binary: $('Check download').first().binary, json: { upload: r.body } }];`;
+
+P.CHECK_UPLOAD_RESPONSE = `// The YouTube node returns { uploadId: <video id>, ... } only after the last chunk was accepted.
+const ctx = $('Run context').first().json;
+const job = $('QA gate').first().json;
+const vid = $json.uploadId;
+if (typeof vid !== 'string' || !/^[A-Za-z0-9_-]{6,20}$/.test(vid)) throw new Error('[' + ctx.run_key + '] UPLOAD OUTCOME UNCERTAIN for ' + job.job_id + ': YouTube returned no video id (' + JSON.stringify($json).slice(0, 200) + '). The record stays "uploading"; check YouTube Studio and reconcile.');
+return [{ json: { video_id: vid } }];`;
+
+P.CLASSIFY_UPLOAD_ERROR = `// 4xx-type refusals (auth, quota, bad request, missing file) happen before YouTube creates a
+// video, so the attempt is a definite failure. Anything else (timeout, network, 5xx, crash
+// mid-transfer) might have produced a video: treat it as uncertain and never retry it blindly.
+const j = $json || {};
+const e = j.error;
+const msg = String(e && typeof e === 'object' ? (e.message || e.description || JSON.stringify(e)) : (e || JSON.stringify(j))).slice(0, 400);
+const definite = /Authorization failed|Forbidden|Bad request|could not be found|too many requests|quota|invalid_grant|invalid_client|unauthori[sz]ed|credentials?\\b|needs to be reconnected|status code 4\\d\\d|\\b4(00|01|03|04|13|29)\\b|binary/i.test(msg)
+  && !/status code 5\\d\\d|\\b5\\d\\d\\b|ECONNRESET|ETIMEDOUT|ESOCKETTIMEDOUT|timeout|socket hang up/i.test(msg);
+return [{ json: { definite, message: msg } }];`;
+
+P.STOP_UPLOAD_FAILED = `const ctx = $('Run context').first().json;
+const job = $('QA gate').first().json;
+const c = $('Classify upload error').first().json;
+const rec = $json;
+const recorded = !rec.error && rec.statusCode === 200;
+throw new Error('[' + ctx.run_key + '] YouTube refused the upload of ' + job.job_id + ': ' + c.message + (recorded ? ' (recorded as failed; a later run may try again, max 3 attempts)' : ' (UPLOAD RECORD NOT UPDATED: the record stays "uploading"; reconcile manually)'));`;
+
+P.STOP_UPLOAD_UNCERTAIN = `const ctx = $('Run context').first().json;
+const job = $('QA gate').first().json;
+const c = $json;
+throw new Error('[' + ctx.run_key + '] UPLOAD OUTCOME UNCERTAIN for ' + job.job_id + ': ' + c.message + ' — the record stays "uploading"; check YouTube Studio and reconcile before any retry.');`;
+
+P.CHECK_RECORDED_UPLOAD = `const ctx = $('Run context').first().json;
+const job = $('QA gate').first().json;
+const vid = $('Check upload response').first().json.video_id;
+const r = $json;
+if (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] UPLOAD RECORD MISSING: video ' + vid + ' IS on YouTube but the engine did not store it (' + JSON.stringify(r.error || r.body).slice(0, 200) + '). Record it: POST /jobs/' + job.job_id + '/upload {"status":"uploaded","video_id":"' + vid + '","reconciled":true}');
+return [{ json: { video_id: vid } }];`;
+
+P.THUMB_OUTCOME = `// Best effort: a thumbnail failure is recorded but never fails the run.
+const r = $json || {};
+const ok = !r.error && r.statusCode === 200;
+let err = null;
+if (!ok) err = String(r.error ? (r.error.message || r.error) : ('HTTP ' + r.statusCode + ': ' + JSON.stringify(r.body && r.body.error ? r.body.error.message || r.body.error : r.body))).slice(0, 300);
+return [{ json: { thumbnail: ok ? 'uploaded' : 'failed', thumbnail_error: err } }];`;
+
+P.RUN_SUMMARY = `const ctx = $('Run context').first().json;
+const job = $('QA gate').first().json;
+const ref = $('Job ref').first().json;
+const r = $json;
+if (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not read the final upload record of ' + job.job_id);
+const u = r.body || {};
+let planner = {};
+try { planner = $('Check plan').first().json; } catch (e) { planner = {}; }   // not executed when the job was reused
+let note;
+if (u.status === 'uploaded') note = (u.uploaded_at && u.uploaded_at >= ctx.started_at) ? 'uploaded' : 'already uploaded earlier (not uploaded again)';
+else if (u.status === 'skipped') note = 'skipped (YOUTUBE_UPLOAD_ENABLED is false)';
+else throw new Error('[' + ctx.run_key + '] Unexpected final upload state "' + u.status + '" for ' + job.job_id);
+const record = {
+  run_key: ctx.run_key, status: 'success', stage: 'done', job_id: job.job_id, job_reused: ref.reused,
+  scenario_id: job.scenario_id, seed: job.seed, winner: job.winner,
+  upload_status: u.status, youtube_video_id: u.video_id || null, visibility: u.visibility || null, thumbnail: u.thumbnail || null,
+  execution_id: ctx.execution_id, workflow: $workflow.name, recorded_via: 'n8n',
+  groq_model: planner.groq_model || null, groq_attempts: planner.groq_attempts == null ? null : planner.groq_attempts, groq_plan: planner.groq_plan || null,
+};
+const lines = [
+  '✅ Physics Battle Short — ' + ctx.run_date_ist,
+  job.job_id + ' (' + (ref.reused ? 'existing job reused' : 'new battle') + ') · seed ' + job.seed,
+  'Result: ' + (job.winner ? job.winner + ' wins' : 'draw') + ' (' + job.decision + ', ' + job.duration + ' s) · QA passed',
+  'Upload: ' + note + (u.video_id ? ' · ' + u.visibility + ' · ' + u.url : ''),
+];
+if (u.video_id) lines.push('Thumbnail: ' + (u.thumbnail || 'not set') + (u.thumbnail === 'failed' && u.thumbnail_error ? ' (' + String(u.thumbnail_error).slice(0, 120) + ')' : ''));
+lines.push('n8n execution ' + ctx.execution_id);
+return [{ json: { record, message: lines.join('\\n') } }];`;
+
+P.CHECK_RUN_RECORDED = `const ctx = $('Run context').first().json;
+const r = $json;
+if (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] The run finished but its run record was not stored: ' + JSON.stringify(r.error || r.body).slice(0, 300));
+return [{ json: { recorded: true } }];`;
+
+// ---- failure workflow
+P.FAILURE_CONTEXT = `const d = $json || {};
+const ex = d.execution || {};
+const err = ex.error || (d.trigger && d.trigger.error) || {};
+const scrub = (s) => String(s || '').replace(/gsk_[A-Za-z0-9]+/g, '[REDACTED]').replace(/Bearer\\s+[A-Za-z0-9._~+\\/=-]+/gi, 'Bearer [REDACTED]');
+const message = scrub(err.message || err.description || JSON.stringify(err)).slice(0, 700);
+const IST_OFFSET_MS = 330 * 60 * 1000;
+const m = message.match(/pbs-\\d{4}-\\d{2}-\\d{2}/);
+return [{ json: {
+  run_key: m ? m[0] : 'pbs-' + new Date(Date.now() + IST_OFFSET_MS).toISOString().slice(0, 10),
+  engine_url: '${ENGINE_URL}',
+  execution_id: ex.id != null ? String(ex.id) : null,
+  execution_url: ex.url || null,
+  workflow: (d.workflow && d.workflow.name) || null,
+  stage: ex.lastNodeExecuted || 'trigger',
+  error: message,
+  uncertain_upload: /UPLOAD OUTCOME UNCERTAIN|UPLOAD RECORD MISSING|UPLOAD RECORD NOT UPDATED/.test(message),
+  at: new Date().toISOString(),
+} }];`;
+
+P.FAILED_RUN_RECORD = `const c = $('Failure context').first().json;
+const r = $json || {};
+const jobs = (!r.error && r.statusCode === 200 && r.body && Array.isArray(r.body.jobs)) ? r.body.jobs : [];
+const job = jobs[0] || null;   // newest job of this run, if any
+return [{ json: { record: {
+  run_key: c.run_key, status: 'failed', stage: c.stage, error: c.error,
+  job_id: job ? job.job_id : null, seed: job && Number.isInteger(job.seed) ? job.seed : null,
+  uncertain_upload: c.uncertain_upload, execution_id: c.execution_id, execution_url: c.execution_url,
+  workflow: c.workflow, recorded_via: 'n8n-error-workflow', at: c.at,
+} } }];`;
+
+P.RECORD_OUTCOME = `const r = $json || {};
+return [{ json: { recorded: !r.error && r.statusCode === 200, record: $('Failed run record').first().json.record } }];`;
+
+P.PENDING_RECORD = `// The engine is unreachable: hand the record to the engine through a file it ingests on restart.
+const rec = Object.assign({}, $('Record outcome').first().json.record, { recorded_via: 'pending-file' });
+return [{ json: rec }];`;
+
+P.FAILURE_MESSAGE = `const c = $('Failure context').first().json;
+const o = $('Record outcome').first().json;
+let where = o.recorded ? 'saved by the engine (output/runs.jsonl)' : 'engine unreachable';
+if (!o.recorded) {
+  let wrote = false;
+  try { const w = $('Write pending record').first().json; wrote = !!w && !w.error; } catch (e) { wrote = false; }
+  where += wrote ? ' - saved to a pending file; the engine ingests it when it starts' : ' - NOT saved (pending file write failed); see the n8n execution';
+}
+const chat = '__TELEGRAM_CHAT_ID__';
+const lines = ['❌ Physics Battle Short FAILED — ' + c.run_key, 'Stage: ' + c.stage, 'Error: ' + String(c.error).slice(0, 500), 'Run record: ' + where];
+if (c.uncertain_upload) lines.push('⚠️ UPLOAD NEEDS RECONCILIATION: check YouTube Studio for this job before any re-run (docs/SERVICE.md).');
+lines.push('n8n execution ' + (c.execution_id || '?'));
+return [{ json: { text: lines.join('\\n'), chat_id: chat, telegram_configured: /^-?\\d+$/.test(chat) || /^@\\w{4,}$/.test(chat) } }];`;
+
+function telegramNode(name, chatIdExpr, textExpr) {
+  return {
+    id: id(name.toLowerCase().replace(/\W+/g, '-')), name, type: 'n8n-nodes-base.telegram', typeVersion: 1.2, position: pos(),
+    credentials: CRED_TELEGRAM,
+    // A notification problem must never fail the run (or a successful upload).
+    onError: 'continueRegularOutput',
+    parameters: { resource: 'message', operation: 'sendMessage', chatId: chatIdExpr, text: textExpr, additionalFields: { appendAttribution: false } },
+  };
+}
+
+const engineAuth = { authentication: 'genericCredentialType', genericAuthType: 'httpHeaderAuth' };
+const jsonPost = (urlExpr, bodyExpr, timeout = 60000) => Object.assign({ method: 'POST', url: urlExpr, sendBody: true, specifyBody: 'json', jsonBody: bodyExpr,
+  options: { response: { response: { fullResponse: true, neverError: true } }, timeout } }, engineAuth);
+const E = (p) => `={{ $('Run context').first().json.engine_url }}${p}`;
+const JOB = "{{ $('Job ref').first().json.job_id }}";
+
+function buildProductionWorkflow() {
+  x = 0;
+  const nodes = [];
+  const add = (n) => { nodes.push(n); return n; };
+  add({ id: id('prod-manual'), name: 'Manual trigger', type: 'n8n-nodes-base.manualTrigger', typeVersion: 1, position: [0, 200], parameters: {} });
+  add({ id: id('prod-schedule'), name: 'Daily 18:00 IST', type: 'n8n-nodes-base.scheduleTrigger', typeVersion: 1.2, position: [0, 400],
+    parameters: { rule: { interval: [{ field: 'days', daysInterval: 1, triggerAtHour: SCHEDULE.hour, triggerAtMinute: SCHEDULE.minute }] } } });
+  x = 1;
+  add(code('Run context', P.RUN_CONTEXT));
+  add(http('Engine health', { url: E('/health'), options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 } }));
+  add(code('Health check', P.HEALTH_CHECK));
+  add(ifTrue('Engine healthy?', '={{ $json.healthy }}'));
+  add(wait('Wait for engine', "={{ $('Run context').first().json.health_wait_seconds }}", '0f6b2a1e-5c3d-4e7f-9a8b-7c6d5e4f3a21'));
+  add(http('Get automation config', Object.assign({ url: E('/automation/config') }, engineAuth), { credentials: CRED_ENGINE }));
+  add(code('Check config', P.CHECK_CONFIG));
+  add(http('Find run jobs', { url: E("/jobs?source={{ $('Run context').first().json.run_key }}&limit=50") }));
+  add(code('Decide job', P.DECIDE_JOB));
+  add(ifTrue('Need new job?', "={{ $json.action === 'generate' }}"));
+  add(http('Plan battle', jsonPost(E('/planner/plan'), "={{ JSON.stringify({ run_key: $('Run context').first().json.run_key }) }}", 300000), { credentials: CRED_ENGINE }));
+  add(code('Check plan', P.CHECK_PLAN));
+  add(http('Validate plan', jsonPost(E('/validate'), '={{ JSON.stringify($json.request) }}'), { credentials: CRED_ENGINE }));
+  add(code('Check validation', P.CHECK_VALID));
+  add(http('Create job', jsonPost(E('/generate'), '={{ JSON.stringify($json.request) }}'), { credentials: CRED_ENGINE }));
+  add(code('Check job created', P.CHECK_JOB));
+  add(code('Job ref', P.JOB_REF));
+  add(http('Job status', { url: E(`/jobs/${JOB}`) }));
+  add(code('Job state', P.JOB_STATE));
+  add(ifTrue('Job finished?', '={{ $json.done }}'));
+  add(wait('Wait for job', "={{ $('Run context').first().json.poll_seconds }}", '3e2d1c0b-9a8f-4e7d-8c6b-5a4f3e2d1c0b'));
+  add(http('Get result', { url: E(`/result/${JOB}`) }));
+  add(code('QA gate', P.QA_GATE));
+  add(http('Get upload record', { url: E(`/jobs/${JOB}/upload`) }));
+  add(code('Upload decision', P.UPLOAD_DECISION));
+  add(ifTrue('Already uploaded?', "={{ $json.action === 'already_uploaded' }}"));
+  add(ifTrue('Upload enabled?', "={{ $json.action === 'upload' }}"));
+  add(http('Mark skipped', jsonPost(E(`/jobs/${JOB}/upload`), "={{ JSON.stringify({ status: 'skipped', error: 'YOUTUBE_UPLOAD_ENABLED is false', run_key: $('Run context').first().json.run_key }) }}"), { credentials: CRED_ENGINE }));
+  add(code('Check skipped', P.CHECK_MARK_SKIPPED));
+  add(http('Download video', { url: E(`/jobs/${JOB}/video`), options: { response: { response: { responseFormat: 'file', outputPropertyName: 'data' } }, timeout: 180000 } }, { onError: 'stopWorkflow' }));
+  add(code('Check download', P.CHECK_DOWNLOAD));
+  add(http('Mark uploading', jsonPost(E(`/jobs/${JOB}/upload`), "={{ JSON.stringify({ status: 'uploading', visibility: $('Check config').first().json.youtube_visibility, run_key: $('Run context').first().json.run_key }) }}"), { credentials: CRED_ENGINE }));
+  add(code('Check uploading', P.CHECK_MARK_UPLOADING));
+  add({ id: id('youtube-upload'), name: 'YouTube upload', type: 'n8n-nodes-base.youTube', typeVersion: 1, position: pos(),
+    credentials: CRED_YOUTUBE,
+    // Errors go to the second output, where they are classified (definite vs uncertain).
+    onError: 'continueErrorOutput',
     parameters: {
       resource: 'video', operation: 'upload',
       title: "={{ $('QA gate').first().json.title }}",
@@ -234,15 +631,174 @@ const p3 = workflow('PBS phase 3 — YouTube PRIVATE upload (disabled)', schedul
       options: {
         description: "={{ $('QA gate').first().json.description }}",
         tags: "={{ $('QA gate').first().json.tags.join(',') }}",
-        privacyStatus: 'private', // NEVER public from automation
+        privacyStatus: "={{ $('Check config').first().json.youtube_visibility }}", // from YOUTUBE_VISIBILITY
         selfDeclaredMadeForKids: false,
+        notifySubscribers: false,
       },
-    } },
-  code('Skipped upload', `return [{ json: { uploaded: false, reason: 'youtube_upload_enabled is false', job_id: $('QA gate').first().json.job_id, video_path: $('QA gate').first().json.video_path } }];`, { position: [4620, 420] }),
-], [['QA gate', 'Upload enabled?'], ['Upload enabled?', 'Download video', 0], ['Upload enabled?', 'Skipped upload', 1], ['Download video', 'YouTube upload (PRIVATE)']], 'pbsPhase3YouTube1');
+    } });
+  add(code('Check upload response', P.CHECK_UPLOAD_RESPONSE));
+  add(http('Record uploaded', jsonPost(E(`/jobs/${JOB}/upload`), "={{ JSON.stringify({ status: 'uploaded', video_id: $json.video_id, visibility: $('Check config').first().json.youtube_visibility, run_key: $('Run context').first().json.run_key }) }}"), { credentials: CRED_ENGINE }));
+  add(code('Check recorded upload', P.CHECK_RECORDED_UPLOAD));
+  add(http('Download thumbnail', { url: E(`/jobs/${JOB}/thumbnail`), options: { response: { response: { responseFormat: 'file', outputPropertyName: 'thumb' } }, timeout: 60000 } }));
+  add(http('Set thumbnail', {
+    method: 'POST',
+    url: "=https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId={{ $('Check recorded upload').first().json.video_id }}&uploadType=media",
+    authentication: 'predefinedCredentialType', nodeCredentialType: 'youTubeOAuth2Api',
+    sendBody: true, contentType: 'binaryData', inputDataFieldName: 'thumb',
+    options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 },
+  }, { credentials: CRED_YOUTUBE }));
+  add(code('Thumbnail outcome', P.THUMB_OUTCOME));
+  add(http('Record thumbnail', jsonPost(E(`/jobs/${JOB}/upload`), '={{ JSON.stringify({ thumbnail: $json.thumbnail, thumbnail_error: $json.thumbnail_error }) }}'), { credentials: CRED_ENGINE }));
+  add(code('Classify upload error', P.CLASSIFY_UPLOAD_ERROR));
+  add(ifTrue('Definite failure?', '={{ $json.definite }}'));
+  add(http('Record upload failed', jsonPost(E(`/jobs/${JOB}/upload`), "={{ JSON.stringify({ status: 'failed', error: $json.message, run_key: $('Run context').first().json.run_key }) }}"), { credentials: CRED_ENGINE }));
+  add(code('Stop: upload refused', P.STOP_UPLOAD_FAILED));
+  add(code('Stop: upload uncertain', P.STOP_UPLOAD_UNCERTAIN));
+  add(http('Final upload record', { url: E(`/jobs/${JOB}/upload`) }));
+  add(code('Run summary', P.RUN_SUMMARY));
+  add(http('Record run', jsonPost(E('/runs'), '={{ JSON.stringify($json.record) }}'), { credentials: CRED_ENGINE }));
+  add(code('Check run recorded', P.CHECK_RUN_RECORDED));
+  add(ifTrue('Telegram configured?', "={{ !!$('Check config').first().json.telegram_chat_id }}"));
+  add(telegramNode('Telegram success', "={{ $('Check config').first().json.telegram_chat_id }}", "={{ $('Run summary').first().json.message }}"));
 
-fs.mkdirSync(OUT, { recursive: true });
-for (const [f, w] of [['phase1_manual_test.json', p1], ['phase2_scheduled.json', p2], ['phase3_youtube_private.json', p3]]) {
-  fs.writeFileSync(path.join(OUT, f), JSON.stringify(w, null, 2) + '\n');
-  console.log(`${path.join(OUT, f)}  (${w.nodes.length} nodes)`);
+  const connections = {};
+  const link = (a, b, out = 0) => {
+    if (!nodes.find((n) => n.name === a) || !nodes.find((n) => n.name === b)) throw new Error(`bad link ${a} -> ${b}`);
+    connections[a] = connections[a] || { main: [] };
+    while (connections[a].main.length <= out) connections[a].main.push([]);
+    connections[a].main[out].push({ node: b, type: 'main', index: 0 });
+  };
+  link('Manual trigger', 'Run context');
+  link('Daily 18:00 IST', 'Run context');
+  link('Run context', 'Engine health');
+  link('Engine health', 'Health check');
+  link('Health check', 'Engine healthy?');
+  link('Engine healthy?', 'Get automation config', 0);
+  link('Engine healthy?', 'Wait for engine', 1);
+  link('Wait for engine', 'Engine health');          // bounded by health_max_checks
+  link('Get automation config', 'Check config');
+  link('Check config', 'Find run jobs');
+  link('Find run jobs', 'Decide job');
+  link('Decide job', 'Need new job?');
+  link('Need new job?', 'Plan battle', 0);
+  link('Need new job?', 'Job ref', 1);               // reuse the run's existing job
+  link('Plan battle', 'Check plan');
+  link('Check plan', 'Validate plan');
+  link('Validate plan', 'Check validation');
+  link('Check validation', 'Create job');
+  link('Create job', 'Check job created');
+  link('Check job created', 'Job ref');
+  link('Job ref', 'Job status');
+  link('Job status', 'Job state');
+  link('Job state', 'Job finished?');
+  link('Job finished?', 'Get result', 0);
+  link('Job finished?', 'Wait for job', 1);
+  link('Wait for job', 'Job status');                // bounded by max_polls
+  link('Get result', 'QA gate');
+  link('QA gate', 'Get upload record');
+  link('Get upload record', 'Upload decision');
+  link('Upload decision', 'Already uploaded?');
+  link('Already uploaded?', 'Final upload record', 0);
+  link('Already uploaded?', 'Upload enabled?', 1);
+  link('Upload enabled?', 'Download video', 0);
+  link('Upload enabled?', 'Mark skipped', 1);
+  link('Mark skipped', 'Check skipped');
+  link('Check skipped', 'Final upload record');
+  link('Download video', 'Check download');
+  link('Check download', 'Mark uploading');
+  link('Mark uploading', 'Check uploading');
+  link('Check uploading', 'YouTube upload');
+  link('YouTube upload', 'Check upload response', 0);
+  link('YouTube upload', 'Classify upload error', 1);
+  link('Check upload response', 'Record uploaded');
+  link('Record uploaded', 'Check recorded upload');
+  link('Check recorded upload', 'Download thumbnail');
+  link('Download thumbnail', 'Set thumbnail');
+  link('Set thumbnail', 'Thumbnail outcome');
+  link('Thumbnail outcome', 'Record thumbnail');
+  link('Record thumbnail', 'Final upload record');
+  link('Classify upload error', 'Definite failure?');
+  link('Definite failure?', 'Record upload failed', 0);
+  link('Definite failure?', 'Stop: upload uncertain', 1);
+  link('Record upload failed', 'Stop: upload refused');
+  link('Final upload record', 'Run summary');
+  link('Run summary', 'Record run');
+  link('Record run', 'Check run recorded');
+  link('Check run recorded', 'Telegram configured?');
+  link('Telegram configured?', 'Telegram success', 0);
+
+  // Best-effort thumbnail nodes must not stop the run either.
+  for (const n of nodes) if (['Download thumbnail', 'Set thumbnail', 'Record thumbnail'].includes(n.name)) n.onError = 'continueRegularOutput';
+  return {
+    id: PRODUCTION_ID, name: 'PBS production — daily Short 18:00 IST' + SUFFIX, nodes, connections, active: false,
+    settings: { executionOrder: 'v1', saveManualExecutions: true, saveDataErrorExecution: 'all', saveDataSuccessExecution: 'all', saveExecutionProgress: true,
+      callerPolicy: 'workflowsFromSameOwner', timezone: SCHEDULE.timezone, errorWorkflow: ERROR_WF_ID },
+    pinData: {}, meta: { templateCredsSetupCompleted: false }, tags: [],
+  };
 }
+
+function buildErrorWorkflow() {
+  x = 0;
+  const nodes = [];
+  const add = (n) => { nodes.push(n); return n; };
+  add({ id: id('err-trigger'), name: 'Error Trigger', type: 'n8n-nodes-base.errorTrigger', typeVersion: 1, position: pos(), parameters: {} });
+  add(code('Failure context', P.FAILURE_CONTEXT));
+  add(http('Find run job', { url: "={{ $('Failure context').first().json.engine_url }}/jobs?source={{ $('Failure context').first().json.run_key }}&limit=5", options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 10000 } }));
+  add(code('Failed run record', P.FAILED_RUN_RECORD));
+  add(http('Record failed run', jsonPost("={{ $('Failure context').first().json.engine_url }}/runs", '={{ JSON.stringify($json.record) }}', 10000), { credentials: CRED_ENGINE }));
+  add(code('Record outcome', P.RECORD_OUTCOME));
+  add(ifTrue('Engine recorded it?', '={{ $json.recorded }}'));
+  add(code('Pending record', P.PENDING_RECORD));
+  add({ id: id('pending-file'), name: 'Pending record file', type: 'n8n-nodes-base.convertToFile', typeVersion: 1.1, position: pos(), onError: 'continueRegularOutput',
+    parameters: { operation: 'toJson', mode: 'each', binaryPropertyName: 'data', options: { fileName: 'run.json' } } });
+  add({ id: id('write-pending'), name: 'Write pending record', type: 'n8n-nodes-base.readWriteFile', typeVersion: 1, position: pos(), onError: 'continueRegularOutput',
+    parameters: { operation: 'write', fileName: "=__PENDING_RUNS_DIR__/run_{{ $('Failure context').first().json.execution_id || 'x' }}_{{ Date.now() }}.json", dataPropertyName: 'data', options: {} } });
+  add(code('Failure message', P.FAILURE_MESSAGE));
+  add(ifTrue('Telegram configured?', '={{ $json.telegram_configured }}'));
+  add(telegramNode('Telegram failure', '={{ $json.chat_id }}', '={{ $json.text }}'));
+  const connections = {};
+  const link = (a, b, out = 0) => {
+    connections[a] = connections[a] || { main: [] };
+    while (connections[a].main.length <= out) connections[a].main.push([]);
+    connections[a].main[out].push({ node: b, type: 'main', index: 0 });
+  };
+  link('Error Trigger', 'Failure context');
+  link('Failure context', 'Find run job');
+  link('Find run job', 'Failed run record');
+  link('Failed run record', 'Record failed run');
+  link('Record failed run', 'Record outcome');
+  link('Record outcome', 'Engine recorded it?');
+  link('Engine recorded it?', 'Failure message', 0);
+  link('Engine recorded it?', 'Pending record', 1);
+  link('Pending record', 'Pending record file');
+  link('Pending record file', 'Write pending record');
+  link('Write pending record', 'Failure message');
+  link('Failure message', 'Telegram configured?');
+  link('Telegram configured?', 'Telegram failure', 0);
+  return {
+    id: ERROR_WF_ID, name: 'PBS production — failure alert' + SUFFIX, nodes, connections, active: false,
+    settings: { executionOrder: 'v1', saveDataErrorExecution: 'all', saveDataSuccessExecution: 'all', callerPolicy: 'workflowsFromSameOwner', timezone: SCHEDULE.timezone },
+    pinData: {}, meta: { templateCredsSetupCompleted: false }, tags: [],
+  };
+}
+
+function buildAll() {
+  const { p1, p2, p3 } = buildLegacyWorkflows();
+  return {
+    'phase1_manual_test.json': p1,
+    'phase2_scheduled.json': p2,
+    'phase3_youtube_private.json': p3,
+    'production_daily.json': buildProductionWorkflow(),
+    'production_error_alert.json': buildErrorWorkflow(),
+  };
+}
+
+if (require.main === module) {
+  fs.mkdirSync(OUT, { recursive: true });
+  for (const [f, w] of Object.entries(buildAll())) {
+    fs.writeFileSync(path.join(OUT, f), JSON.stringify(w, null, 2) + '\n');
+    console.log(`${path.join(OUT, f)}  (${w.nodes.length} nodes)`);
+  }
+}
+
+module.exports = { buildAll, buildProductionWorkflow, buildErrorWorkflow, buildLegacyWorkflows, CODE: P, PRODUCTION_ID, ERROR_WF_ID, SCHEDULE, ENGINE_URL };

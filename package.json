@@ -12,7 +12,10 @@
     "generate:test": "node scripts/engine-cli.js generate:test",
     "groq:test": "node integrations/groq/cli.js test",
     "pipeline:test": "node integrations/groq/cli.js pipeline",
-    "validate": "node scripts/engine-cli.js validate"
+    "validate": "node scripts/engine-cli.js validate",
+    "n8n:build": "node scripts/build-n8n-workflows.js",
+    "n8n:setup": "node scripts/n8n-setup.js",
+    "n8n:status": "node scripts/n8n-setup.js --status"
   },
   "license": "UNLICENSED",
   "type": "commonjs",
