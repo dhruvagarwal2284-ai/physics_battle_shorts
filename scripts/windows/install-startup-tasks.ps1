@@ -18,9 +18,14 @@ $tasks = @(
   @{ Name = 'PhysicsBattleShorts-Engine'; Script = 'start-engine.ps1'; Delay = 'PT0S'; Desc = 'Physics Battle Shorts engine (127.0.0.1:3810), single instance, supervised restarts' },
   @{ Name = 'PhysicsBattleShorts-n8n'; Script = 'start-n8n.ps1'; Delay = 'PT30S'; Desc = 'Local n8n (port 5678) for the Physics Battle Shorts daily workflow, single instance, supervised restarts' }
 )
+# The supervisor runs in a HEADLESS console (conhost.exe --headless). Started as plain
+# powershell.exe, Windows 11 hands the console to Windows Terminal (its default terminal), which
+# ignores -WindowStyle Hidden: a visible terminal window appears at logon, and closing it kills the
+# supervisor and the service with STATUS_CONTROL_C_EXIT (task result 3221225786 / 0xC000013A).
+$conhost = Join-Path $env:WINDIR 'System32\conhost.exe'
 foreach ($t in $tasks) {
-  $arg = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f (Join-Path $PSScriptRoot $t.Script)
-  $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $arg -WorkingDirectory $Root
+  $arg = '--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{0}"' -f (Join-Path $PSScriptRoot $t.Script)
+  $action = New-ScheduledTaskAction -Execute $conhost -Argument $arg -WorkingDirectory $Root
   $trigger = New-ScheduledTaskTrigger -AtLogOn -User $User
   $trigger.Delay = $t.Delay
   Register-ScheduledTask -TaskName $t.Name -TaskPath $TaskPath -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Description $t.Desc -Force | Out-Null

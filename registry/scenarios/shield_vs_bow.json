@@ -1,0 +1,109 @@
+{
+  "scenario_id": "shield_vs_bow",
+  "name": "Shield vs Bow",
+  "version": 1,
+  "base": "scenarios/shield_vs_bow.json",
+  "fighters": [
+    "shield",
+    "bow"
+  ],
+  "projectiles": [
+    "arrow"
+  ],
+  "arenas": [
+    "center_block",
+    "open",
+    "twin_ledges",
+    "steep_ramps"
+  ],
+  "default_arena": "center_block",
+  "duration": {
+    "min": 40,
+    "max": 55,
+    "default": 55,
+    "unit": "s",
+    "description": "Time limit of the fight in seconds. Most fights end earlier by knockout; if the limit is reached, the fighter with more HP wins on time. The video adds ~0.6 s intro and ~3.5 s outro."
+  },
+  "seed": {
+    "min": 0,
+    "max": 4294967295,
+    "description": "Unsigned 32-bit integer. Same seed + same configuration = identical battle and video."
+  },
+  "parameters": {
+    "shield_power": {
+      "type": "number",
+      "min": 11.5,
+      "max": 13.5,
+      "default": 12.5,
+      "maps_to": "overrides.shield.weapon.basePower",
+      "description": "Base damage of a solid shield-rim bash before the physical impact factor (speed, angle, mass) is applied."
+    },
+    "shield_hop_interval": {
+      "type": "number",
+      "min": 1.105,
+      "max": 1.495,
+      "default": 1.3,
+      "unit": "s",
+      "maps_to": "overrides.shield.weapon.hop.interval",
+      "description": "Seconds between the shield's long-range leaps toward its opponent. Lower = more aggressive pursuit."
+    },
+    "bow_arrow_damage": {
+      "type": "number",
+      "min": 6,
+      "max": 7.8,
+      "default": 6.8,
+      "maps_to": "overrides.bow.weapon.damage",
+      "description": "Base damage of an arrow hit before the physical impact factor is applied."
+    },
+    "bow_aim_error": {
+      "type": "number",
+      "min": 0.02,
+      "max": 0.06,
+      "default": 0.035,
+      "unit": "rad",
+      "maps_to": "overrides.bow.weapon.aim.error",
+      "description": "Base aiming error of the bow in radians. Lower = more accurate."
+    },
+    "bow_burst_chance": {
+      "type": "number",
+      "min": 0.15,
+      "max": 0.55,
+      "default": 0.35,
+      "maps_to": "overrides.bow.weapon.rhythm.pBurst",
+      "description": "Probability that the bow switches from calm single shots to a quick 2-4 arrow burst."
+    },
+    "bow_max_volley": {
+      "type": "integer",
+      "min": 1,
+      "max": 3,
+      "default": 2,
+      "maps_to": "overrides.bow.weapon.maxVolley",
+      "description": "Maximum arrows per shot as the fight heats up (volleys grow with total hits)."
+    },
+    "heat_per_hit": {
+      "type": "number",
+      "min": 0.047,
+      "max": 0.093,
+      "default": 0.07,
+      "maps_to": "heat.perHit",
+      "description": "How much every damaging hit (by either side) raises the damage of all later hits. Higher = faster escalation, shorter fights."
+    }
+  },
+  "qa": {
+    "min_damaging_hits": 3,
+    "min_video_duration": 12,
+    "max_video_duration": 65
+  },
+  "metadata": {
+    "title": "Shield vs Bow 🛡️ | Physics Battle",
+    "description": "A physics-based Shield vs Bow battle.\nThe actual result is determined by the simulation.",
+    "tags": [
+      "physics",
+      "simulation",
+      "physics battle",
+      "shield",
+      "bow",
+      "shorts"
+    ]
+  }
+}

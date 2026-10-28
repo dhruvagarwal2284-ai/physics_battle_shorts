@@ -18,6 +18,8 @@ const { createServer } = require('../service/server');
 const { startMockGroq } = require('../integrations/groq/mock');
 const { generateBattlePlan } = require('../integrations/groq/planner');
 const { validatePlan } = require('../service/validate');
+const registry = require('../service/registry');
+const { pickScenario } = require('../service/rotation');
 
 const KEY = 'test-' + crypto.randomBytes(12).toString('hex');
 const FAKE_GROQ_KEY = 'gsk_' + 'x'.repeat(24);
@@ -320,19 +322,29 @@ test('API /planner/plan: engine-side Groq planning with a stable seed per run ke
       assert.equal((await call('POST', '/planner/plan', {})).status, 400);
       assert.equal((await call('POST', '/planner/plan', { run_key: 'bad key!' })).status, 400);
       assert.equal((await call('POST', '/planner/plan', { run_key: 'pbs-2026-01-01', scenario_id: 'nope' })).status, 404);
-      const a = await call('POST', '/planner/plan', { run_key: 'pbs-2026-01-01' });
+      const a = await call('POST', '/planner/plan', { run_key: 'pbs-2026-01-01', scenario_id: 'sword_vs_bow' });
       assert.equal(a.status, 200, JSON.stringify(a.body));
       assert.equal(a.body.seed, seedFor('sword_vs_bow|pbs-2026-01-01'));
       assert.equal(a.body.plan.seed, a.body.seed, 'the seed comes from the run key, not from the model');
       assert.equal(a.body.attempts.length, 2, 'invalid first answer was fed back and corrected');
       assert.ok(validatePlan(a.body.plan, { fillSeed: false }).ok, 'returned plan passes the validator');
-      const b = await call('POST', '/planner/plan', { run_key: 'pbs-2026-01-01' });
+      const b = await call('POST', '/planner/plan', { run_key: 'pbs-2026-01-01', scenario_id: 'sword_vs_bow' });
       assert.equal(b.body.seed, a.body.seed, 'same run key -> same seed (retries replan the same battle)');
       assert.equal(a.raw.includes(FAKE_GROQ_KEY) || b.raw.includes(FAKE_GROQ_KEY), false);
       // a seed that already has a live job is skipped deterministically
-      const c = await call('POST', '/planner/plan', { run_key: 'pbs-2026-01-09' });
+      const c = await call('POST', '/planner/plan', { run_key: 'pbs-2026-01-09', scenario_id: 'sword_vs_bow' });
       assert.equal(c.body.seed, seedFor('sword_vs_bow|pbs-2026-01-09|1'));
       assert.match(c.body.seed_basis, /\|1$/);
+      // No scenario named (the daily workflow): the engine's rotation picks the matchup,
+      // the same one on every retry of that run key, with the seed derived from it.
+      const r1 = await call('POST', '/planner/plan', { run_key: 'pbs-2026-02-01' });
+      const r2 = await call('POST', '/planner/plan', { run_key: 'pbs-2026-02-01' });
+      assert.equal(r1.status, 200, JSON.stringify(r1.body));
+      assert.ok(registry.getScenario(r1.body.scenario_id), r1.body.scenario_id);
+      assert.equal(r2.body.scenario_id, r1.body.scenario_id);
+      assert.equal(r1.body.plan.scenario_id, r1.body.scenario_id);
+      assert.equal(r1.body.seed, seedFor(r1.body.scenario_id + '|pbs-2026-02-01'));
+      assert.ok(validatePlan(r1.body.plan, { fillSeed: false }).ok, 'rotated plan passes the validator');
     }, { planner }, (outputDir) => { fakeCompleteJob(outputDir, { seed: seedFor('sword_vs_bow|pbs-2026-01-09'), source: 'other' }); });
   } finally { m.server.close(); }
 });

@@ -1,7 +1,7 @@
 {
   "arena_id": "open",
   "name": "Open",
-  "description": "Only the two corner ramps; no central obstacle. The sword reaches the bow far more easily here, so this arena scales sword_power by 0.82 to keep fights even.",
+  "description": "Only the two corner ramps; no central obstacle. Melee fighters reach their opponent far more easily here, so some matchups get small balance multipliers (public in balance_by_scenario).",
   "arena": {
     "obstacles": [
       {
@@ -18,7 +18,18 @@
       }
     ]
   },
-  "balance": {
-    "sword_power": 0.82
+  "balance_by_scenario": {
+    "sword_vs_bow": {
+      "sword_power": 0.82
+    },
+    "shield_vs_bow": {
+      "shield_power": 0.78
+    },
+    "hammer_vs_bow": {
+      "hammer_power": 0.83
+    },
+    "sword_vs_hammer": {
+      "sword_power": 0.92
+    }
   }
 }

@@ -1,0 +1,91 @@
+{
+  "scenario_id": "sword_vs_shield",
+  "name": "Sword vs Shield",
+  "version": 1,
+  "base": "scenarios/sword_vs_shield.json",
+  "fighters": [
+    "sword",
+    "shield"
+  ],
+  "projectiles": [],
+  "arenas": [
+    "center_block",
+    "open",
+    "twin_ledges",
+    "steep_ramps"
+  ],
+  "default_arena": "center_block",
+  "duration": {
+    "min": 40,
+    "max": 55,
+    "default": 55,
+    "unit": "s",
+    "description": "Time limit of the fight in seconds. Most fights end earlier by knockout; if the limit is reached, the fighter with more HP wins on time. The video adds ~0.6 s intro and ~3.5 s outro."
+  },
+  "seed": {
+    "min": 0,
+    "max": 4294967295,
+    "description": "Unsigned 32-bit integer. Same seed + same configuration = identical battle and video."
+  },
+  "parameters": {
+    "sword_power": {
+      "type": "number",
+      "min": 6.9,
+      "max": 8.1,
+      "default": 7.5,
+      "maps_to": "overrides.sword.weapon.basePower",
+      "description": "Base damage of a clean sword strike before the physical impact factor (speed, angle, mass) is applied."
+    },
+    "sword_hop_interval": {
+      "type": "number",
+      "min": 2.907,
+      "max": 3.933,
+      "default": 3.42,
+      "unit": "s",
+      "maps_to": "overrides.sword.weapon.hop.interval",
+      "description": "Seconds between the sword's long-range leaps toward its opponent. Lower = more aggressive pursuit."
+    },
+    "shield_power": {
+      "type": "number",
+      "min": 8.74,
+      "max": 10.26,
+      "default": 9.5,
+      "maps_to": "overrides.shield.weapon.basePower",
+      "description": "Base damage of a solid shield-rim bash before the physical impact factor (speed, angle, mass) is applied."
+    },
+    "shield_hop_interval": {
+      "type": "number",
+      "min": 1.989,
+      "max": 2.691,
+      "default": 2.34,
+      "unit": "s",
+      "maps_to": "overrides.shield.weapon.hop.interval",
+      "description": "Seconds between the shield's long-range leaps toward its opponent. Lower = more aggressive pursuit."
+    },
+    "heat_per_hit": {
+      "type": "number",
+      "min": 0.03,
+      "max": 0.06,
+      "default": 0.045,
+      "maps_to": "heat.perHit",
+      "description": "How much every damaging hit (by either side) raises the damage of all later hits. Higher = faster escalation, shorter fights."
+    }
+  },
+  "qa": {
+    "min_damaging_hits": 3,
+    "min_video_duration": 12,
+    "max_video_duration": 65
+  },
+  "metadata": {
+    "title": "Sword vs Shield ⚔️ | Physics Battle",
+    "description": "A physics-based Sword vs Shield battle.\nThe actual result is determined by the simulation.",
+    "tags": [
+      "physics",
+      "simulation",
+      "physics battle",
+      "sword",
+      "shield",
+      "shorts"
+    ]
+  }
+}

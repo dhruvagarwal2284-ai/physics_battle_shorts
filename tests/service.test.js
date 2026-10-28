@@ -28,10 +28,30 @@ const KEY = 'test-engine-key-0123456789abcdef0123';
 const run = (scenario, defs, seed) => runHeadless({ Matter, scenario, defs, objects, layout: LAYOUT, seed, fps: 60 }).summary();
 
 // ---------------------------------------------------------------- registry / validation
-test('registry lists the existing scenario, its fighters and arenas', () => {
-  assert.deepEqual(registry.listScenarios().map((s) => s.scenario_id), ['sword_vs_bow']);
-  assert.deepEqual(registry.listObjects().map((o) => o.object_id).sort(), ['arrow', 'bow', 'sword']);
-  assert.deepEqual(registry.listArenas().map((a) => a.arena_id).sort(), ['center_block', 'open']);
+test('registry lists the scenarios (every matchup of 4 fighters but bow vs bow), fighters and arenas', () => {
+  assert.deepEqual(registry.listScenarios().map((s) => s.scenario_id).sort(), ['hammer_vs_bow', 'hammer_vs_shield', 'shield_vs_bow', 'sword_vs_bow', 'sword_vs_hammer', 'sword_vs_shield']);
+  assert.deepEqual(registry.listObjects().map((o) => o.object_id).sort(), ['arrow', 'bow', 'hammer', 'shield', 'sword']);
+  assert.deepEqual(registry.listArenas().map((a) => a.arena_id).sort(), ['center_block', 'open', 'steep_ramps', 'twin_ledges']);
+  for (const s of registry.listScenarios()) {
+    const spec = registry.getScenario(s.scenario_id);
+    // every scenario resolves in every one of its arenas, with its own defaults
+    for (const arena of spec.arenas) {
+      const v = validatePlan({ scenario_id: s.scenario_id, seed: 7, arena });
+      assert.ok(v.ok, `${s.scenario_id}/${arena}: ${JSON.stringify(v.errors)}`);
+      const r = registry.resolve(v.plan);
+      assert.deepEqual([r.scenario.left, r.scenario.right], spec.fighters);
+    }
+    // the default title names the matchup and never the winner
+    assert.match(spec.metadata.title, new RegExp(`^${spec.name}\\b`));
+  }
+});
+
+test('arena balance is scoped per matchup', () => {
+  const open = registry.listArenas().find((a) => a.arena_id === 'open');
+  assert.deepEqual(open.balance_by_scenario.sword_vs_bow, { sword_power: 0.82 });
+  // the same parameter name in another matchup is not touched by sword_vs_bow's balance
+  const a = registry.resolve(validatePlan({ scenario_id: 'sword_vs_shield', seed: 3, arena: 'open' }).plan);
+  assert.equal(a.effective.sword_power, registry.getScenario('sword_vs_shield').parameters.sword_power.default);
 });
 
 test('every registered parameter maps to a value that really exists in the engine data', () => {
@@ -105,7 +125,7 @@ test('LLM schema is strict-mode compatible and omits the seed', () => {
   };
   walk(s, '$');
   assert.equal('seed' in s.properties, false);
-  assert.deepEqual(s.properties.arena.enum, ['center_block', 'open']);
+  assert.deepEqual(s.properties.arena.enum, ['center_block', 'open', 'twin_ledges', 'steep_ramps']);
 });
 
 // ---------------------------------------------------------------- Groq planner (mock endpoint)
@@ -176,7 +196,7 @@ test('job store: in-flight jobs are marked failed after an engine restart', () =
 // ---------------------------------------------------------------- HTTP API
 async function withServer(fn, opts = {}) {
   const outputDir = tmp();
-  const { server } = createServer(Object.assign({ outputDir, apiKey: KEY, quiet: true }, opts));
+  const { server } = createServer(Object.assign({ outputDir, apiKey: KEY, quiet: true, youtubeUploadEnabled: false, youtubeVisibility: 'private' }, opts)); // independent of the real .env switches
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = async (method, p, body, key = KEY) => {
@@ -197,9 +217,10 @@ test('API: capability endpoints, auth, validation errors, routing', async () => 
     assert.equal(h.body.ffmpeg, true);
     assert.equal(h.body.physics, true);
     assert.equal(h.body.youtube_upload_enabled, false);
-    assert.equal((await call('GET', '/scenarios')).body.scenarios[0].scenario_id, 'sword_vs_bow');
+    const scen = (await call('GET', '/scenarios')).body.scenarios.map((s) => s.scenario_id);
+    assert.ok(scen.includes('sword_vs_bow') && scen.length === 6, scen.join(','));
     assert.equal((await call('GET', '/objects')).status, 200);
-    assert.equal((await call('GET', '/arenas')).body.arenas.length, 2);
+    assert.equal((await call('GET', '/arenas')).body.arenas.length, 4);
     assert.equal((await call('GET', '/schema/sword_vs_bow')).body.additionalProperties, false);
     const pr = await call('GET', '/planner/groq-request');
     assert.equal(pr.status, 200);

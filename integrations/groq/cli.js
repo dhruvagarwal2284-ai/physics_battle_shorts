@@ -48,8 +48,12 @@ async function main(cmd) {
   return 2;
 }
 
-main(process.argv[2]).then((c) => process.exit(c), (e) => {
+// Set the exit code and let Node exit on its own once fetch's sockets have closed.
+// Calling process.exit() while undici is still closing its keep-alive socket aborts on
+// Windows with "Assertion failed: !(handle->flags & UV_HANDLE_CLOSING) ... async.c"
+// (and exit code 127 instead of 0).
+main(process.argv[2]).then((c) => { process.exitCode = c; }, (e) => {
   console.error(`ERROR: ${e.message}`);
   if (e.code === 'NO_KEY') console.error('Set GROQ_API_KEY in .env (see .env.example). The engine itself does not need it.');
-  process.exit(1);
+  process.exitCode = 1;
 });

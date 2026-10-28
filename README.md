@@ -10,7 +10,7 @@ It also runs as a local **content-generation service** that n8n and Groq can dri
 fighters, arenas and parameter ranges. The engine alone runs the physics, decides the
 winner, renders, encodes and runs QA, with no LLM involved.
 See **[docs/SERVICE.md](docs/SERVICE.md)** for the API, Groq, n8n workflows and the output audit trail,
-and **§8 Operations** there for the daily 18:00 IST automation (start/stop, disabling uploads,
+and **§8 Operations** there for the twice-daily 21:00 + 23:00 IST automation (start/stop, disabling uploads,
 the schedule switch, recovery, OAuth renewal).
 
 The output is 1080x1920, 60 fps, H.264 with an AAC soundtrack. Each video runs
@@ -219,8 +219,13 @@ Each ability is built from components, and every component acts on real bodies:
 | `area_hazard` | A zone that exists for a set time. Inside it: an updraft (upward force), drag, and optional burn ticks. |
 | `projectile_spawn` | Extra projectile bodies with their own gravity scale and a limited homing force, so they curve and can be dodged |
 | `projectile_modifier` | Changes the owner's next shots, e.g. pierce (non-solid contact through the weapon, with a speed loss) or a speed multiplier |
-| `status` | Temporary gravity scale, action lock, or a reflect window (an elastic mirror bounce about the contact normal; the projectile changes owner) |
+| `status` | Temporary gravity scale (below 1 floats, above 1 drags down), restitution or friction (material change, restored afterwards), action lock, or a reflect window (an elastic mirror bounce about the contact normal; the projectile changes owner). A status put on the enemy counts as the ability connecting. |
 | `damage_over_time` / `direct_damage` | Small, capped damage tied to a zone or shockwave. It doesn't raise heat and doesn't count as a hit. |
+
+The registry holds 11 abilities across the four fighters (table in
+`docs/SERVICE.md` §3). `self_buff: true` marks a pure self-buff (e.g. Second
+Wind), which never reports MISS; `visual_effect.overlay: "ring"` draws a pixel
+ring around a fighter while that ability's status is live.
 
 The engine never teleports anything and never sets a position. Every effect is a
 velocity change or a force.
@@ -324,7 +329,7 @@ The UI is built so the viewer learns the rules just by watching: anticipation, t
 
 **Result card.** When abilities were in play, it adds one line: `ABILITIES USED`.
 
-All of this is generic. The registry's `ui` block (`short`, `icon`, `telegraph`) plus `display_name` and `visual_effect.color` drive it. No UI code names an ability, and a test checks that. Icons are authored 7×7 pixel art with the standard outline, in `engine/glyphs.js`, along with a 5×7 bitmap font. The available icons are `flame`, `dash`, `bolt`, `burst`, `pierce`, `quake`, `ring` and `crest`.
+All of this is generic. The registry's `ui` block (`short`, `icon`, `telegraph`) plus `display_name` and `visual_effect.color` drive it. No UI code names an ability, and a test checks that. Icons are authored 7×7 pixel art with the standard outline, in `engine/glyphs.js`, along with a 5×7 bitmap font. The available icons are `flame`, `dash`, `bolt`, `burst`, `pierce`, `quake`, `ring`, `crest`, `wind`, `anchor` and `spiral`.
 
 Adding an ability means adding a JSON entry built from existing components. If
 it passes validation, the API, the Groq schema and the n8n flow pick it up with

@@ -36,6 +36,7 @@ const { validateRequest } = require('./validate');
 const { createJobStore, TERMINAL } = require('./jobs');
 const { planJsonSchema } = require('./schema');
 const uploads = require('./uploads');
+const { pickScenario } = require('./rotation');
 
 const VERSION = require('../package.json').version;
 const MAX_BODY = 64 * 1024;
@@ -61,6 +62,16 @@ function createServer(opts = {}) {
     }
     return null;
   }
+
+  // Which matchup a planner request is for: the one named by the caller, else (for an
+  // automated run with a run key) the rotation pick, else the original matchup.
+  function chooseScenario(explicit, runKey) {
+    if (explicit) return explicit;
+    if (runKey == null) return 'sword_vs_bow';
+    return pickScenario({ runKey, scenarioIds: registry.listScenarios().map((x) => x.scenario_id), history: store.readHistory() });
+  }
+  // Recent completed plans of the same matchup (parameter names differ between matchups).
+  const historyFor = (scenarioId) => store.recentCombos(200).last.filter((h) => h.scenario_id === scenarioId).slice(-8);
 
   const rel = (p) => path.relative(cfg.root, p).split(path.sep).join('/');
   function jobView(j) {
@@ -172,12 +183,14 @@ function createServer(opts = {}) {
     if (m === 'GET' && p === '/planner/groq-request') {
       const { buildPlannerRequest } = require('../integrations/groq/planner');
       const { randomSeed } = require('./validate');
-      const scenarioId = url.searchParams.get('scenario_id') || 'sword_vs_bow';
+      const runKeyParam = url.searchParams.get('run_key');
+      if (runKeyParam != null && !/^[\w.:#@-]{1,64}$/.test(runKeyParam)) return send(res, 400, { error: 'invalid run_key' });
+      const scenarioId = chooseScenario(url.searchParams.get('scenario_id'), runKeyParam);
       if (!registry.getScenario(scenarioId)) return send(res, 404, { error: `unknown scenario ${scenarioId}` });
       const model = url.searchParams.get('model') || undefined;
       if (model && !/^[\w.\/:-]{1,80}$/.test(model)) return send(res, 400, { error: 'invalid model name' });
       const note = (url.searchParams.get('note') || '').slice(0, 300) || undefined;
-      const history = store.recentCombos(8).last;
+      const history = historyFor(scenarioId);
       let seed;
       // Deterministic seed for automated runs: ?run_key=<schedule date + run id> always
       // maps to the same seed (sha256 -> 1..2^31-1); if that scenario+seed was already
@@ -204,16 +217,16 @@ function createServer(opts = {}) {
       if (!auth.ok) return send(res, auth.status, { error: auth.error });
       let body;
       try { body = JSON.parse(await readBody(req) || '{}'); } catch (e) { return send(res, 400, { error: `invalid JSON: ${e.message}` }); }
-      const scenarioId = body.scenario_id || 'sword_vs_bow';
-      if (!registry.getScenario(scenarioId)) return send(res, 404, { error: `unknown scenario ${scenarioId}` });
       if (typeof body.run_key !== 'string' || !/^[\w.:#@-]{1,64}$/.test(body.run_key)) return send(res, 400, { error: 'run_key is required (short identifier)' });
+      const scenarioId = chooseScenario(body.scenario_id, body.run_key);
+      if (!registry.getScenario(scenarioId)) return send(res, 404, { error: `unknown scenario ${scenarioId}` });
       const s = seedForRunKey(scenarioId, body.run_key);
       if (!s) return send(res, 409, { error: `no unused seed found for run_key ${body.run_key}` });
       const { generateBattlePlan } = require('../integrations/groq/planner');
       const note = typeof body.note === 'string' ? body.note.slice(0, 300) : undefined;
       try {
-        const r = await (opts.planner || generateBattlePlan)({ scenarioId, seed: s.seed, history: store.recentCombos(8).last, note, maxAttempts: 3 });
-        log(`planner ${body.run_key}: seed ${s.seed} (${s.basis}), ${r.attempts.length} attempt(s), model ${r.model}`);
+        const r = await (opts.planner || generateBattlePlan)({ scenarioId, seed: s.seed, history: historyFor(scenarioId), note, maxAttempts: 3 });
+        log(`planner ${body.run_key}: ${scenarioId}${body.scenario_id ? '' : ' (rotation)'}, seed ${s.seed} (${s.basis}), ${r.attempts.length} attempt(s), model ${r.model}`);
         return send(res, 200, { scenario_id: scenarioId, run_key: body.run_key, seed: s.seed, seed_basis: s.basis, plan: r.plan, groq_raw: r.raw, attempts: r.attempts, model: r.model });
       } catch (e) {
         const scrub = (t) => String(t || '').replace(/gsk_[A-Za-z0-9]+/g, '[REDACTED]').slice(0, 600);

@@ -72,6 +72,9 @@
     quake: ['...a...', '..a.a..', 'aa...aa', '.......', 'bbbbbbb', 'b.b.b.b', '.b.b.b.'],
     ring: ['..aaa..', '.a...a.', 'a..b..a', 'a.bwb.a', 'a..b..a', '.a...a.', '..aaa..'],
     crest: ['aaaaaaa', 'abbbbba', 'abbwbba', 'abbbbba', '.abbba.', '..aba..', '...a...'],
+    wind: ['...aa..', '.....a.', 'aaaaa..', '.......', 'aaaaaa.', '......a', '....aa.'],
+    anchor: ['...a...', '..awa..', '...a...', '.aaaaa.', '...a...', 'a..a..a', '.aaaaa.'],
+    spiral: ['..aaaa.', '.a....a', 'a..aa.a', 'a.a.w.a', 'a.a..a.', '.a.aa..', '..a....'],
   };
 
   /** Add a 1-pixel outline ('o') around every lit pixel (8-neighbourhood). */

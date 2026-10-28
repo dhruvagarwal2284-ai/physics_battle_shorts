@@ -1,6 +1,6 @@
 {
   "id": "pbsProdDaily0001",
-  "name": "PBS production — daily Short 18:00 IST",
+  "name": "PBS production — Shorts 21:00 + 23:00 IST",
   "nodes": [
     {
       "id": "pbs-prod-manual",
@@ -15,7 +15,7 @@
     },
     {
       "id": "pbs-prod-schedule",
-      "name": "Daily 18:00 IST",
+      "name": "Daily 21:00 + 23:00 IST",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
       "position": [
@@ -28,7 +28,13 @@
             {
               "field": "days",
               "daysInterval": 1,
-              "triggerAtHour": 18,
+              "triggerAtHour": 21,
+              "triggerAtMinute": 0
+            },
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 23,
               "triggerAtMinute": 0
             }
           ]
@@ -45,7 +51,7 @@
         300
       ],
       "parameters": {
-        "jsCode": "// Stable run key = the calendar date in India (UTC+05:30, no DST). One run key per day:\n// every retry on the same day finds the same job and can never upload a second video.\nconst IST_OFFSET_MS = 330 * 60 * 1000;\nconst day = new Date(Date.now() + IST_OFFSET_MS).toISOString().slice(0, 10);\nreturn [{ json: {\n  run_key: 'pbs-' + day,\n  run_date_ist: day,\n  engine_url: 'http://127.0.0.1:3810',\n  execution_id: String($execution.id),\n  started_at: new Date().toISOString(),\n  // Bounded waits (workflow wiring, not engine configuration):\n  health_wait_seconds: 15, health_max_checks: 8,   // the engine gets up to ~2 min to become healthy\n  poll_seconds: 15, max_polls: 120,                // one job gets up to 30 min\n  max_failed_jobs_per_run: 3,                      // after 3 failed jobs on one day, stop and alert\n} }];"
+        "jsCode": "// Stable run key = India date + upload slot (UTC+05:30, no DST), e.g. pbs-2026-10-28-2100.\n// Every retry inside the same slot finds the same job and can never upload a second video\n// for that slot; the next slot gets a new key and a new battle.\nconst IST_OFFSET_MS = 330 * 60 * 1000;\nconst SLOTS = [\"21:00\",\"23:00\"];\nconst istNow = new Date(Date.now() + IST_OFFSET_MS).toISOString();\nconst day = istNow.slice(0, 10);\nlet slot = SLOTS[0];\nfor (const s of SLOTS) if (istNow.slice(11, 16) >= s) slot = s;\nconst slotKey = 'pbs-' + day + '-' + slot.replace(':', '');\nreturn [{ json: {\n  run_key: slotKey,\n  run_date_ist: day,\n  run_slot_ist: slot,\n  engine_url: 'http://127.0.0.1:3810',\n  execution_id: String($execution.id),\n  started_at: new Date().toISOString(),\n  // Bounded waits (workflow wiring, not engine configuration):\n  health_wait_seconds: 15, health_max_checks: 8,   // the engine gets up to ~2 min to become healthy\n  poll_seconds: 15, max_polls: 120,                // one job gets up to 30 min\n  max_failed_jobs_per_run: 3,                      // after 3 failed jobs in one slot, stop and alert\n} }];"
       }
     },
     {
@@ -1103,7 +1109,7 @@
         300
       ],
       "parameters": {
-        "jsCode": "const ctx = $('Run context').first().json;\nconst job = $('QA gate').first().json;\nconst ref = $('Job ref').first().json;\nconst r = $json;\nif (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not read the final upload record of ' + job.job_id);\nconst u = r.body || {};\nlet planner = {};\ntry { planner = $('Check plan').first().json; } catch (e) { planner = {}; }   // not executed when the job was reused\nlet note;\nif (u.status === 'uploaded') note = (u.uploaded_at && u.uploaded_at >= ctx.started_at) ? 'uploaded' : 'already uploaded earlier (not uploaded again)';\nelse if (u.status === 'skipped') note = 'skipped (YOUTUBE_UPLOAD_ENABLED is false)';\nelse throw new Error('[' + ctx.run_key + '] Unexpected final upload state \"' + u.status + '\" for ' + job.job_id);\nconst record = {\n  run_key: ctx.run_key, status: 'success', stage: 'done', job_id: job.job_id, job_reused: ref.reused,\n  scenario_id: job.scenario_id, seed: job.seed, winner: job.winner,\n  upload_status: u.status, youtube_video_id: u.video_id || null, visibility: u.visibility || null, thumbnail: u.thumbnail || null,\n  execution_id: ctx.execution_id, workflow: $workflow.name, recorded_via: 'n8n',\n  groq_model: planner.groq_model || null, groq_attempts: planner.groq_attempts == null ? null : planner.groq_attempts, groq_plan: planner.groq_plan || null,\n};\nconst lines = [\n  '✅ Physics Battle Short — ' + ctx.run_date_ist,\n  job.job_id + ' (' + (ref.reused ? 'existing job reused' : 'new battle') + ') · seed ' + job.seed,\n  'Result: ' + (job.winner ? job.winner + ' wins' : 'draw') + ' (' + job.decision + ', ' + job.duration + ' s) · QA passed',\n  'Upload: ' + note + (u.video_id ? ' · ' + u.visibility + ' · ' + u.url : ''),\n];\nif (u.video_id) lines.push('Thumbnail: ' + (u.thumbnail || 'not set') + (u.thumbnail === 'failed' && u.thumbnail_error ? ' (' + String(u.thumbnail_error).slice(0, 120) + ')' : ''));\nlines.push('n8n execution ' + ctx.execution_id);\nreturn [{ json: { record, message: lines.join('\\n') } }];"
+        "jsCode": "const ctx = $('Run context').first().json;\nconst job = $('QA gate').first().json;\nconst ref = $('Job ref').first().json;\nconst r = $json;\nif (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not read the final upload record of ' + job.job_id);\nconst u = r.body || {};\nlet planner = {};\ntry { planner = $('Check plan').first().json; } catch (e) { planner = {}; }   // not executed when the job was reused\nlet note;\nif (u.status === 'uploaded') note = (u.uploaded_at && u.uploaded_at >= ctx.started_at) ? 'uploaded' : 'already uploaded earlier (not uploaded again)';\nelse if (u.status === 'skipped') note = 'skipped (YOUTUBE_UPLOAD_ENABLED is false)';\nelse throw new Error('[' + ctx.run_key + '] Unexpected final upload state \"' + u.status + '\" for ' + job.job_id);\nconst record = {\n  run_key: ctx.run_key, status: 'success', stage: 'done', job_id: job.job_id, job_reused: ref.reused,\n  scenario_id: job.scenario_id, seed: job.seed, winner: job.winner,\n  upload_status: u.status, youtube_video_id: u.video_id || null, visibility: u.visibility || null, thumbnail: u.thumbnail || null,\n  execution_id: ctx.execution_id, workflow: $workflow.name, recorded_via: 'n8n',\n  groq_model: planner.groq_model || null, groq_attempts: planner.groq_attempts == null ? null : planner.groq_attempts, groq_plan: planner.groq_plan || null,\n};\nconst lines = [\n  '✅ Physics Battle Short — ' + ctx.run_date_ist + (ctx.run_slot_ist ? ' ' + ctx.run_slot_ist + ' IST' : ''),\n  job.job_id + ' (' + (ref.reused ? 'existing job reused' : 'new battle') + ') · seed ' + job.seed,\n  'Result: ' + (job.winner ? job.winner + ' wins' : 'draw') + ' (' + job.decision + ', ' + job.duration + ' s) · QA passed',\n  'Upload: ' + note + (u.video_id ? ' · ' + u.visibility + ' · ' + u.url : ''),\n];\nif (u.video_id) lines.push('Thumbnail: ' + (u.thumbnail || 'not set') + (u.thumbnail === 'failed' && u.thumbnail_error ? ' (' + String(u.thumbnail_error).slice(0, 120) + ')' : ''));\nlines.push('n8n execution ' + ctx.execution_id);\nreturn [{ json: { record, message: lines.join('\\n') } }];"
       }
     },
     {
@@ -1204,6 +1210,9 @@
         }
       },
       "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
       "parameters": {
         "resource": "message",
         "operation": "sendMessage",
@@ -1227,7 +1236,7 @@
         ]
       ]
     },
-    "Daily 18:00 IST": {
+    "Daily 21:00 + 23:00 IST": {
       "main": [
         [
           {

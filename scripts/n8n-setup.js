@@ -10,7 +10,8 @@
 //      (`n8n export:credentials` without --decrypted: no secret ever leaves n8n's encryption)
 //   2. creates/updates the "Physics Engine API" Header Auth credential from ENGINE_API_KEY in
 //      .env (temporary 0600 file in the OS temp dir, deleted immediately after the import)
-//   3. imports n8n/production_daily.json and n8n/production_error_alert.json with the real
+//   3. imports n8n/production_daily.json, n8n/production_error_alert.json and the manual,
+//      read-only n8n/ops_youtube_check.json with the real
 //      credential ids, TELEGRAM_CHAT_ID and the pending-records folder filled in
 //      (n8n deactivates every imported workflow; the daily schedule stays OFF)
 //   4. publishes ONLY the failure workflow: n8n runs error workflows from their published
@@ -87,7 +88,7 @@ async function setup() {
   if (!cfg.apiKey) die('ENGINE_API_KEY is not set in .env');
   // The files on disk must match the generator (tests enforce this too).
   const built = gen.buildAll();
-  for (const f of ['production_daily.json', 'production_error_alert.json']) {
+  for (const f of ['production_daily.json', 'production_error_alert.json', 'ops_youtube_check.json']) {
     if (fs.readFileSync(path.join(ROOT, 'n8n', f), 'utf8') !== JSON.stringify(built[f], null, 2) + '\n') die(`n8n/${f} is stale: run node scripts/build-n8n-workflows.js first`);
   }
 
@@ -111,14 +112,14 @@ async function setup() {
   } finally { fs.rmSync(credFile, { force: true }); }
   idFor[ENGINE_CRED.placeholder] = engineId;
 
-  console.log('3. Importing the production workflows (imported inactive)');
+  console.log('3. Importing the production workflows + the read-only YouTube check (imported inactive)');
   const chat = cfg.telegramChatId;
   const chatOk = /^-?\d{5,20}$/.test(chat) || /^@\w{4,}$/.test(chat);
   if (!chatOk) console.log('   WARNING: TELEGRAM_CHAT_ID is empty or invalid; failure alerts will not be sent');
   const pending = cfg.pendingRunsDir;
   fs.mkdirSync(pending, { recursive: true });
   if (!allowedFolders().some((a) => path.resolve(pending).toLowerCase().startsWith(a))) console.log(`   WARNING: ${pending} is outside n8n's allowed file folders (N8N_RESTRICT_FILE_ACCESS_TO); the engine-down fallback record cannot be written`);
-  for (const f of ['production_error_alert.json', 'production_daily.json']) {
+  for (const f of ['production_error_alert.json', 'production_daily.json', 'ops_youtube_check.json']) {
     let txt = fs.readFileSync(path.join(ROOT, 'n8n', f), 'utf8');
     for (const [ph, real] of Object.entries(idFor)) txt = txt.split(`"${ph}"`).join(JSON.stringify(real));
     txt = txt.split('__PENDING_RUNS_DIR__').join(pending.replace(/\\/g, '/'));
@@ -136,7 +137,7 @@ async function setup() {
   console.log('4. Publishing the failure workflow only (the daily schedule stays OFF)');
   n8n(['publish:workflow', `--id=${gen.ERROR_WF_ID}`]);
   console.log(`\nDone. Production workflow ${gen.PRODUCTION_ID} is imported and INACTIVE.`);
-  console.log('Activate the 18:00 schedule only after the acceptance checks (docs/SERVICE.md "Activate / deactivate").');
+  console.log('Activate the 21:00 + 23:00 IST schedule only after the acceptance checks (docs/SERVICE.md "Activate / deactivate").');
 }
 
 (process.argv.includes('--status') ? status() : setup()).catch((e) => { console.error(`ERROR: ${e.message}`); process.exit(1); });

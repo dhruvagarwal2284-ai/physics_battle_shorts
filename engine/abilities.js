@@ -53,8 +53,11 @@
     windup_max: 0.5,          // s: visible wind-up (telegraph) before an ability fires
   });
   // Presentation vocabulary (data/abilities.json `ui`): icon art lives in engine/glyphs.js.
-  const ICON_NAMES = Object.freeze(['flame', 'dash', 'bolt', 'burst', 'pierce', 'quake', 'ring', 'crest']);
+  const ICON_NAMES = Object.freeze(['flame', 'dash', 'bolt', 'burst', 'pierce', 'quake', 'ring', 'crest', 'wind', 'anchor', 'spiral']);
   const TELEGRAPHS = Object.freeze(['none', 'gather', 'aim', 'charge', 'shake', 'ring']);
+  // Optional marker drawn around a fighter while a status of the ability is live
+  // (reflect statuses always show their ring).
+  const OVERLAYS = Object.freeze(['ring']);
 
   const TRIGGERS = Object.freeze([
     'ON_COOLDOWN_READY', 'ON_HEAVY_HIT', 'ON_CRITICAL_HIT', 'ON_LOW_HEALTH', 'ON_PROJECTILE_HIT', 'ON_PROJECTILE_MISS',
@@ -102,6 +105,8 @@
       }
     }
     if (d.charges != null && !(Number.isInteger(d.charges) && d.charges >= 1 && d.charges <= 20)) e('charges must be null or an integer 1..20');
+    if (d.self_buff != null && typeof d.self_buff !== 'boolean') e('self_buff must be a boolean');
+    if (d.visual_effect && d.visual_effect.overlay != null && !OVERLAYS.includes(d.visual_effect.overlay)) e(`visual_effect.overlay must be one of ${OVERLAYS.join(', ')}`);
     const L = d.limits || {};
     num(L.max_speed, 0, CAPS.speed_max, 'limits.max_speed');
     num(L.max_radius, 0, CAPS.radius_max, 'limits.max_radius');
@@ -421,6 +426,8 @@
           target.body[f.kind] = f.value;
         }
         if (f.kind === 'action_lock') target.actionLock = Math.max(target.actionLock || 0, s.until - now());
+        // A status put on the enemy is the activation connecting (e.g. a weighting hex).
+        if (f.target === 'enemy' && target.alive) { const h = api.hubWorld(target); markHit(inst, { via: 'status', x: h.x, y: h.y }); }
         pub.statuses.push(s);
         return s;
       },
@@ -547,7 +554,8 @@
       for (const f of inst.effects) if (!f.done && f.end) f.end();
       inst.done = true;
       inst.slot.lastEnd = now(); inst.slot.lastResult = inst.hit ? 'hit' : 'miss';
-      if (!inst.hit) { inst.slot.stats.missed += 1; emit(EV.ABILITY_MISSED, { ability: inst.slot.id, by: inst.owner.name, uid: inst.uid }); }
+      // A pure self-buff (e.g. an escape) has nothing to hit, so it never reports a miss.
+      if (!inst.hit && !inst.slot.def.self_buff) { inst.slot.stats.missed += 1; emit(EV.ABILITY_MISSED, { ability: inst.slot.id, by: inst.owner.name, uid: inst.uid }); }
       emit(EV.ABILITY_EXPIRED, { ability: inst.slot.id, by: inst.owner.name, uid: inst.uid, hit: inst.hit, damage: inst.damage });
     }
 
@@ -745,5 +753,5 @@
     return { substep, afterSubstep, update, onLanding, onProjectileFired, onPairStart, onProjectileDamage, onOwnerHit, damageCap, isReflecting, summary, pub };
   }
 
-  return { create, validateDef, CAPS, TRIGGERS, COMPONENTS, STATUS_KINDS, ORIGINS, DIRECTIONS, AFFECTS, ICON_NAMES, TELEGRAPHS };
+  return { create, validateDef, CAPS, TRIGGERS, COMPONENTS, STATUS_KINDS, ORIGINS, DIRECTIONS, AFFECTS, ICON_NAMES, TELEGRAPHS, OVERLAYS };
 });

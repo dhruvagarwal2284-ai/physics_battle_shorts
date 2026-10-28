@@ -380,6 +380,361 @@
         "max_damage": 10,
         "max_instances": 1
       }
+    },
+    {
+      "id": "thunderclap",
+      "display_name": "Thunderclap",
+      "description": "After a heavy hit, the strike point releases a thunderclap: a short shockwave that knocks the enemy (and enemy arrows) away and slightly upward, and staggers the enemy so it cannot hop or shoot for a moment.",
+      "allowed_weapons": [
+        "sword",
+        "hammer",
+        "shield"
+      ],
+      "trigger": {
+        "type": "ON_HEAVY_HIT",
+        "conditions": {}
+      },
+      "cooldown": 9,
+      "initial_cooldown": 4,
+      "duration": 0.6,
+      "windup": 0,
+      "charges": null,
+      "physical_effects": [
+        {
+          "component": "radial_impulse",
+          "origin": "strike_point",
+          "radius": 230,
+          "speed": 560,
+          "up_bias": 0.45,
+          "affects": [
+            "enemy",
+            "enemy_projectiles"
+          ],
+          "projectile_scale": 1.3,
+          "falloff_min": 0.5
+        },
+        {
+          "component": "status",
+          "kind": "action_lock",
+          "target": "enemy",
+          "duration": 0.45
+        }
+      ],
+      "damage_effects": [
+        {
+          "component": "direct_damage",
+          "when": "radial_hit",
+          "amount": 3
+        }
+      ],
+      "visual_effect": {
+        "kind": "burst",
+        "color": "#ffe066",
+        "color2": "#9fd3ff",
+        "burst": 12
+      },
+      "audio_effect": {
+        "on_trigger": "thunder"
+      },
+      "ui": {
+        "short": "THUNDER",
+        "icon": "bolt",
+        "telegraph": "none"
+      },
+      "rarity": "uncommon",
+      "limits": {
+        "max_speed": 560,
+        "max_radius": 230,
+        "max_damage": 3,
+        "max_instances": 1
+      }
+    },
+    {
+      "id": "whirlwind",
+      "display_name": "Whirlwind",
+      "description": "At close range the fighter springs up into a fast spin: an upward impulse with strong spin, and a radial gust around it that shoves the enemy and enemy arrows away. Any blows landed while spinning are normal physical hits.",
+      "allowed_weapons": [
+        "sword",
+        "hammer"
+      ],
+      "trigger": {
+        "type": "ON_COOLDOWN_READY",
+        "conditions": {
+          "max_distance": 380,
+          "not_stunned": true
+        },
+        "delay_jitter": 0.5
+      },
+      "cooldown": 11,
+      "initial_cooldown": 6,
+      "duration": 0.8,
+      "windup": 0.3,
+      "charges": null,
+      "counts_owner_strikes": true,
+      "physical_effects": [
+        {
+          "component": "impulse",
+          "target": "self",
+          "direction": "up",
+          "speed": 620,
+          "keep": 0.4,
+          "spin": 12
+        },
+        {
+          "component": "radial_impulse",
+          "origin": "self_hub",
+          "radius": 300,
+          "speed": 600,
+          "up_bias": 0.25,
+          "affects": [
+            "enemy",
+            "enemy_projectiles"
+          ],
+          "projectile_scale": 1.2,
+          "falloff_min": 0.4
+        },
+        {
+          "component": "status",
+          "kind": "action_lock",
+          "target": "self",
+          "duration": 0.4
+        }
+      ],
+      "damage_effects": [
+        {
+          "component": "direct_damage",
+          "when": "radial_hit",
+          "amount": 3
+        }
+      ],
+      "visual_effect": {
+        "kind": "trail",
+        "color": "#c8e6ff",
+        "color2": "#f2f2f0",
+        "burst": 10
+      },
+      "audio_effect": {
+        "on_trigger": "whirl"
+      },
+      "ui": {
+        "short": "WHIRL",
+        "icon": "spiral",
+        "telegraph": "gather"
+      },
+      "rarity": "uncommon",
+      "limits": {
+        "max_speed": 620,
+        "max_radius": 300,
+        "max_damage": 3,
+        "max_instances": 1
+      }
+    },
+    {
+      "id": "iron_charge",
+      "display_name": "Iron Charge",
+      "description": "From mid range the fighter charges at where the enemy is going: one strong velocity impulse with reduced gravity, and for a moment its body turns springy (high restitution), so it rebounds hard off whatever it hits. Damage comes only from the physical impact.",
+      "allowed_weapons": [
+        "shield",
+        "hammer"
+      ],
+      "trigger": {
+        "type": "ON_COOLDOWN_READY",
+        "conditions": {
+          "min_distance": 420,
+          "max_distance": 950,
+          "not_stunned": true
+        },
+        "delay_jitter": 0.6
+      },
+      "cooldown": 12,
+      "initial_cooldown": 7,
+      "duration": 1.2,
+      "windup": 0.3,
+      "charges": null,
+      "counts_owner_strikes": true,
+      "physical_effects": [
+        {
+          "component": "impulse",
+          "target": "self",
+          "direction": "lead_enemy",
+          "speed": 1050,
+          "keep": 0.25,
+          "spin": 3,
+          "gravity_comp": 0.4
+        },
+        {
+          "component": "status",
+          "kind": "gravity_scale",
+          "target": "self",
+          "value": 0.4,
+          "duration": 0.5
+        },
+        {
+          "component": "status",
+          "kind": "action_lock",
+          "target": "self",
+          "duration": 0.5
+        },
+        {
+          "component": "status",
+          "kind": "restitution",
+          "target": "self",
+          "value": 0.95,
+          "duration": 1.2
+        }
+      ],
+      "damage_effects": [],
+      "visual_effect": {
+        "kind": "trail",
+        "color": "#c9d0d8",
+        "color2": "#e2b04a",
+        "burst": 8
+      },
+      "audio_effect": {
+        "on_trigger": "charge"
+      },
+      "ui": {
+        "short": "CHARGE",
+        "icon": "crest",
+        "telegraph": "aim"
+      },
+      "rarity": "common",
+      "limits": {
+        "max_speed": 1050,
+        "max_radius": 0,
+        "max_damage": 0,
+        "max_instances": 1
+      }
+    },
+    {
+      "id": "second_wind",
+      "display_name": "Second Wind",
+      "description": "Once per battle, when the fighter drops to low health, it bursts free: a radial push shoves a close enemy (and enemy arrows) back, the fighter springs away, and it floats with reduced gravity for a moment. It heals nothing; it only buys space.",
+      "allowed_weapons": [
+        "sword",
+        "bow",
+        "hammer",
+        "shield"
+      ],
+      "trigger": {
+        "type": "ON_LOW_HEALTH",
+        "conditions": {}
+      },
+      "cooldown": 20,
+      "initial_cooldown": 0,
+      "duration": 1.4,
+      "windup": 0,
+      "charges": 1,
+      "self_buff": true,
+      "physical_effects": [
+        {
+          "component": "radial_impulse",
+          "origin": "self_hub",
+          "radius": 260,
+          "speed": 650,
+          "up_bias": 0.3,
+          "affects": [
+            "enemy",
+            "enemy_projectiles"
+          ],
+          "projectile_scale": 1.2,
+          "falloff_min": 0.5
+        },
+        {
+          "component": "impulse",
+          "target": "self",
+          "direction": "away_from_enemy",
+          "speed": 700,
+          "keep": 0.3,
+          "spin": 4
+        },
+        {
+          "component": "status",
+          "kind": "gravity_scale",
+          "target": "self",
+          "value": 0.5,
+          "duration": 1.2
+        }
+      ],
+      "damage_effects": [],
+      "visual_effect": {
+        "kind": "burst",
+        "color": "#9cf0b0",
+        "color2": "#f2f2f0",
+        "burst": 10,
+        "overlay": "ring"
+      },
+      "audio_effect": {
+        "on_trigger": "rally"
+      },
+      "ui": {
+        "short": "2ND WIND",
+        "icon": "wind",
+        "telegraph": "none"
+      },
+      "rarity": "rare",
+      "limits": {
+        "max_speed": 700,
+        "max_radius": 260,
+        "max_damage": 0,
+        "max_instances": 1
+      }
+    },
+    {
+      "id": "anchor_shot",
+      "display_name": "Anchor Shot",
+      "description": "When an arrow hits, it drags the target down: for a short time the target falls with twice the gravity and grips the ground (high friction), so its hops are low and short. No extra damage.",
+      "allowed_weapons": [
+        "bow"
+      ],
+      "trigger": {
+        "type": "ON_PROJECTILE_HIT",
+        "conditions": {}
+      },
+      "cooldown": 9,
+      "initial_cooldown": 5,
+      "duration": 2,
+      "windup": 0,
+      "charges": null,
+      "physical_effects": [
+        {
+          "component": "status",
+          "kind": "gravity_scale",
+          "target": "enemy",
+          "value": 2,
+          "duration": 1.8
+        },
+        {
+          "component": "status",
+          "kind": "friction",
+          "target": "enemy",
+          "value": 0.9,
+          "duration": 1.8
+        }
+      ],
+      "damage_effects": [],
+      "visual_effect": {
+        "kind": "bolt",
+        "color": "#a78bfa",
+        "color2": "#5b636d",
+        "burst": 8,
+        "overlay": "ring"
+      },
+      "audio_effect": {
+        "on_trigger": "anchor"
+      },
+      "ui": {
+        "short": "ANCHOR",
+        "icon": "anchor",
+        "telegraph": "none"
+      },
+      "rarity": "uncommon",
+      "limits": {
+        "max_speed": 0,
+        "max_radius": 0,
+        "max_damage": 0,
+        "max_instances": 1
+      }
     }
   ]
 }

@@ -12,7 +12,9 @@
   ],
   "arenas": [
     "center_block",
-    "open"
+    "open",
+    "twin_ledges",
+    "steep_ramps"
   ],
   "default_arena": "center_block",
   "duration": {

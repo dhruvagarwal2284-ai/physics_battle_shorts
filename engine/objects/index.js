@@ -5,4 +5,6 @@ module.exports = {
   sword: require('./sword'),
   bow: require('./bow'),
   arrow: require('./arrow'),
+  hammer: require('./hammer'),
+  shield: require('./shield'),
 };

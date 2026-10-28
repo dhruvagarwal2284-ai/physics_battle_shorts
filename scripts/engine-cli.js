@@ -81,7 +81,8 @@ async function main() {
 }
 
 if (require.main === module) {
-  main().then((c) => process.exit(c), (e) => { console.error(`ERROR: ${e.message}`); process.exit(1); });
+  // exitCode, not process.exit(): exiting while fetch's sockets close aborts Node on Windows (libuv assertion).
+  main().then((c) => { process.exitCode = c; }, (e) => { console.error(`ERROR: ${e.message}`); process.exitCode = 1; });
 }
 
 module.exports = { submitAndWait, printDone };

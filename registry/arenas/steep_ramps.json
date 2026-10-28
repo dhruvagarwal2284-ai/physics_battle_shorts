@@ -1,0 +1,38 @@
+{
+  "arena_id": "steep_ramps",
+  "name": "Steep ramps",
+  "description": "Two large, steep corner ramps that throw fighters back toward the middle, and one small high ledge above the centre. Bodies rarely rest in a corner, so fights stay close and fast.",
+  "balance_by_scenario": {
+    "hammer_vs_shield": {
+      "shield_power": 0.9
+    }
+  },
+  "arena": {
+    "obstacles": [
+      {
+        "type": "wedge",
+        "corner": "bl",
+        "w": 230,
+        "h": 200
+      },
+      {
+        "type": "wedge",
+        "corner": "br",
+        "w": 230,
+        "h": 200
+      },
+      {
+        "type": "ledge",
+        "x": 0.5,
+        "y": 0.4,
+        "w": 160,
+        "h": 24,
+        "angle": -0.08,
+        "bevel": 10,
+        "friction": 0.12,
+        "restitution": 0.5,
+        "keel": 34
+      }
+    ]
+  }
+}

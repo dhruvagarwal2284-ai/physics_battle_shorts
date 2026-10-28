@@ -82,6 +82,7 @@ function validatePlan(input, { fillSeed = true, prefix = 'scenario' } = {}) {
           const a = registry.getAbility(id);
           if (!a) err(`abilities.${slot}`, `unknown ability "${id}"; registered for ${weapon}: ${opts[slot].join(', ') || 'none'}`);
           else if (!a.allowed_weapons.includes(weapon)) err(`abilities.${slot}`, `ability "${id}" is not allowed for ${weapon} (allowed weapons: ${a.allowed_weapons.join(', ')})`);
+          else if (!opts[slot].includes(id)) err(`abilities.${slot}`, `ability "${id}" can never trigger in ${spec.scenario_id} (usable for ${weapon} here: ${opts[slot].join(', ') || 'none'})`);
         }
         if (ids.length <= max) plan.abilities[slot] = ids.slice();
       }

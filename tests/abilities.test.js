@@ -26,7 +26,7 @@ const run = (sc, seed) => runHeadless({ Matter, scenario: sc, defs, objects, lay
 
 // ---------------------------------------------------------------- registry
 test('every registered ability passes the engine validator and uses only generic components', () => {
-  assert.ok(REG.length >= 6 && REG.length <= 10, 'small, curated registry');
+  assert.ok(REG.length >= 6 && REG.length <= 16, 'small, curated registry');
   for (const a of REG) {
     assert.deepEqual(Abilities.validateDef(a), [], a.id);
     for (const k of ['id', 'display_name', 'description', 'trigger', 'cooldown', 'duration', 'allowed_weapons', 'physical_effects', 'damage_effects', 'visual_effect', 'audio_effect', 'rarity', 'limits']) assert.ok(k in a, `${a.id}.${k}`);
@@ -73,11 +73,17 @@ test('Groq schema: abilities are enums of the registered, weapon-compatible ids'
   const ab = s.properties.abilities;
   assert.equal(ab.additionalProperties, false);
   assert.deepEqual(ab.required, ['fighter_a', 'fighter_b']);
-  assert.deepEqual(ab.properties.fighter_a.items.enum.sort(), ['flame_slash', 'lunge']);
-  assert.deepEqual(ab.properties.fighter_b.items.enum.sort(), ['arcane_volley', 'piercing_arrow']);
+  assert.deepEqual(ab.properties.fighter_a.items.enum.sort(), ['flame_slash', 'lunge', 'second_wind', 'thunderclap', 'whirlwind']);
+  assert.deepEqual(ab.properties.fighter_b.items.enum.sort(), ['anchor_shot', 'arcane_volley', 'piercing_arrow', 'second_wind']);
   assert.ok(s.required.includes('abilities'));
   const listed = registry.listAbilities();
-  assert.equal(listed.find((a) => a.ability_id === 'earthquake').available, false); // hammer not registered yet
+  assert.equal(listed.find((a) => a.ability_id === 'earthquake').available, true); // hammer is a registered fighter
+  // An ability that waits for incoming enemy projectiles is not offered against a melee fighter.
+  const melee = registry.abilityOptions(registry.getScenario('sword_vs_shield'));
+  assert.ok(!melee.fighter_b.includes('reflect'));
+  assert.ok(registry.abilityOptions(registry.getScenario('shield_vs_bow')).fighter_a.includes('reflect'));
+  const errs = validatePlan({ scenario_id: 'sword_vs_shield', seed: 1, abilities: { fighter_b: ['reflect'] } }).errors.map((e) => e.message).join(' | ');
+  assert.match(errs, /can never trigger/);
   assert.equal(listed.find((a) => a.ability_id === 'flame_slash').available, true);
 });
 

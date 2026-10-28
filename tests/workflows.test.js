@@ -48,18 +48,21 @@ function run(js, { json = {}, nodes = {}, runIndex = 0, input = null, now } = {}
   try {
     // eslint-disable-next-line no-new-func
     const fn = new Function('$json', '$', '$runIndex', '$execution', '$workflow', '$input', js);
-    return fn(json, $, runIndex, { id: '4711' }, { name: 'PBS production — daily Short 18:00 IST' }, { first: () => input || { json } });
+    return fn(json, $, runIndex, { id: '4711' }, { name: 'PBS production — Shorts 21:00 + 23:00 IST' }, { first: () => input || { json } });
   } finally { Date.now = realNow; }
 }
-const CTX = { run_key: 'pbs-2026-10-11', run_date_ist: '2026-10-11', engine_url: 'http://127.0.0.1:3810', execution_id: '4711', started_at: '2026-10-11T12:30:00.000Z', health_wait_seconds: 15, health_max_checks: 8, poll_seconds: 15, max_polls: 120, max_failed_jobs_per_run: 3 };
+const CTX = { run_key: 'pbs-2026-10-11-2100', run_date_ist: '2026-10-11', run_slot_ist: '21:00', engine_url: 'http://127.0.0.1:3810', execution_id: '4711', started_at: '2026-10-11T12:30:00.000Z', health_wait_seconds: 15, health_max_checks: 8, poll_seconds: 15, max_polls: 120, max_failed_jobs_per_run: 3 };
 
 // ================================================================= structure
-test('production workflow: manual + daily 18:00 trigger in Asia/Kolkata, failure workflow attached, imported inactive', () => {
+test('production workflow: manual + daily 21:00 and 23:00 triggers in Asia/Kolkata, failure workflow attached, imported inactive', () => {
   assert.equal(prod.active, false);
   assert.equal(prod.settings.timezone, 'Asia/Kolkata');
   assert.equal(prod.settings.errorWorkflow, errWf.id);
   const sched = prod.nodes.find((n) => n.type === 'n8n-nodes-base.scheduleTrigger');
-  assert.deepEqual(sched.parameters.rule.interval, [{ field: 'days', daysInterval: 1, triggerAtHour: 18, triggerAtMinute: 0 }]);
+  assert.deepEqual(sched.parameters.rule.interval, [
+    { field: 'days', daysInterval: 1, triggerAtHour: 21, triggerAtMinute: 0 },
+    { field: 'days', daysInterval: 1, triggerAtHour: 23, triggerAtMinute: 0 },
+  ]);
   assert.ok(prod.nodes.find((n) => n.type === 'n8n-nodes-base.manualTrigger'));
   assert.equal(prod.nodes.indexOf(byName(prod, 'Manual trigger')), 0, 'manual trigger first (n8n CLI starts at the first starting node)');
   const names = new Set(prod.nodes.map((n) => n.name));
@@ -73,7 +76,7 @@ test('production workflow: manual + daily 18:00 trigger in Asia/Kolkata, failure
 });
 
 test('production workflow: YouTube can only be reached after QA, the upload switch, the download and the recorded "uploading" state', () => {
-  for (const trigger of ['Manual trigger', 'Daily 18:00 IST']) {
+  for (const trigger of ['Manual trigger', 'Daily 21:00 + 23:00 IST']) {
     const ps = paths(prod, trigger, 'YouTube upload');
     assert.ok(ps.length > 0, 'YouTube is reachable');
     for (const p of ps) {
@@ -108,6 +111,7 @@ test('production workflow: the video id is recorded right after the upload, befo
 
 test('production workflow: notifications and thumbnails are best-effort and can never fail the run', () => {
   for (const n of ['Telegram success', 'Download thumbnail', 'Set thumbnail', 'Record thumbnail']) assert.equal(byName(prod, n).onError, 'continueRegularOutput', n);
+  for (const t of [byName(prod, 'Telegram success'), byName(errWf, 'Telegram failure')]) assert.deepEqual([t.retryOnFail, t.maxTries], [true, 3], `${t.name}: transient Telegram timeouts are retried`);
   assert.deepEqual(edges(prod)['Telegram success'] || [], [], 'nothing runs after the notification');
   for (const rec of ['Record run', 'Record uploaded', 'Record thumbnail', 'Mark uploading']) {
     assert.equal(reachable(prod, 'Telegram success').has(rec), false, `Telegram cannot influence ${rec}`);
@@ -158,12 +162,17 @@ test('generated workflow files are up to date and contain no secrets', () => {
 });
 
 // ================================================================= node logic
-test('run context: run key is the India calendar date (stable all day, switches at IST midnight)', () => {
-  const at = (iso) => run(C.RUN_CONTEXT, { now: Date.parse(iso) })[0].json.run_key;
-  assert.equal(at('2026-10-11T12:30:00Z'), 'pbs-2026-10-11');      // 18:00 IST
-  assert.equal(at('2026-10-11T18:29:59Z'), 'pbs-2026-10-11');      // 23:59:59 IST
-  assert.equal(at('2026-10-11T18:30:00Z'), 'pbs-2026-10-12');      // 00:00 IST next day
-  assert.equal(at('2026-10-10T19:00:00Z'), 'pbs-2026-10-11');      // 00:30 IST
+test('run context: run key is India date + upload slot (stable within a slot, new key per slot)', () => {
+  const ctx = (iso) => run(C.RUN_CONTEXT, { now: Date.parse(iso) })[0].json;
+  const at = (iso) => ctx(iso).run_key;
+  assert.equal(at('2026-10-11T15:30:00Z'), 'pbs-2026-10-11-2100');      // 21:00 IST
+  assert.equal(at('2026-10-11T17:29:59Z'), 'pbs-2026-10-11-2100');      // 22:59:59 IST: a retry of the 21:00 slot
+  assert.equal(at('2026-10-11T17:30:00Z'), 'pbs-2026-10-11-2300');      // 23:00 IST
+  assert.equal(at('2026-10-11T18:29:59Z'), 'pbs-2026-10-11-2300');      // 23:59:59 IST
+  assert.equal(at('2026-10-11T18:30:00Z'), 'pbs-2026-10-12-2100');      // 00:00 IST next day -> that day's first slot
+  assert.equal(at('2026-10-11T04:30:00Z'), 'pbs-2026-10-11-2100');      // 10:00 IST manual run fills tonight's first slot
+  assert.deepEqual([ctx('2026-10-11T17:30:00Z').run_date_ist, ctx('2026-10-11T17:30:00Z').run_slot_ist], ['2026-10-11', '23:00']);
+  assert.notEqual(at('2026-10-11T15:30:00Z'), at('2026-10-11T17:30:00Z'), 'the two daily slots never share a run key (else the second upload is skipped)');
   assert.equal(run(C.RUN_CONTEXT)[0].json.execution_id, '4711');
 });
 
@@ -201,7 +210,7 @@ test('planner / validation / job creation checks stop on every failure mode', ()
   assert.throws(() => run(C.CHECK_PLAN, { json: { statusCode: 502, body: { error: 'Groq did not produce a valid plan after 3 attempts' } }, nodes: base }), /Planner failed \(HTTP 502\)/);
   assert.throws(() => run(C.CHECK_PLAN, { json: { statusCode: 200, body: { seed: 5, plan: { seed: 6 } } }, nodes: base }), /seed/);
   const p = run(C.CHECK_PLAN, { json: { statusCode: 200, body: { seed: 5, seed_basis: 'x', plan: { scenario_id: 'sword_vs_bow', seed: 5 }, attempts: [{}, {}], model: 'm', groq_raw: { arena: 'open' } } }, nodes: base })[0].json;
-  assert.deepEqual(p.request, { scenario: { scenario_id: 'sword_vs_bow', seed: 5 }, source: 'pbs-2026-10-11' }, 'the job is tagged with the run key');
+  assert.deepEqual(p.request, { scenario: { scenario_id: 'sword_vs_bow', seed: 5 }, source: 'pbs-2026-10-11-2100' }, 'the job is tagged with the run key');
   assert.equal(p.groq_attempts, 2);
   const withPlan = Object.assign({ 'Check plan': p }, base);
   assert.throws(() => run(C.CHECK_VALID, { json: { statusCode: 422, body: { details: [{ path: 'scenario.arena', message: 'unknown' }] } }, nodes: withPlan }), /scenario.arena: unknown/);
@@ -277,8 +286,9 @@ test('thumbnail outcome is recorded either way and never throws', () => {
 test('run summary: success record carries job, seed, video id, visibility and thumbnail; reused jobs have no planner data', () => {
   const base = { 'Run context': CTX, 'QA gate': { job_id: 'j', scenario_id: 'sword_vs_bow', seed: 5, winner: 'bow', decision: 'ko', duration: 40 }, 'Job ref': { job_id: 'j', reused: true } };
   const up = run(C.RUN_SUMMARY, { json: { statusCode: 200, body: { status: 'uploaded', video_id: 'dQw4w9WgXcQ', visibility: 'private', url: 'https://www.youtube.com/shorts/dQw4w9WgXcQ', thumbnail: 'failed', uploaded_at: '2026-10-11T12:40:00.000Z' } }, nodes: base })[0].json;
-  for (const [k, v] of Object.entries({ run_key: 'pbs-2026-10-11', status: 'success', job_id: 'j', job_reused: true, seed: 5, upload_status: 'uploaded', youtube_video_id: 'dQw4w9WgXcQ', visibility: 'private', thumbnail: 'failed', execution_id: '4711', groq_plan: null })) assert.deepEqual(up.record[k], v, k);
+  for (const [k, v] of Object.entries({ run_key: 'pbs-2026-10-11-2100', status: 'success', job_id: 'j', job_reused: true, seed: 5, upload_status: 'uploaded', youtube_video_id: 'dQw4w9WgXcQ', visibility: 'private', thumbnail: 'failed', execution_id: '4711', groq_plan: null })) assert.deepEqual(up.record[k], v, k);
   assert.match(up.message, /Upload: uploaded · private · https:\/\/www.youtube.com\/shorts\/dQw4w9WgXcQ/);
+  assert.match(up.message, /— 2026-10-11 21:00 IST/, 'the message names the slot');
   const earlier = run(C.RUN_SUMMARY, { json: { statusCode: 200, body: { status: 'uploaded', video_id: 'dQw4w9WgXcQ', visibility: 'private', url: 'u', uploaded_at: '2026-10-11T08:00:00.000Z' } }, nodes: base })[0].json;
   assert.match(earlier.message, /already uploaded earlier \(not uploaded again\)/);
   const sk = run(C.RUN_SUMMARY, { json: { statusCode: 200, body: { status: 'skipped' } }, nodes: Object.assign({ 'Check plan': { groq_model: 'm', groq_attempts: 1, groq_plan: { a: 1 } } }, base, { 'Job ref': { job_id: 'j', reused: false } }) })[0].json;
@@ -311,8 +321,56 @@ test('failure workflow: scrubs secrets, keeps the run key, flags uncertain uploa
   assert.equal(run(C.FAILURE_MESSAGE, { nodes: { 'Failure context': ctx, 'Record outcome': { recorded: true } } })[0].json.telegram_configured, false, 'unfilled placeholder = no Telegram');
 });
 
-test('failure workflow: a failure before the run context existed still gets a dated run key', () => {
-  const ctx = run(C.FAILURE_CONTEXT, { json: { execution: { id: 1, lastNodeExecuted: 'Engine health', error: { message: 'boom' } } }, now: Date.parse('2026-10-11T12:31:00Z') })[0].json;
-  assert.equal(ctx.run_key, 'pbs-2026-10-11');
+test('failure workflow: a failure before the run context existed still gets a slot run key', () => {
+  const ctx = run(C.FAILURE_CONTEXT, { json: { execution: { id: 1, lastNodeExecuted: 'Engine health', error: { message: 'boom' } } }, now: Date.parse('2026-10-11T17:31:00Z') })[0].json;
+  assert.equal(ctx.run_key, 'pbs-2026-10-11-2300');
   assert.equal(ctx.uncertain_upload, false);
+  const slotErr = run(C.FAILURE_CONTEXT, { json: { execution: { id: 2, lastNodeExecuted: 'Check plan', error: { message: '[pbs-2026-10-11-2100] Planner failed' } } }, now: Date.parse('2026-10-11T17:31:00Z') })[0].json;
+  assert.equal(slotErr.run_key, 'pbs-2026-10-11-2100', 'slot run key taken from the error');
+});
+
+// ================================================================= ops: read-only YouTube check
+test('ops YouTube check: manual only, never published, GET requests only, no upload node', () => {
+  const ops = gen.buildOpsWorkflow();
+  assert.equal(ops.active, false);
+  assert.deepEqual(ops.nodes.filter((n) => /Trigger$/.test(n.type)).map((n) => n.type), ['n8n-nodes-base.manualTrigger']);
+  assert.equal(ops.nodes.some((n) => n.type === 'n8n-nodes-base.youTube'), false, 'no YouTube node (it could upload or delete)');
+  for (const n of ops.nodes.filter((q) => q.type === 'n8n-nodes-base.httpRequest')) {
+    assert.ok(!n.parameters.method || n.parameters.method === 'GET', `${n.name} is a GET`);
+    assert.equal(n.parameters.sendBody, undefined, `${n.name} sends no body`);
+    assert.equal(n.onError, 'continueRegularOutput');
+  }
+  assert.equal(ops.settings.errorWorkflow, undefined, 'a failed check never raises a production alert');
+});
+
+test('ops YouTube check: reports the credential state and the status of every recorded video', () => {
+  const ids = run(C.OPS_RECORDED_IDS, { json: { statusCode: 200, body: { runs: [{ youtube_video_id: 'abcDEF12345' }, { youtube_video_id: null }, { youtube_video_id: 'abcDEF12345' }, { youtube_video_id: 'bad id!' }] } } })[0].json;
+  assert.deepEqual(ids.recorded_ids, ['abcDEF12345']);
+  const bad = run(C.OPS_CHANNEL, { json: { statusCode: 401, body: { error: { message: 'Invalid Credentials' } } } })[0].json;
+  assert.equal(bad.credential_ok, false); assert.match(bad.error, /HTTP 401: "Invalid Credentials"/);
+  const ch = run(C.OPS_CHANNEL, { json: { statusCode: 200, body: { items: [{ id: 'UC1', snippet: { title: 'My channel' }, contentDetails: { relatedPlaylists: { uploads: 'UU1' } } }] } } })[0].json;
+  assert.deepEqual([ch.credential_ok, ch.channel_title, ch.uploads_playlist], [true, 'My channel', 'UU1']);
+  const col = run(C.OPS_COLLECT_IDS, { json: { statusCode: 200, body: { items: [{ contentDetails: { videoId: 'zzzZZZ11111' } }, { contentDetails: { videoId: 'abcDEF12345' } }] } }, nodes: { 'Recorded video ids': ids } })[0].json;
+  assert.equal(col.ids, 'abcDEF12345,zzzZZZ11111');
+  const rep = run(C.OPS_REPORT, { json: { statusCode: 200, body: { items: [{ id: 'abcDEF12345', snippet: { title: 'T' }, status: { privacyStatus: 'public', uploadStatus: 'processed' } }] } }, nodes: { Channel: ch, 'Collect video ids': col } })[0].json;
+  assert.equal(rep.videos[0].privacy_status, 'public');
+  assert.equal(rep.videos[0].recorded_by_engine, true);
+  assert.deepEqual(rep.recorded_ids_not_found, []);
+});
+
+// ================================================================= Windows startup supervisors
+test('Windows startup tasks: supervisors run in a headless console and stop-services stops them before the services', () => {
+  const W = (f) => fs.readFileSync(path.join(ROOT, 'scripts', 'windows', f), 'utf8');
+  const install = W('install-startup-tasks.ps1');
+  assert.match(install, /conhost\.exe/);
+  assert.match(install, /'--headless powershell\.exe /, 'no visible (closable) terminal window for the supervisors');
+  assert.match(install, /MultipleInstances IgnoreNew/);
+  for (const f of ['start-engine.ps1', 'start-n8n.ps1']) {
+    const s = W(f);
+    assert.doesNotMatch(s, /exit 0/, `${f}: a supervisor keeps watching instead of exiting when the port is busy`);
+    assert.match(s, /Start-Sleep -Seconds 30/);
+    assert.match(s, /\$restarts -gt \$MaxRestarts/, `${f}: bounded restarts`);
+  }
+  const stop = W('stop-services.ps1');
+  assert.ok(stop.indexOf('start-engine') > 0 && stop.indexOf('start-engine') < stop.indexOf('Get-NetTCPConnection'), 'supervisors are stopped before the listeners');
 });

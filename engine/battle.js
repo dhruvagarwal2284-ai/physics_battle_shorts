@@ -504,7 +504,10 @@
         const tgt = other.ref;
         if (tgt === proj.owner) return;
         const w = proj.owner.def.weapon;
-        if (isVulnerable(tgt, otherPart) && projPart.label === 'head' && headOn > 0.25 && q.speed >= (w.minImpactSpeed || 0)) {
+        // Below the target's glance threshold the arrow slides off instead of biting
+        // (default 0.25; a round shield sets it higher, so oblique arrows glance off its rim).
+        const bite = tgt.def.glanceHeadOn != null ? tgt.def.glanceHeadOn : 0.25;
+        if (isVulnerable(tgt, otherPart) && projPart.label === 'head' && headOn > bite && q.speed >= (w.minImpactSpeed || 0)) {
           proj.hitTarget = true;
           const m = proj.mods; // ability modifiers (none on ordinary arrows)
           const dealt = dealDamage(proj.owner, tgt, {

@@ -253,13 +253,18 @@
       ctx.globalAlpha = 1;
     }
 
-    /** Status overlays: a pixel ring while reflecting. */
+    /** Status overlays: a pixel ring while reflecting, or while any status of an ability
+     *  that asks for one (`visual_effect.overlay: "ring"`) is live (one ring per activation). */
     function drawStatuses() {
       const A2 = st.abil;
       if (!A2) return;
+      const drawn = new Set();
       for (const s of A2.statuses) {
-        if (s.done || s.kind !== 'reflect') continue;
         const V = s.inst.slot.def.visual_effect || {};
+        if (s.done || !(s.kind === 'reflect' || V.overlay === 'ring')) continue;
+        const key = s.inst.uid + ':' + s.target.name;
+        if (drawn.has(key)) continue;
+        drawn.add(key);
         const h = battle.hubWorld(s.target), r = s.target.obj.hub.r + 26;
         const m = Math.round((2 * Math.PI * r) / (P * 2));
         ctx.fillStyle = V.color || '#7fe0ff';

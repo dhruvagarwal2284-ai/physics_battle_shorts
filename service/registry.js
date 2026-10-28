@@ -54,8 +54,21 @@ function listObjects() {
     hp: defs[k].hp != null ? defs[k].hp : null,
   }));
 }
+/**
+ * Balance multipliers an arena applies to one scenario's parameters:
+ * `balance_by_scenario[scenario_id]` when the arena declares per-matchup balance,
+ * otherwise its plain `balance` (applies to every scenario that has those parameters).
+ */
+function arenaBalance(arena, scenarioId) {
+  if (arena.balance_by_scenario) return arena.balance_by_scenario[scenarioId] || {};
+  return arena.balance || {};
+}
+
 function listArenas() {
-  return Object.values(load().arenas).map((a) => ({ arena_id: a.arena_id, name: a.name, description: a.description, balance: a.balance || {} }));
+  return Object.values(load().arenas).map((a) => ({
+    arena_id: a.arena_id, name: a.name, description: a.description, balance: a.balance || {},
+    balance_by_scenario: a.balance_by_scenario || {},
+  }));
 }
 function listScenarios() {
   return Object.values(load().scenarios).map((s) => ({
@@ -74,10 +87,27 @@ const fighterSlots = (spec) => ({ fighter_a: spec.fighters[0], fighter_b: spec.f
 
 /** Ability ids each fighter slot of a scenario may use (registered AND compatible with that weapon). */
 function abilityOptions(spec) {
-  const all = Object.values(load().abilities);
+  const { abilities, defs } = load();
+  const all = Object.values(abilities);
+  const slots = fighterSlots(spec);
   const out = {};
-  for (const [slot, weapon] of Object.entries(fighterSlots(spec))) out[slot] = all.filter((a) => a.allowed_weapons.includes(weapon)).map((a) => a.id);
+  for (const [slot, weapon] of Object.entries(slots)) {
+    const enemy = slot === 'fighter_a' ? slots.fighter_b : slots.fighter_a;
+    out[slot] = all.filter((a) => a.allowed_weapons.includes(weapon) && usableAgainst(a, enemy, defs)).map((a) => a.id);
+  }
   return out;
+}
+
+/**
+ * Can this ability ever trigger against that opponent? An ability that waits for an
+ * incoming enemy projectile (e.g. a reflect window) is never offered against a
+ * fighter that fires none, so a planner can't waste a slot on a dead ability.
+ */
+function usableAgainst(a, enemy, defs) {
+  const C = (a.trigger && a.trigger.conditions) || {};
+  const ranged = !!(defs[enemy] && defs[enemy].weapon && defs[enemy].weapon.type === 'ranged');
+  if (C.incoming_projectile && !ranged) return false;
+  return true;
 }
 
 /** Public listing: the whole registry, with compatibility and whether each is usable today. */
@@ -129,9 +159,11 @@ function resolve(req) {
   // central ledge the sword reaches the bow far more easily). An arena may declare
   // multipliers on registered parameters, tuned by seed sweeps and applied after
   // the requested value. They're public in GET /arenas, and the effective values are
-  // saved with every job in battle.json.
+  // saved with every job in battle.json. Multipliers are scoped per matchup
+  // (`balance_by_scenario`), because the same parameter name (e.g. sword_power) means a
+  // different thing against a bow than against a hammer.
   const effective = Object.assign({}, req.parameters);
-  for (const [name, factor] of Object.entries(arena.balance || {})) {
+  for (const [name, factor] of Object.entries(arenaBalance(arena, spec.scenario_id))) {
     const p = spec.parameters[name];
     if (!p || effective[name] === undefined) continue;
     const v = p.type === 'integer' ? Math.round(effective[name] * factor) : Math.round(effective[name] * factor * 10000) / 10000;
@@ -147,4 +179,4 @@ function resolve(req) {
   return { scenario, defs, spec, effective };
 }
 
-module.exports = { REG_DIR, load, reload, listObjects, listArenas, listScenarios, getScenario, listAbilities, getAbility, abilityOptions, maxAbilities, resolve };
+module.exports = { REG_DIR, load, reload, listObjects, listArenas, listScenarios, getScenario, listAbilities, getAbility, abilityOptions, maxAbilities, arenaBalance, resolve };

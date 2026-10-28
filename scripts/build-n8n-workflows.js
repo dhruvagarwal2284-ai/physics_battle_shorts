@@ -2,7 +2,7 @@
 // Builds the importable n8n workflows in n8n/ from one set of node definitions.
 //
 // Production (use these):
-//   n8n/production_daily.json        Manual + daily 18:00 Asia/Kolkata -> run key -> engine health
+//   n8n/production_daily.json        Manual + daily 21:00 & 23:00 Asia/Kolkata -> slot run key -> engine health
 //                                    (bounded) -> /automation/config -> reuse job for the run key or
 //                                    /planner/plan -> /validate -> /generate -> poll (bounded) -> QA gate
 //                                    -> upload switch -> upload state -> YouTube -> video id -> thumbnail
@@ -44,7 +44,10 @@ const CRED_TELEGRAM = { telegramApi: { id: 'pbsTelegramCred01', name: 'Telegram 
 
 const PRODUCTION_ID = 'pbsProdDaily0001';
 const ERROR_WF_ID = 'pbsProdFailAlert1';
-const SCHEDULE = { hour: 18, minute: 0, timezone: 'Asia/Kolkata' };
+const OPS_WF_ID = 'pbsOpsYtCheck001';
+// Upload slots, India time (HH:MM, ascending). One Short per slot; each slot has its own run key.
+const SCHEDULE = { slots: ['21:00', '23:00'], timezone: 'Asia/Kolkata' };
+const SLOT_LABEL = SCHEDULE.slots.join(' + ') + ' IST';
 
 let x = 0;
 const pos = () => [(x++) * 220, 300];
@@ -274,27 +277,39 @@ return [{ json: { archived: true, job_id: r.job_id, seed: r.seed, scenario_id: r
 }
 
 // =====================================================================================
-// PRODUCTION: daily Short at 18:00 Asia/Kolkata
+// PRODUCTION: one Short per slot (SCHEDULE.slots, Asia/Kolkata)
 // =====================================================================================
 // Every Code node below is plain JavaScript that tests/workflows.test.js evaluates with a
 // stubbed n8n context ($json, $('Node'), $input, $runIndex, $execution, $workflow).
 
 const P = {};
 
-P.RUN_CONTEXT = `// Stable run key = the calendar date in India (UTC+05:30, no DST). One run key per day:
-// every retry on the same day finds the same job and can never upload a second video.
-const IST_OFFSET_MS = 330 * 60 * 1000;
-const day = new Date(Date.now() + IST_OFFSET_MS).toISOString().slice(0, 10);
+// Shared by the production and failure workflows: the slot a moment in time belongs to =
+// the latest slot of that India date that has started; before the first slot, the first
+// slot of the day (so a manual run in the morning fills tonight's first slot).
+const SLOT_JS = `const IST_OFFSET_MS = 330 * 60 * 1000;
+const SLOTS = ${JSON.stringify(SCHEDULE.slots)};
+const istNow = new Date(Date.now() + IST_OFFSET_MS).toISOString();
+const day = istNow.slice(0, 10);
+let slot = SLOTS[0];
+for (const s of SLOTS) if (istNow.slice(11, 16) >= s) slot = s;
+const slotKey = 'pbs-' + day + '-' + slot.replace(':', '');`;
+
+P.RUN_CONTEXT = `// Stable run key = India date + upload slot (UTC+05:30, no DST), e.g. pbs-2026-10-28-2100.
+// Every retry inside the same slot finds the same job and can never upload a second video
+// for that slot; the next slot gets a new key and a new battle.
+${SLOT_JS}
 return [{ json: {
-  run_key: 'pbs-' + day,
+  run_key: slotKey,
   run_date_ist: day,
+  run_slot_ist: slot,
   engine_url: '${ENGINE_URL}',
   execution_id: String($execution.id),
   started_at: new Date().toISOString(),
   // Bounded waits (workflow wiring, not engine configuration):
   health_wait_seconds: 15, health_max_checks: 8,   // the engine gets up to ~2 min to become healthy
   poll_seconds: 15, max_polls: 120,                // one job gets up to 30 min
-  max_failed_jobs_per_run: 3,                      // after 3 failed jobs on one day, stop and alert
+  max_failed_jobs_per_run: 3,                      // after 3 failed jobs in one slot, stop and alert
 } }];`;
 
 P.HEALTH_CHECK = `const ctx = $('Run context').first().json;
@@ -497,7 +512,7 @@ const record = {
   groq_model: planner.groq_model || null, groq_attempts: planner.groq_attempts == null ? null : planner.groq_attempts, groq_plan: planner.groq_plan || null,
 };
 const lines = [
-  '✅ Physics Battle Short — ' + ctx.run_date_ist,
+  '✅ Physics Battle Short — ' + ctx.run_date_ist + (ctx.run_slot_ist ? ' ' + ctx.run_slot_ist + ' IST' : ''),
   job.job_id + ' (' + (ref.reused ? 'existing job reused' : 'new battle') + ') · seed ' + job.seed,
   'Result: ' + (job.winner ? job.winner + ' wins' : 'draw') + ' (' + job.decision + ', ' + job.duration + ' s) · QA passed',
   'Upload: ' + note + (u.video_id ? ' · ' + u.visibility + ' · ' + u.url : ''),
@@ -517,10 +532,10 @@ const ex = d.execution || {};
 const err = ex.error || (d.trigger && d.trigger.error) || {};
 const scrub = (s) => String(s || '').replace(/gsk_[A-Za-z0-9]+/g, '[REDACTED]').replace(/Bearer\\s+[A-Za-z0-9._~+\\/=-]+/gi, 'Bearer [REDACTED]');
 const message = scrub(err.message || err.description || JSON.stringify(err)).slice(0, 700);
-const IST_OFFSET_MS = 330 * 60 * 1000;
-const m = message.match(/pbs-\\d{4}-\\d{2}-\\d{2}/);
+${SLOT_JS}
+const m = message.match(/pbs-\\d{4}-\\d{2}-\\d{2}(?:-\\d{4})?/);
 return [{ json: {
-  run_key: m ? m[0] : 'pbs-' + new Date(Date.now() + IST_OFFSET_MS).toISOString().slice(0, 10),
+  run_key: m ? m[0] : slotKey,
   engine_url: '${ENGINE_URL}',
   execution_id: ex.id != null ? String(ex.id) : null,
   execution_url: ex.url || null,
@@ -567,8 +582,11 @@ function telegramNode(name, chatIdExpr, textExpr) {
   return {
     id: id(name.toLowerCase().replace(/\W+/g, '-')), name, type: 'n8n-nodes-base.telegram', typeVersion: 1.2, position: pos(),
     credentials: CRED_TELEGRAM,
-    // A notification problem must never fail the run (or a successful upload).
-    onError: 'continueRegularOutput',
+    // A notification problem must never fail the run (or a successful upload). Transient
+    // timeouts to api.telegram.org do happen: retry the send (the node throws on a timeout, so
+    // retryOnFail applies) before giving up quietly. Nothing runs after it, so a retry can only
+    // ever repeat a message, never an upload.
+    onError: 'continueRegularOutput', retryOnFail: true, maxTries: 3, waitBetweenTries: 5000,
     parameters: { resource: 'message', operation: 'sendMessage', chatId: chatIdExpr, text: textExpr, additionalFields: { appendAttribution: false } },
   };
 }
@@ -584,8 +602,8 @@ function buildProductionWorkflow() {
   const nodes = [];
   const add = (n) => { nodes.push(n); return n; };
   add({ id: id('prod-manual'), name: 'Manual trigger', type: 'n8n-nodes-base.manualTrigger', typeVersion: 1, position: [0, 200], parameters: {} });
-  add({ id: id('prod-schedule'), name: 'Daily 18:00 IST', type: 'n8n-nodes-base.scheduleTrigger', typeVersion: 1.2, position: [0, 400],
-    parameters: { rule: { interval: [{ field: 'days', daysInterval: 1, triggerAtHour: SCHEDULE.hour, triggerAtMinute: SCHEDULE.minute }] } } });
+  add({ id: id('prod-schedule'), name: 'Daily ' + SLOT_LABEL, type: 'n8n-nodes-base.scheduleTrigger', typeVersion: 1.2, position: [0, 400],
+    parameters: { rule: { interval: SCHEDULE.slots.map((s) => ({ field: 'days', daysInterval: 1, triggerAtHour: Number(s.slice(0, 2)), triggerAtMinute: Number(s.slice(3, 5)) })) } } });
   x = 1;
   add(code('Run context', P.RUN_CONTEXT));
   add(http('Engine health', { url: E('/health'), options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 } }));
@@ -669,7 +687,7 @@ function buildProductionWorkflow() {
     connections[a].main[out].push({ node: b, type: 'main', index: 0 });
   };
   link('Manual trigger', 'Run context');
-  link('Daily 18:00 IST', 'Run context');
+  link('Daily ' + SLOT_LABEL, 'Run context');
   link('Run context', 'Engine health');
   link('Engine health', 'Health check');
   link('Health check', 'Engine healthy?');
@@ -730,7 +748,7 @@ function buildProductionWorkflow() {
   // Best-effort thumbnail nodes must not stop the run either.
   for (const n of nodes) if (['Download thumbnail', 'Set thumbnail', 'Record thumbnail'].includes(n.name)) n.onError = 'continueRegularOutput';
   return {
-    id: PRODUCTION_ID, name: 'PBS production — daily Short 18:00 IST' + SUFFIX, nodes, connections, active: false,
+    id: PRODUCTION_ID, name: 'PBS production — Shorts ' + SLOT_LABEL + SUFFIX, nodes, connections, active: false,
     settings: { executionOrder: 'v1', saveManualExecutions: true, saveDataErrorExecution: 'all', saveDataSuccessExecution: 'all', saveExecutionProgress: true,
       callerPolicy: 'workflowsFromSameOwner', timezone: SCHEDULE.timezone, errorWorkflow: ERROR_WF_ID },
     pinData: {}, meta: { templateCredsSetupCompleted: false }, tags: [],
@@ -782,6 +800,85 @@ function buildErrorWorkflow() {
   };
 }
 
+// ---- ops: read-only YouTube check (credential, channel, recorded + recent uploads). Manual only,
+// never published, GET requests only: it can never upload, change or delete anything.
+P.OPS_RECORDED_IDS = `// Video ids the engine has recorded (run records of successful uploads).
+const r = $json || {};
+const runs = (!r.error && r.statusCode === 200 && r.body && Array.isArray(r.body.runs)) ? r.body.runs : [];
+const ids = [];
+for (const x of runs.slice().reverse()) if (x && typeof x.youtube_video_id === 'string' && /^[A-Za-z0-9_-]{6,20}$/.test(x.youtube_video_id) && !ids.includes(x.youtube_video_id)) ids.push(x.youtube_video_id);
+return [{ json: { recorded_ids: ids.slice(0, 20), engine_reachable: !r.error && r.statusCode === 200 } }];`;
+
+P.OPS_CHANNEL = `const r = $json || {};
+const ok = !r.error && r.statusCode === 200 && r.body && Array.isArray(r.body.items);
+const ch = ok ? r.body.items[0] : null;
+let err = null;
+if (!ok) err = String(r.error ? (r.error.message || JSON.stringify(r.error)) : ('HTTP ' + r.statusCode + ': ' + JSON.stringify(r.body && r.body.error ? r.body.error.message || r.body.error : r.body))).slice(0, 300);
+return [{ json: {
+  credential_ok: ok && !!ch,
+  error: ok && !ch ? 'the credential works but the Google account has no YouTube channel' : err,
+  channel_id: ch ? ch.id : null,
+  channel_title: ch && ch.snippet ? ch.snippet.title : null,
+  uploads_playlist: ch && ch.contentDetails && ch.contentDetails.relatedPlaylists ? ch.contentDetails.relatedPlaylists.uploads : null,
+  long_uploads: ch && ch.status ? ch.status.longUploadsStatus || null : null,
+} }];`;
+
+P.OPS_COLLECT_IDS = `const r = $json || {};
+const recent = (!r.error && r.statusCode === 200 && r.body && Array.isArray(r.body.items)) ? r.body.items.map((i) => i.contentDetails && i.contentDetails.videoId).filter(Boolean) : [];
+const recorded = $('Recorded video ids').first().json.recorded_ids;
+const ids = [];
+for (const v of recorded.concat(recent)) if (!ids.includes(v)) ids.push(v);
+return [{ json: { ids: ids.slice(0, 50).join(','), recent_ids: recent, recorded_ids: recorded } }];`;
+
+P.OPS_REPORT = `const ch = $('Channel').first().json;
+const c = $('Collect video ids').first().json;
+const r = $json || {};
+const items = (!r.error && r.statusCode === 200 && r.body && Array.isArray(r.body.items)) ? r.body.items : [];
+const videos = items.map((v) => ({
+  video_id: v.id,
+  recorded_by_engine: c.recorded_ids.includes(v.id),
+  title: v.snippet ? v.snippet.title : null,
+  published_at: v.snippet ? v.snippet.publishedAt : null,
+  channel_id: v.snippet ? v.snippet.channelId : null,
+  privacy_status: v.status ? v.status.privacyStatus : null,
+  upload_status: v.status ? v.status.uploadStatus : null,
+  failure_reason: v.status ? v.status.failureReason || null : null,
+  rejection_reason: v.status ? v.status.rejectionReason || null : null,
+  duration: v.contentDetails ? v.contentDetails.duration : null,
+  url: 'https://www.youtube.com/shorts/' + v.id,
+}));
+const missing = c.recorded_ids.filter((id) => !items.some((v) => v.id === id));
+return [{ json: {
+  credential_ok: ch.credential_ok, credential_error: ch.error, channel_title: ch.channel_title, channel_id: ch.channel_id,
+  videos, recorded_ids_not_found: missing,
+  videos_error: (!r.error && r.statusCode === 200) ? null : String(r.error ? (r.error.message || r.error) : 'HTTP ' + r.statusCode).slice(0, 200),
+} }];`;
+
+function buildOpsWorkflow() {
+  x = 0;
+  const nodes = [];
+  const add = (n) => { nodes.push(n); return n; };
+  const YT = 'https://www.googleapis.com/youtube/v3';
+  const ytGet = (name, url) => http(name, { url, authentication: 'predefinedCredentialType', nodeCredentialType: 'youTubeOAuth2Api',
+    options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 } }, { credentials: CRED_YOUTUBE });
+  add({ id: id('ops-manual'), name: 'Manual trigger', type: 'n8n-nodes-base.manualTrigger', typeVersion: 1, position: pos(), parameters: {} });
+  add(http('Engine runs', { url: `${ENGINE_URL}/runs?limit=200`, options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 15000 } }));
+  add(code('Recorded video ids', P.OPS_RECORDED_IDS));
+  add(ytGet('YouTube channel', `${YT}/channels?part=snippet,contentDetails,status&mine=true`));
+  add(code('Channel', P.OPS_CHANNEL));
+  add(ytGet('Recent uploads', `=${YT}/playlistItems?part=contentDetails&maxResults=10&playlistId={{ $json.uploads_playlist || 'none' }}`));
+  add(code('Collect video ids', P.OPS_COLLECT_IDS));
+  add(ytGet('Video status', `=${YT}/videos?part=snippet,status,contentDetails&id={{ $json.ids || 'none' }}`));
+  add(code('Report', P.OPS_REPORT));
+  const connections = {};
+  for (let i = 0; i < nodes.length - 1; i++) connections[nodes[i].name] = { main: [[{ node: nodes[i + 1].name, type: 'main', index: 0 }]] };
+  return {
+    id: OPS_WF_ID, name: 'PBS ops — YouTube check (read-only)' + SUFFIX, nodes, connections, active: false,
+    settings: { executionOrder: 'v1', saveManualExecutions: true, callerPolicy: 'workflowsFromSameOwner', timezone: SCHEDULE.timezone },
+    pinData: {}, meta: { templateCredsSetupCompleted: false }, tags: [],
+  };
+}
+
 function buildAll() {
   const { p1, p2, p3 } = buildLegacyWorkflows();
   return {
@@ -790,6 +887,7 @@ function buildAll() {
     'phase3_youtube_private.json': p3,
     'production_daily.json': buildProductionWorkflow(),
     'production_error_alert.json': buildErrorWorkflow(),
+    'ops_youtube_check.json': buildOpsWorkflow(),
   };
 }
 
@@ -801,4 +899,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { buildAll, buildProductionWorkflow, buildErrorWorkflow, buildLegacyWorkflows, CODE: P, PRODUCTION_ID, ERROR_WF_ID, SCHEDULE, ENGINE_URL };
+module.exports = { buildAll, buildProductionWorkflow, buildErrorWorkflow, buildOpsWorkflow, buildLegacyWorkflows, CODE: P, PRODUCTION_ID, ERROR_WF_ID, OPS_WF_ID, SCHEDULE, ENGINE_URL };

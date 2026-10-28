@@ -147,6 +147,33 @@ const SFX = {
     const base = r.range(1200, 1400);
     for (const m of [1, 2.01]) addTone(mix, t, { f0: base * m, dur: 0.25, amp: 0.06, decay: 14 });
   },
+  thunder(mix, t, r) {
+    // Sharp crack, then a low rolling rumble.
+    addNoise(mix, t, r, { dur: 0.08, amp: 0.3, decay: 40, lp: 0.9 });
+    addTone(mix, t + 0.02, { f0: 70, f1: 45, dur: 0.5, amp: 0.3, decay: 6 });
+    addNoise(mix, t + 0.05, r, { dur: 0.45, amp: 0.15, attack: 0.05, decay: 6, lp: 0.1 });
+  },
+  whirl(mix, t, r) {
+    // Three quick rising whooshes (the spin).
+    for (let i = 0; i < 3; i++) addNoise(mix, t + i * 0.09, r, { dur: 0.12, amp: 0.13, attack: 0.03, decay: 16, lp: 0.3, hp: 0.95 });
+    addTone(mix, t, { f0: 140, f1: 260, dur: 0.3, amp: 0.06, decay: 8, type: 'tri' });
+  },
+  charge(mix, t, r) {
+    // Heavy push-off: low thump + whoosh + a short iron ring.
+    addTone(mix, t, { f0: 110, f1: 70, dur: 0.2, amp: 0.3, decay: 14 });
+    addNoise(mix, t, r, { dur: 0.3, amp: 0.18, attack: 0.03, decay: 9, lp: 0.25, hp: 0.95 });
+    addTone(mix, t, { f0: r.range(900, 1000), dur: 0.25, amp: 0.04, decay: 12 });
+  },
+  rally(mix, t, r) {
+    // Rising three-note arpeggio: a second wind.
+    const base = r.range(440, 470);
+    for (const [i, m] of [1, 1.26, 1.5].entries()) addTone(mix, t + i * 0.07, { f0: base * m, dur: 0.16, amp: 0.07, decay: 12, type: 'tri' });
+  },
+  anchor(mix, t, r) {
+    // Heavy chain clank: two low metallic knocks.
+    for (const dt of [0, 0.08]) { addTone(mix, t + dt, { f0: r.range(320, 380), dur: 0.14, amp: 0.1, decay: 22, type: 'square' }); addNoise(mix, t + dt, r, { dur: 0.05, amp: 0.1, decay: 50, lp: 0.5 }); }
+    addTone(mix, t, { f0: 80, f1: 55, dur: 0.3, amp: 0.2, decay: 10 });
+  },
   // ---- presentation cues (quiet, short) ----
   ready(mix, t, r) {
     // Two rising square blips: "ability ready".
