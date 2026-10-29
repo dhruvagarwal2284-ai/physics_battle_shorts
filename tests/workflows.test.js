@@ -288,16 +288,50 @@ test('thumbnail outcome is recorded either way and never throws', () => {
 
 test('run summary: success record carries job, seed, video id, visibility and thumbnail; reused jobs have no planner data', () => {
   const base = { 'Run context': CTX, 'QA gate': { job_id: 'j', scenario_id: 'sword_vs_bow', seed: 5, winner: 'bow', decision: 'ko', duration: 40 }, 'Job ref': { job_id: 'j', reused: true } };
-  const up = run(C.RUN_SUMMARY, { json: { statusCode: 200, body: { status: 'uploaded', video_id: 'dQw4w9WgXcQ', visibility: 'private', url: 'https://www.youtube.com/shorts/dQw4w9WgXcQ', thumbnail: 'failed', uploaded_at: '2026-10-11T12:40:00.000Z' } }, nodes: base })[0].json;
+  const summary = (final, nodes = base) => run(C.RUN_SUMMARY, { nodes: Object.assign({ 'Final upload record': { statusCode: 200, body: final } }, nodes) })[0].json;
+  const up = summary({ status: 'uploaded', video_id: 'dQw4w9WgXcQ', visibility: 'private', url: 'https://www.youtube.com/shorts/dQw4w9WgXcQ', thumbnail: 'failed', uploaded_at: '2026-10-11T12:40:00.000Z' });
   for (const [k, v] of Object.entries({ run_key: 'pbs-2026-10-11-2100', status: 'success', job_id: 'j', job_reused: true, seed: 5, upload_status: 'uploaded', youtube_video_id: 'dQw4w9WgXcQ', visibility: 'private', thumbnail: 'failed', execution_id: '4711', groq_plan: null })) assert.deepEqual(up.record[k], v, k);
   assert.match(up.message, /Upload: uploaded · private · https:\/\/www.youtube.com\/shorts\/dQw4w9WgXcQ/);
   assert.match(up.message, /— 2026-10-11 21:00 IST/, 'the message names the slot');
-  const earlier = run(C.RUN_SUMMARY, { json: { statusCode: 200, body: { status: 'uploaded', video_id: 'dQw4w9WgXcQ', visibility: 'private', url: 'u', uploaded_at: '2026-10-11T08:00:00.000Z' } }, nodes: base })[0].json;
+  const earlier = summary({ status: 'uploaded', video_id: 'dQw4w9WgXcQ', visibility: 'private', url: 'u', uploaded_at: '2026-10-11T08:00:00.000Z' });
   assert.match(earlier.message, /already uploaded earlier \(not uploaded again\)/);
-  const sk = run(C.RUN_SUMMARY, { json: { statusCode: 200, body: { status: 'skipped' } }, nodes: Object.assign({ 'Check plan': { groq_model: 'm', groq_attempts: 1, groq_plan: { a: 1 } } }, base, { 'Job ref': { job_id: 'j', reused: false } }) })[0].json;
+  const sk = summary({ status: 'skipped' }, Object.assign({ 'Check plan': { groq_model: 'm', groq_attempts: 1, groq_plan: { a: 1 } } }, base, { 'Job ref': { job_id: 'j', reused: false } }));
   assert.equal(sk.record.upload_status, 'skipped'); assert.equal(sk.record.youtube_video_id, null); assert.deepEqual(sk.record.groq_plan, { a: 1 });
   assert.match(sk.message, /skipped \(YOUTUBE_UPLOAD_ENABLED is false\)/);
-  assert.throws(() => run(C.RUN_SUMMARY, { json: { statusCode: 200, body: { status: 'uploading' } }, nodes: base }), /Unexpected final upload state/);
+  assert.throws(() => summary({ status: 'uploading' }), /Unexpected final upload state/);
+});
+
+test('instagram: the outcome node never throws, and the run summary reports every outcome', () => {
+  const out = (json) => run(C.INSTAGRAM_OUTCOME, { json })[0].json.instagram;
+  assert.deepEqual(out({ statusCode: 200, body: { status: 'uploaded', media_id: '17900000000000001', permalink: 'https://www.instagram.com/reel/abc/' } }), { status: 'uploaded', media_id: '17900000000000001', permalink: 'https://www.instagram.com/reel/abc/', error: null, container_id: null });
+  assert.equal(out({ statusCode: 200, body: { status: 'not_attempted', reason: 'INSTAGRAM_UPLOAD_ENABLED is false' } }).error, 'INSTAGRAM_UPLOAD_ENABLED is false');
+  for (const bad of [{ error: { message: 'ECONNREFUSED' } }, { statusCode: 500, body: { error: 'x' } }, { statusCode: 200, body: 'garbage' }, {}, null]) assert.equal(out(bad).status, 'error');
+  const base = { 'Run context': CTX, 'QA gate': { job_id: 'j', scenario_id: 'sword_vs_bow', seed: 5, winner: 'bow', decision: 'ko', duration: 40 }, 'Job ref': { job_id: 'j', reused: true }, 'Final upload record': { statusCode: 200, body: { status: 'uploaded', video_id: 'dQw4w9WgXcQ', visibility: 'public', url: 'u', uploaded_at: '2026-10-11T12:40:00.000Z' } } };
+  const msg = (ig) => run(C.RUN_SUMMARY, { nodes: Object.assign({ 'Instagram outcome': { instagram: ig } }, base) })[0].json;
+  const ok = msg({ status: 'uploaded', media_id: '17900000000000001', permalink: 'https://www.instagram.com/reel/abc/' });
+  assert.match(ok.message, /Instagram: posted · https:\/\/www.instagram.com\/reel\/abc\//);
+  assert.deepEqual([ok.record.instagram_status, ok.record.instagram_media_id], ['uploaded', '17900000000000001']);
+  assert.match(msg({ status: 'failed', error: 'Invalid token' }).message, /⚠️ Instagram FAILED: Invalid token \(YouTube unaffected/);
+  assert.match(msg({ status: 'uncertain', error: 'timed out' }).message, /⚠️ INSTAGRAM UNCERTAIN: timed out/);
+  assert.match(msg({ status: 'not_attempted', error: 'INSTAGRAM_UPLOAD_ENABLED is false' }).message, /Instagram: not posted \(INSTAGRAM_UPLOAD_ENABLED is false\)/);
+  assert.match(msg({ status: 'error', error: 'engine call failed: ECONNREFUSED' }).message, /⚠️ Instagram step: error - engine call failed/);
+  assert.equal(msg({ status: 'failed', error: 'x' }).record.status, 'success', 'an Instagram problem never fails the run');
+});
+
+test('production workflow: Instagram runs after the YouTube outcome is final, cannot fail the run, and cannot reach YouTube', () => {
+  const E = edges(prod);
+  assert.deepEqual(E['Final upload record'], [{ to: 'Post to Instagram', out: 0 }]);
+  assert.deepEqual(E['Post to Instagram'], [{ to: 'Instagram outcome', out: 0 }]);
+  assert.deepEqual(E['Instagram outcome'], [{ to: 'Run summary', out: 0 }]);
+  for (const n of ['Post to Instagram', 'Instagram outcome']) assert.equal(byName(prod, n).onError, 'continueRegularOutput', n);
+  const ig = byName(prod, 'Post to Instagram');
+  assert.match(ig.parameters.url, /\/instagram\/publish$/);
+  assert.equal(ig.credentials.httpHeaderAuth.name, 'Physics Engine API');
+  assert.ok(ig.parameters.options.timeout >= 300000 && ig.parameters.options.timeout <= 600000);
+  for (const yt of ['YouTube upload', 'Mark uploading', 'Record uploaded']) assert.equal(reachable(prod, 'Post to Instagram').has(yt), false, `Instagram cannot lead back to ${yt}`);
+  // every path from a trigger to Instagram passes the final YouTube record
+  for (const t of ['Manual trigger', 'Daily 21:00 + 23:00 IST']) for (const p of paths(prod, t, 'Post to Instagram')) assert.ok(p.includes('QA gate') && p.includes('Final upload record'));
+  assert.doesNotMatch(JSON.stringify(prod), /graph\.facebook\.com|rupload|INSTAGRAM_ACCESS_TOKEN/, 'no Instagram endpoint or token in the workflow');
 });
 
 // ================================================================= failure workflow

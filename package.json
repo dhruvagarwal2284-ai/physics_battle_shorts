@@ -15,7 +15,9 @@
     "validate": "node scripts/engine-cli.js validate",
     "n8n:build": "node scripts/build-n8n-workflows.js",
     "n8n:setup": "node scripts/n8n-setup.js",
-    "n8n:status": "node scripts/n8n-setup.js --status"
+    "n8n:status": "node scripts/n8n-setup.js --status",
+    "instagram:connect": "node scripts/instagram-cli.js connect",
+    "instagram:check": "node scripts/instagram-cli.js check"
   },
   "license": "UNLICENSED",
   "type": "commonjs",

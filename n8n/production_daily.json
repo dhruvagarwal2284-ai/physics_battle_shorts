@@ -1100,16 +1100,65 @@
       }
     },
     {
+      "id": "pbs-post-to-instagram",
+      "name": "Post to Instagram",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        10560,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 600000
+        },
+        "method": "POST",
+        "url": "={{ $('Run context').first().json.engine_url }}/jobs/{{ $('Job ref').first().json.job_id }}/instagram/publish",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ run_key: $('Run context').first().json.run_key }) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "pbsEngineApiKey01",
+          "name": "Physics Engine API"
+        }
+      }
+    },
+    {
+      "id": "pbs-instagram-outcome",
+      "name": "Instagram outcome",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        10780,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// The engine posts the Reel (POST /jobs/:id/instagram/publish) and always answers 200 with\n// the outcome. Nothing here may throw: YouTube is already done, so an Instagram problem is\n// reported (record + Telegram), never turned into a failed run.\nconst r = $json || {};\nlet ig;\nif (r.error || r.statusCode !== 200 || !r.body || typeof r.body.status !== 'string') {\n  ig = { status: 'error', error: 'engine call failed: ' + String(r.error ? (r.error.message || JSON.stringify(r.error)) : ('HTTP ' + r.statusCode + ' ' + JSON.stringify(r.body))).slice(0, 300) };\n} else {\n  ig = r.body;\n}\nreturn [{ json: { instagram: {\n  status: ig.status, media_id: ig.media_id || null, permalink: ig.permalink || null,\n  error: ig.error || ig.reason || null, container_id: ig.container_id || null,\n} } }];"
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
       "id": "pbs-run-summary",
       "name": "Run summary",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        10560,
+        11000,
         300
       ],
       "parameters": {
-        "jsCode": "const ctx = $('Run context').first().json;\nconst job = $('QA gate').first().json;\nconst ref = $('Job ref').first().json;\nconst r = $json;\nif (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not read the final upload record of ' + job.job_id);\nconst u = r.body || {};\nlet planner = {};\ntry { planner = $('Check plan').first().json; } catch (e) { planner = {}; }   // not executed when the job was reused\nlet note;\nif (u.status === 'uploaded') note = (u.uploaded_at && u.uploaded_at >= ctx.started_at) ? 'uploaded' : 'already uploaded earlier (not uploaded again)';\nelse if (u.status === 'skipped') note = 'skipped (YOUTUBE_UPLOAD_ENABLED is false)';\nelse throw new Error('[' + ctx.run_key + '] Unexpected final upload state \"' + u.status + '\" for ' + job.job_id);\nconst record = {\n  run_key: ctx.run_key, status: 'success', stage: 'done', job_id: job.job_id, job_reused: ref.reused,\n  scenario_id: job.scenario_id, seed: job.seed, winner: job.winner,\n  upload_status: u.status, youtube_video_id: u.video_id || null, visibility: u.visibility || null, thumbnail: u.thumbnail || null,\n  execution_id: ctx.execution_id, workflow: $workflow.name, recorded_via: 'n8n',\n  groq_model: planner.groq_model || null, groq_attempts: planner.groq_attempts == null ? null : planner.groq_attempts, groq_plan: planner.groq_plan || null,\n};\nconst lines = [\n  '✅ Physics Battle Short — ' + ctx.run_date_ist + (ctx.run_slot_ist ? ' ' + ctx.run_slot_ist + ' IST' : ''),\n  job.job_id + ' (' + (ref.reused ? 'existing job reused' : 'new battle') + ') · seed ' + job.seed,\n  'Result: ' + (job.winner ? job.winner + ' wins' : 'draw') + ' (' + job.decision + ', ' + job.duration + ' s) · QA passed',\n  'Upload: ' + note + (u.video_id ? ' · ' + u.visibility + ' · ' + u.url : ''),\n];\nif (u.video_id) lines.push('Thumbnail: ' + (u.thumbnail || 'not set') + (u.thumbnail === 'failed' && u.thumbnail_error ? ' (' + String(u.thumbnail_error).slice(0, 120) + ')' : ''));\nlines.push('n8n execution ' + ctx.execution_id);\nreturn [{ json: { record, message: lines.join('\\n') } }];"
+        "jsCode": "const ctx = $('Run context').first().json;\nconst job = $('QA gate').first().json;\nconst ref = $('Job ref').first().json;\nconst r = $('Final upload record').first().json;\nif (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not read the final upload record of ' + job.job_id);\nconst u = r.body || {};\nlet ig = { status: 'not_attempted', error: 'Instagram step did not run' };\ntry { ig = $('Instagram outcome').first().json.instagram; } catch (e) { /* keep default */ }\nlet planner = {};\ntry { planner = $('Check plan').first().json; } catch (e) { planner = {}; }   // not executed when the job was reused\nlet note;\nif (u.status === 'uploaded') note = (u.uploaded_at && u.uploaded_at >= ctx.started_at) ? 'uploaded' : 'already uploaded earlier (not uploaded again)';\nelse if (u.status === 'skipped') note = 'skipped (YOUTUBE_UPLOAD_ENABLED is false)';\nelse throw new Error('[' + ctx.run_key + '] Unexpected final upload state \"' + u.status + '\" for ' + job.job_id);\nconst record = {\n  run_key: ctx.run_key, status: 'success', stage: 'done', job_id: job.job_id, job_reused: ref.reused,\n  scenario_id: job.scenario_id, seed: job.seed, winner: job.winner,\n  upload_status: u.status, youtube_video_id: u.video_id || null, visibility: u.visibility || null, thumbnail: u.thumbnail || null,\n  instagram_status: ig.status, instagram_media_id: ig.media_id || null, instagram_error: ig.error || null,\n  execution_id: ctx.execution_id, workflow: $workflow.name, recorded_via: 'n8n',\n  groq_model: planner.groq_model || null, groq_attempts: planner.groq_attempts == null ? null : planner.groq_attempts, groq_plan: planner.groq_plan || null,\n};\nconst IG = {\n  uploaded: () => 'Instagram: posted' + (ig.permalink ? ' · ' + ig.permalink : ''),\n  already_uploaded: () => 'Instagram: already posted earlier' + (ig.permalink ? ' · ' + ig.permalink : ''),\n  not_attempted: () => 'Instagram: not posted (' + (ig.error || 'off') + ')',\n  failed: () => '⚠️ Instagram FAILED: ' + ig.error + ' (YouTube unaffected; a rerun of this slot tries again, max 3)',\n  uncertain: () => '⚠️ INSTAGRAM UNCERTAIN: ' + ig.error,\n};\nconst lines = [\n  '✅ Physics Battle Short — ' + ctx.run_date_ist + (ctx.run_slot_ist ? ' ' + ctx.run_slot_ist + ' IST' : ''),\n  job.job_id + ' (' + (ref.reused ? 'existing job reused' : 'new battle') + ') · seed ' + job.seed,\n  'Result: ' + (job.winner ? job.winner + ' wins' : 'draw') + ' (' + job.decision + ', ' + job.duration + ' s) · QA passed',\n  'Upload: ' + note + (u.video_id ? ' · ' + u.visibility + ' · ' + u.url : ''),\n];\nif (u.video_id) lines.push('Thumbnail: ' + (u.thumbnail || 'not set') + (u.thumbnail === 'failed' && u.thumbnail_error ? ' (' + String(u.thumbnail_error).slice(0, 120) + ')' : ''));\nlines.push((IG[ig.status] || (() => '⚠️ Instagram step: ' + ig.status + (ig.error ? ' - ' + ig.error : '')))());\nlines.push('n8n execution ' + ctx.execution_id);\nreturn [{ json: { record, message: lines.join('\\n') } }];"
       }
     },
     {
@@ -1118,7 +1167,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        10780,
+        11220,
         300
       ],
       "onError": "continueRegularOutput",
@@ -1153,7 +1202,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        11000,
+        11440,
         300
       ],
       "parameters": {
@@ -1166,7 +1215,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        11220,
+        11660,
         300
       ],
       "parameters": {
@@ -1200,7 +1249,7 @@
       "type": "n8n-nodes-base.telegram",
       "typeVersion": 1.2,
       "position": [
-        11440,
+        11880,
         300
       ],
       "credentials": {
@@ -1781,6 +1830,28 @@
       ]
     },
     "Final upload record": {
+      "main": [
+        [
+          {
+            "node": "Post to Instagram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Post to Instagram": {
+      "main": [
+        [
+          {
+            "node": "Instagram outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Instagram outcome": {
       "main": [
         [
           {

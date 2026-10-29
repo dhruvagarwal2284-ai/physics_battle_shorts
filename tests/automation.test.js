@@ -246,6 +246,67 @@ test('API /automation/config: token required; switches and Telegram target come 
   }, { youtubeUploadEnabled: true, youtubeVisibility: 'unlisted', telegramChatId: '123456789', groqKey: FAKE_GROQ_KEY });
 });
 
+test('API Instagram: token required, only after the YouTube upload, never leaks the token, and is off by default', async () => {
+  const IG_TOKEN = 'EAAserver_SECRET_ig_token_42';
+  const calls = [];
+  let publishOk = true;
+  const fetchImpl = async (url, init) => {
+    calls.push(url);
+    const reply = (status, body) => ({ ok: status < 400, status, text: async () => JSON.stringify(body) });
+    if (/\/media_publish$/.test(url)) return publishOk ? reply(200, { id: '17900000000000002' }) : reply(400, { error: { message: `bad ${IG_TOKEN}`, code: 100 } });
+    if (/\/media$/.test(url)) return reply(200, { id: '17999000000000001' });
+    if (/rupload/.test(url)) return reply(200, { success: true });
+    if (/status_code/.test(url)) return reply(200, { status_code: 'FINISHED' });
+    if (/permalink/.test(url)) return reply(200, { permalink: 'https://www.instagram.com/reel/AbCdEf/' });
+    if (/content_publishing_limit/.test(url)) return reply(200, { data: [] });
+    return reply(200, { id: '17841400000000001', username: 'battle.sims', media_count: 0 });
+  };
+  const igCfg = { instagramUploadEnabled: true, instagramUserId: '17841400000000001', instagramAccessToken: IG_TOKEN, instagramGraphVersion: 'v24.0', instagramGraphBase: 'https://graph.test', instagramUploadBase: 'https://rupload.test', instagramTestOpts: { fetchImpl, pollMs: 0, sleep: async () => {} } };
+  let job, job2;
+  await withServer(async ({ call }) => {
+    const cfgR = await call('GET', '/automation/config');
+    assert.equal(cfgR.body.instagram_upload_enabled, true); assert.equal(cfgR.raw.includes(IG_TOKEN), false);
+    assert.equal((await call('POST', `/jobs/${job.job_id}/instagram/publish`, {}, null)).status, 401);
+    assert.equal((await call('POST', `/jobs/${job.job_id}/instagram`, { status: 'uploading' })).status, 409, 'state route refuses before YouTube');
+    let r = await call('POST', `/jobs/${job.job_id}/instagram/publish`, { run_key: 'pbs-2026-10-30-2100' });
+    assert.equal(r.status, 200); assert.equal(r.body.status, 'not_attempted'); assert.match(r.body.reason, /YouTube upload is none/);
+    assert.equal(calls.length, 0);
+    await call('POST', `/jobs/${job.job_id}/upload`, { status: 'uploading', visibility: 'private' });
+    await call('POST', `/jobs/${job.job_id}/upload`, { status: 'uploaded', video_id: 'AbC_dEf-123', visibility: 'private' });
+    r = await call('POST', `/jobs/${job.job_id}/instagram/publish`, { run_key: 'pbs-2026-10-30-2100' });
+    assert.deepEqual([r.status, r.body.status, r.body.media_id, r.body.permalink], [200, 'uploaded', '17900000000000002', 'https://www.instagram.com/reel/AbCdEf/']);
+    const n = calls.length;
+    r = await call('POST', `/jobs/${job.job_id}/instagram/publish`, {});
+    assert.equal(r.body.status, 'already_uploaded'); assert.equal(calls.length, n, 'never posts twice');
+    const g = await call('GET', `/result/${job.job_id}`);
+    assert.equal(g.body.instagram.status, 'uploaded'); assert.equal(g.raw.includes(IG_TOKEN), false);
+    const chk = await call('GET', '/instagram/check');
+    assert.equal(chk.body.ok, true); assert.equal(chk.body.username, 'battle.sims'); assert.equal(chk.raw.includes(IG_TOKEN), false);
+    // a refusal is reported (200 + failed), token scrubbed
+    await call('POST', `/jobs/${job2.job_id}/upload`, { status: 'uploading', visibility: 'private' });
+    await call('POST', `/jobs/${job2.job_id}/upload`, { status: 'uploaded', video_id: 'AbC_dEf-124', visibility: 'private' });
+    publishOk = false;
+    r = await call('POST', `/jobs/${job2.job_id}/instagram/publish`, {});
+    assert.equal(r.status, 200); assert.equal(r.body.status, 'failed'); assert.equal(r.raw.includes(IG_TOKEN), false);
+  }, igCfg, (outputDir) => {
+    job = fakeCompleteJob(outputDir);
+    job2 = fakeCompleteJob(outputDir, { seed: 4243 });
+    for (const j of [job, job2]) {
+      fs.writeFileSync(path.join(j.dir, 'video.mp4'), Buffer.alloc(1024, 1));
+      fs.writeFileSync(path.join(j.dir, 'metadata.json'), JSON.stringify({ title: 'Sword ⚔️ VS 🏹 Bow', instagram: { caption: 'Sword ⚔️ VS 🏹 Bow', thumb_offset_ms: 0 } }));
+    }
+  });
+  // default: off
+  await withServer(async ({ call }) => {
+    assert.equal((await call('GET', '/automation/config')).body.instagram_upload_enabled, false);
+  });
+  const env = Object.assign({}, process.env, { PBS_ENV_FILE: path.join(os.tmpdir(), 'no-such-env-file') });
+  delete env.INSTAGRAM_UPLOAD_ENABLED; delete env.INSTAGRAM_USER_ID; delete env.INSTAGRAM_ACCESS_TOKEN;
+  const c = spawnSync(process.execPath, ['-e', "const c=require('./service/config').config();console.log(JSON.stringify([c.instagramUploadEnabled,c.instagramUserId,c.instagramGraphVersion]))"], { cwd: ROOT, env, encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(c.stdout), [false, '', 'v24.0']);
+  assert.match(fs.readFileSync(path.join(ROOT, '.env.example'), 'utf8'), /^INSTAGRAM_UPLOAD_ENABLED=false$/m);
+});
+
 test('config: YOUTUBE_UPLOAD_ENABLED defaults to false and YOUTUBE_VISIBILITY to private', () => {
   const env = Object.assign({}, process.env, { PBS_ENV_FILE: path.join(os.tmpdir(), 'no-such-env-file'), YOUTUBE_UPLOAD_ENABLED: '', YOUTUBE_VISIBILITY: '' });
   delete env.YOUTUBE_UPLOAD_ENABLED; delete env.YOUTUBE_VISIBILITY;

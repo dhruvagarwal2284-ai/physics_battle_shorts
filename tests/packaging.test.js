@@ -121,3 +121,23 @@ test('published history: series number and used titles come from uploaded jobs o
   assert.deepEqual(h.map((x) => x.title), ['Sword ⚔️ VS 🏹 Bow', 'Hammer 🔨 VS 🏹 Bow']);
   assert.deepEqual(publishedHistory(path.join(out, 'missing')), []);
 });
+
+test('Instagram caption: title line + pick a side, honest note, 4 hashtags, no spoilers, same for any result', () => {
+  const s = setup({ scenario_id: 'hammer_vs_bow', seed: 11, arena: 'center_block', abilities: { fighter_a: ['whirlwind'], fighter_b: ['arcane_volley'] } });
+  const pkg = pkgFor(s);
+  const c = pkg.instagram_caption;
+  assert.ok(c.startsWith(pkg.title + '\n'), 'first line is the title (Instagram shows ~125 chars)');
+  assert.ok(c.split('\n')[0].length <= 125);
+  assert.match(c, /Pick your side before the countdown ends/);
+  assert.match(c, /computer simulation: simple game AI/);
+  assert.match(c, /Team Hammer or Team Bow\? Comment your pick/);
+  assert.doesNotMatch(c, /real physics|unscripted|nothing scripted|physics battle|physics-based|\[object/i);
+  assert.deepEqual(c.match(/#\w+/g), ['#hammervsbow', '#whowouldwin', '#simulation', '#weaponbattle']);
+  assert.ok(c.length <= 2200);
+  assert.deepEqual(packagingProblems(pkg, pkg.facts, { winner: 'Bow' }), []);
+  assert.ok(packagingProblems(Object.assign({}, pkg, { instagram_caption: c + ' real physics' }), pkg.facts, { winner: 'Bow' }).length > 0);
+  const m = buildMetadata({ plan: s.plan, spec: s.spec, result: { winner: 'Bow' }, jobId: 'j', createdAt: 't', events: [], startPower: s.startPower, abilityName, arenaName, thumbTime: 1.25 });
+  assert.deepEqual(m.instagram, { caption: c, thumb_offset_ms: 1250, share_to_feed: true });
+  const other = buildMetadata({ plan: s.plan, spec: s.spec, result: { winner: 'Hammer' }, jobId: 'j', createdAt: 't', events: [], startPower: s.startPower, abilityName, arenaName, thumbTime: 1.25 });
+  assert.equal(other.instagram.caption, m.instagram.caption, 'the result never changes the caption');
+});

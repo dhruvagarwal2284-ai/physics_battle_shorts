@@ -62,13 +62,14 @@ async function main() {
   });
   if (r.divergence) log(`WARNING ${r.divergence}`);
 
-  // Thumbnail: the frame right after the biggest hit, from the finished video.
+  // Thumbnail (and Instagram cover): the pre-fight countdown frame, from the finished video.
   const thumb = path.join(jobDir, 'thumbnail.png');
   let thumbOk = false;
+  const thumbT = thumbnailTime(r.summary, r.battle.state.events, render.fps);
   if (fs.existsSync(r.ok ? video : (r.invalidFile || ''))) {
     const ff = require('../video/ffmpeg');
     const { spawnSync } = require('child_process');
-    const t = thumbnailTime(r.summary, r.battle.state.events, render.fps);
+    const t = thumbT;
     const s = spawnSync(ff.findFfmpeg(), ['-hide_banner', '-loglevel', 'error', '-y', '-ss', t.toFixed(3), '-i', r.ok ? video : r.invalidFile, '-frames:v', '1', '-update', '1', thumb], { encoding: 'utf8' });
     thumbOk = s.status === 0 && fs.existsSync(thumb);
     if (!thumbOk) log(`thumbnail failed: ${s.stderr}`);
@@ -91,7 +92,7 @@ async function main() {
   const published = publishedHistory(path.resolve(jobDir, '..', '..'));
   const metadata = buildMetadata({
     plan, spec, result, jobId: job.job_id, createdAt: job.created_at, events,
-    startPower,
+    startPower, thumbTime: thumbT,
     round: 1 + published.filter((p) => p.scenario_id === plan.scenario_id && p.job_id !== job.job_id).length,
     publishedTitles: published.filter((p) => p.job_id !== job.job_id).map((p) => p.title).filter(Boolean),
     abilityName: (id) => { const a = registry.getAbility(id); return (a && a.display_name) || id; },

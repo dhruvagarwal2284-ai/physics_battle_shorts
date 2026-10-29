@@ -111,6 +111,77 @@ function updateUpload(dir, jobId, body) {
   return { ok: true, status: 200, body: next };
 }
 
+// ---------------------------------------------------------------- Instagram Reels
+// <job dir>/instagram.json follows the same rules as upload.json (uploaded is final, an
+// unreported attempt is uncertain and blocks until reconciled, max 3 attempts), with the
+// Instagram media id instead of a YouTube video id. The container id of the current attempt
+// is recorded as soon as Instagram returns it, so an uncertain attempt can be checked.
+const IG_MEDIA_RE = /^\d{5,30}$/;
+
+function readInstagram(dir, jobId) {
+  const f = path.join(dir, 'instagram.json');
+  if (!fs.existsSync(f)) return { job_id: jobId, status: 'none', attempts: 0, media_id: null };
+  try {
+    return JSON.parse(fs.readFileSync(f, 'utf8'));
+  } catch (e) {
+    return { job_id: jobId, status: 'unreadable', attempts: null, media_id: null, error: `instagram.json could not be parsed: ${e.message}` };
+  }
+}
+
+/**
+ * body: { status?, media_id?, permalink?, container_id?, error?, run_key?, resume_interrupted?, reconciled? }
+ * A body with only container_id records the container of the running attempt.
+ */
+function updateInstagram(dir, jobId, body) {
+  const cur = readInstagram(dir, jobId);
+  const now = new Date().toISOString();
+  const b = body || {};
+  const save = (next) => { writeJsonAtomic(path.join(dir, 'instagram.json'), next); return { ok: true, status: 200, body: next }; };
+  if (cur.status === 'unreadable') return { ok: false, status: 409, body: { error: `${cur.error}; check the Instagram account, then fix or remove the file by hand`, instagram: cur } };
+  if (b.container_id != null && !IG_MEDIA_RE.test(String(b.container_id))) return { ok: false, status: 422, body: { error: 'container_id is not an Instagram id' } };
+  if (b.status === undefined && b.container_id != null) {
+    if (cur.status !== 'uploading') return { ok: false, status: 409, body: { error: 'a container can only be recorded while an attempt is running', instagram: cur } };
+    return save(Object.assign({}, cur, { container_id: String(b.container_id), updated_at: now }));
+  }
+  if (!STATUSES.includes(b.status)) return { ok: false, status: 422, body: { error: `status must be one of ${STATUSES.join(', ')}` } };
+  if (b.media_id != null && !IG_MEDIA_RE.test(String(b.media_id))) return { ok: false, status: 422, body: { error: 'media_id is not an Instagram media id' } };
+  if (b.permalink != null && !/^https:\/\/(www\.)?instagram\.com\/[\w/.-]{1,200}$/.test(String(b.permalink))) return { ok: false, status: 422, body: { error: 'permalink must be an instagram.com URL' } };
+  if (b.run_key != null && !RUN_KEY_RE.test(String(b.run_key))) return { ok: false, status: 422, body: { error: 'run_key must be a short identifier' } };
+  if (cur.status === 'uploaded') {
+    if (b.status === 'uploaded' && String(b.media_id) === String(cur.media_id)) return { ok: true, status: 200, body: cur };
+    return { ok: false, status: 409, body: { error: `already posted to Instagram as ${cur.media_id}; refusing to change it`, instagram: cur } };
+  }
+  if (cur.status === 'uploading' && b.status === 'skipped') {
+    return { ok: false, status: 409, body: { error: `a previous Instagram attempt (${cur.attempt_started_at}) did not report back; reconcile it before skipping`, interrupted: true, instagram: cur } };
+  }
+  const next = Object.assign({}, cur, { updated_at: now });
+  if (b.run_key != null) next.run_key = short(b.run_key, 64);
+  if (b.status === 'uploading') {
+    if (cur.status === 'uploading' && b.resume_interrupted !== true) {
+      return { ok: false, status: 409, body: { error: `a previous Instagram attempt (${cur.attempt_started_at}) did not report back; check the account for this Reel before retrying`, interrupted: true, instagram: cur } };
+    }
+    if ((cur.attempts || 0) >= MAX_UPLOAD_ATTEMPTS) return { ok: false, status: 409, body: { error: `Instagram attempts exhausted (${cur.attempts}/${MAX_UPLOAD_ATTEMPTS})`, instagram: cur } };
+    next.attempts = (cur.attempts || 0) + 1;
+    next.attempt_started_at = now;
+    next.container_id = null;
+    next.error = null;
+  }
+  if (b.status === 'uploaded') {
+    if (!b.media_id) return { ok: false, status: 422, body: { error: 'media_id is required for status uploaded' } };
+    next.media_id = String(b.media_id);
+    next.permalink = b.permalink ? String(b.permalink) : null;
+    next.uploaded_at = now;
+    next.error = null;
+    if (b.reconciled) next.reconciled = true;
+  }
+  if (b.status === 'failed' || b.status === 'skipped') {
+    next.error = short(b.error, 500);
+    if (b.status === 'failed' && b.reconciled) next.reconciled = true;
+  }
+  next.status = b.status;
+  return save(next);
+}
+
 /** Normalise and validate one run record. Returns {ok, status, body}. */
 function normaliseRun(rec, engineVersion) {
   const r = rec || {};
@@ -130,6 +201,8 @@ function normaliseRun(rec, engineVersion) {
       winner: short(r.winner, 20),
       upload_status: short(r.upload_status, 20), youtube_video_id: short(r.youtube_video_id, 20), visibility: short(r.visibility, 10),
       thumbnail: short(r.thumbnail, 20), uncertain_upload: r.uncertain_upload === true,
+      instagram_status: short(r.instagram_status, 20), instagram_media_id: r.instagram_media_id != null && IG_MEDIA_RE.test(String(r.instagram_media_id)) ? String(r.instagram_media_id) : null,
+      instagram_error: short(r.instagram_error, 300),
       job_dir: null, engine_version: engineVersion, execution_id: short(r.execution_id, 40), execution_url: short(r.execution_url, 300),
       workflow: short(r.workflow, 120), recorded_via: short(r.recorded_via, 40),
       groq_model: short(r.groq_model, 80), groq_attempts: Number.isInteger(r.groq_attempts) ? r.groq_attempts : null, groq_plan: plan,
@@ -182,4 +255,4 @@ function ingestPendingRuns(outputDir, pendingDir, jobDirFor, engineVersion, log 
   return count;
 }
 
-module.exports = { MAX_UPLOAD_ATTEMPTS, VISIBILITIES, readUpload, updateUpload, appendRun, readRuns, normaliseRun, ingestPendingRuns };
+module.exports = { MAX_UPLOAD_ATTEMPTS, VISIBILITIES, readUpload, updateUpload, readInstagram, updateInstagram, appendRun, readRuns, normaliseRun, ingestPendingRuns };

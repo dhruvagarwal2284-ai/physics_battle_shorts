@@ -84,7 +84,20 @@ function buildPackaging(o) {
     hashtags.join(' '),
   ].join('\n');
   const tags = [...new Set([`${f.a} vs ${f.b}`, `${f.b} vs ${f.a}`, 'who would win', 'weapon battle', 'battle simulation', f.a, f.b, 'shorts'])];
-  return { title, description, tags, hashtags, facts: f };
+  // Instagram has no title field: the first caption line plays that role (~125 chars show
+  // before "more"). Same rules: pre-fight facts only, honest "how it's made", 4 hashtags.
+  const instagramCaption = [
+    title,
+    `Who wins? Pick your side before the countdown ends 👇`,
+    '',
+    `${loadout(f.A, f.kitA)} · ${loadout(f.B, f.kitB)}${f.powerA && f.powerB ? ` · starting damage ${f.A} ~${f.powerA}, ${f.B} ~${f.powerB}` : ''}`,
+    'A computer simulation: simple game AI decides when each weapon jumps, aims, shoots or uses its ability (with random variation), and a 2D physics engine handles gravity, bounces and collisions. Nobody picks the winner in advance.',
+    '',
+    `Team ${f.A} or Team ${f.B}? Comment your pick.`,
+    '',
+    [`#${f.a}vs${f.b}`, '#whowouldwin', '#simulation', '#weaponbattle'].join(' '),
+  ].join('\n');
+  return { title, description, tags, hashtags, instagram_caption: instagramCaption, facts: f };
 }
 
 /**
@@ -94,10 +107,11 @@ function buildPackaging(o) {
 function packagingProblems(pkg, facts, outcome = {}) {
   const p = [];
   const title = pkg.title;
-  const text = `${title}\n${pkg.description}\n${(pkg.tags || []).join(',')}`;
+  const text = `${title}\n${pkg.description}\n${(pkg.tags || []).join(',')}\n${pkg.instagram_caption || ''}`;
   if (OUTCOME_WORDS.test(title)) p.push('title describes how the fight goes or ends');
   if (OVERCLAIMS.test(text)) p.push('claims more than the engine does (real physics / unscripted)');
   if (title.length > TITLE_MAX) p.push(`title over ${TITLE_MAX} chars`);
+  if (pkg.instagram_caption != null && pkg.instagram_caption.length > 2200) p.push('Instagram caption over 2200 chars');
   const allowed = new Set([facts.round].filter((v) => v != null).map(String));
   for (const n of title.match(/\d+/g) || []) if (!allowed.has(n)) p.push(`title number ${n} is not the series number`);
   if (outcome.winner && new RegExp(`\\b${outcome.winner}\\s+(wins|won|beats|beat|defeats)\\b|\\bwinner\\s+is\\s+(the\\s+)?${outcome.winner}\\b`, 'i').test(text)) p.push('reveals the winner');

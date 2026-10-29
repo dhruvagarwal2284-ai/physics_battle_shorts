@@ -41,6 +41,15 @@ function config() {
     youtubeVisibility: ['private', 'unlisted', 'public'].includes(String(env.YOUTUBE_VISIBILITY || '').trim().toLowerCase()) ? String(env.YOUTUBE_VISIBILITY).trim().toLowerCase() : 'private',
     // Telegram target for the production workflow's success message (the bot token lives in n8n).
     telegramChatId: String(env.TELEGRAM_CHAT_ID || '').trim(),
+    // Instagram Reels cross-post (after a successful YouTube upload). The engine posts the Reel
+    // itself (it has the video file); the long-lived access token lives only in .env and is
+    // never logged or returned. Base URLs are overridable only so tests can use a local mock.
+    instagramUploadEnabled: /^(1|true|yes)$/i.test(env.INSTAGRAM_UPLOAD_ENABLED || 'false'),
+    instagramUserId: /^\d{5,30}$/.test(String(env.INSTAGRAM_USER_ID || '').trim()) ? String(env.INSTAGRAM_USER_ID).trim() : '',
+    instagramAccessToken: String(env.INSTAGRAM_ACCESS_TOKEN || '').trim(),
+    instagramGraphVersion: /^v\d{2,3}\.\d$/.test(String(env.INSTAGRAM_GRAPH_VERSION || '').trim()) ? String(env.INSTAGRAM_GRAPH_VERSION).trim() : 'v24.0',
+    instagramGraphBase: String(env.INSTAGRAM_GRAPH_BASE || 'https://graph.facebook.com').trim().replace(/\/+$/, ''),
+    instagramUploadBase: String(env.INSTAGRAM_UPLOAD_BASE || 'https://rupload.facebook.com').trim().replace(/\/+$/, ''),
     // Where the n8n error workflow drops failure records when the engine is unreachable.
     // Must be inside n8n's allowed file folder (N8N_RESTRICT_FILE_ACCESS_TO, default ~/.n8n-files).
     pendingRunsDir: env.PBS_PENDING_RUNS_DIR && env.PBS_PENDING_RUNS_DIR.trim()

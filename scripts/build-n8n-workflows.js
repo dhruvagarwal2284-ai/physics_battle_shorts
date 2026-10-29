@@ -493,12 +493,29 @@ let err = null;
 if (!ok) err = String(r.error ? (r.error.message || r.error) : ('HTTP ' + r.statusCode + ': ' + JSON.stringify(r.body && r.body.error ? r.body.error.message || r.body.error : r.body))).slice(0, 300);
 return [{ json: { thumbnail: ok ? 'uploaded' : 'failed', thumbnail_error: err } }];`;
 
+P.INSTAGRAM_OUTCOME = `// The engine posts the Reel (POST /jobs/:id/instagram/publish) and always answers 200 with
+// the outcome. Nothing here may throw: YouTube is already done, so an Instagram problem is
+// reported (record + Telegram), never turned into a failed run.
+const r = $json || {};
+let ig;
+if (r.error || r.statusCode !== 200 || !r.body || typeof r.body.status !== 'string') {
+  ig = { status: 'error', error: 'engine call failed: ' + String(r.error ? (r.error.message || JSON.stringify(r.error)) : ('HTTP ' + r.statusCode + ' ' + JSON.stringify(r.body))).slice(0, 300) };
+} else {
+  ig = r.body;
+}
+return [{ json: { instagram: {
+  status: ig.status, media_id: ig.media_id || null, permalink: ig.permalink || null,
+  error: ig.error || ig.reason || null, container_id: ig.container_id || null,
+} } }];`;
+
 P.RUN_SUMMARY = `const ctx = $('Run context').first().json;
 const job = $('QA gate').first().json;
 const ref = $('Job ref').first().json;
-const r = $json;
+const r = $('Final upload record').first().json;
 if (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not read the final upload record of ' + job.job_id);
 const u = r.body || {};
+let ig = { status: 'not_attempted', error: 'Instagram step did not run' };
+try { ig = $('Instagram outcome').first().json.instagram; } catch (e) { /* keep default */ }
 let planner = {};
 try { planner = $('Check plan').first().json; } catch (e) { planner = {}; }   // not executed when the job was reused
 let note;
@@ -509,8 +526,16 @@ const record = {
   run_key: ctx.run_key, status: 'success', stage: 'done', job_id: job.job_id, job_reused: ref.reused,
   scenario_id: job.scenario_id, seed: job.seed, winner: job.winner,
   upload_status: u.status, youtube_video_id: u.video_id || null, visibility: u.visibility || null, thumbnail: u.thumbnail || null,
+  instagram_status: ig.status, instagram_media_id: ig.media_id || null, instagram_error: ig.error || null,
   execution_id: ctx.execution_id, workflow: $workflow.name, recorded_via: 'n8n',
   groq_model: planner.groq_model || null, groq_attempts: planner.groq_attempts == null ? null : planner.groq_attempts, groq_plan: planner.groq_plan || null,
+};
+const IG = {
+  uploaded: () => 'Instagram: posted' + (ig.permalink ? ' · ' + ig.permalink : ''),
+  already_uploaded: () => 'Instagram: already posted earlier' + (ig.permalink ? ' · ' + ig.permalink : ''),
+  not_attempted: () => 'Instagram: not posted (' + (ig.error || 'off') + ')',
+  failed: () => '⚠️ Instagram FAILED: ' + ig.error + ' (YouTube unaffected; a rerun of this slot tries again, max 3)',
+  uncertain: () => '⚠️ INSTAGRAM UNCERTAIN: ' + ig.error,
 };
 const lines = [
   '✅ Physics Battle Short — ' + ctx.run_date_ist + (ctx.run_slot_ist ? ' ' + ctx.run_slot_ist + ' IST' : ''),
@@ -519,6 +544,7 @@ const lines = [
   'Upload: ' + note + (u.video_id ? ' · ' + u.visibility + ' · ' + u.url : ''),
 ];
 if (u.video_id) lines.push('Thumbnail: ' + (u.thumbnail || 'not set') + (u.thumbnail === 'failed' && u.thumbnail_error ? ' (' + String(u.thumbnail_error).slice(0, 120) + ')' : ''));
+lines.push((IG[ig.status] || (() => '⚠️ Instagram step: ' + ig.status + (ig.error ? ' - ' + ig.error : '')))());
 lines.push('n8n execution ' + ctx.execution_id);
 return [{ json: { record, message: lines.join('\\n') } }];`;
 
@@ -674,6 +700,10 @@ function buildProductionWorkflow() {
   add(code('Stop: upload refused', P.STOP_UPLOAD_FAILED));
   add(code('Stop: upload uncertain', P.STOP_UPLOAD_UNCERTAIN));
   add(http('Final upload record', { url: E(`/jobs/${JOB}/upload`) }));
+  // Instagram Reel: the engine posts it (only if the YouTube upload is recorded as uploaded and
+  // INSTAGRAM_UPLOAD_ENABLED is on) and answers 200 with the outcome; never fails the run.
+  add(http('Post to Instagram', jsonPost(E(`/jobs/${JOB}/instagram/publish`), "={{ JSON.stringify({ run_key: $('Run context').first().json.run_key }) }}", 600000), { credentials: CRED_ENGINE }));
+  add(code('Instagram outcome', P.INSTAGRAM_OUTCOME));
   add(code('Run summary', P.RUN_SUMMARY));
   add(http('Record run', jsonPost(E('/runs'), '={{ JSON.stringify($json.record) }}'), { credentials: CRED_ENGINE }));
   add(code('Check run recorded', P.CHECK_RUN_RECORDED));
@@ -740,14 +770,16 @@ function buildProductionWorkflow() {
   link('Definite failure?', 'Record upload failed', 0);
   link('Definite failure?', 'Stop: upload uncertain', 1);
   link('Record upload failed', 'Stop: upload refused');
-  link('Final upload record', 'Run summary');
+  link('Final upload record', 'Post to Instagram');
+  link('Post to Instagram', 'Instagram outcome');
+  link('Instagram outcome', 'Run summary');
   link('Run summary', 'Record run');
   link('Record run', 'Check run recorded');
   link('Check run recorded', 'Telegram configured?');
   link('Telegram configured?', 'Telegram success', 0);
 
-  // Best-effort thumbnail nodes must not stop the run either.
-  for (const n of nodes) if (['Download thumbnail', 'Set thumbnail', 'Record thumbnail'].includes(n.name)) n.onError = 'continueRegularOutput';
+  // Best-effort thumbnail nodes must not stop the run either (nor may the Instagram step).
+  for (const n of nodes) if (['Download thumbnail', 'Set thumbnail', 'Record thumbnail', 'Post to Instagram', 'Instagram outcome'].includes(n.name)) n.onError = 'continueRegularOutput';
   return {
     id: PRODUCTION_ID, name: 'PBS production — Shorts ' + SLOT_LABEL + SUFFIX, nodes, connections, active: false,
     settings: { executionOrder: 'v1', saveManualExecutions: true, saveDataErrorExecution: 'all', saveDataSuccessExecution: 'all', saveExecutionProgress: true,

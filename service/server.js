@@ -22,6 +22,10 @@
 //   GET  /jobs?source=K           the job(s) a run already created (retries resume, never re-generate)
 //   GET  /jobs/:job_id/upload     upload record (none|uploading|uploaded|failed|skipped + video id)
 //   POST /jobs/:job_id/upload     (token) upload-state transition; an uploaded job can never be re-uploaded
+//   GET  /jobs/:job_id/instagram  Instagram Reel record (same states + media id, container id, permalink)
+//   POST /jobs/:job_id/instagram  (token) Reel-state transition; only after the YouTube upload is recorded
+//   POST /jobs/:job_id/instagram/publish  (token) post the Reel now (always 200 + outcome)
+//   GET  /instagram/check         (token) read-only token/account check (no post)
 //   POST /runs                    (token) append the run record to output/runs.jsonl (+ <job>/run.json)
 //   GET  /runs                    recent run records
 'use strict';
@@ -150,6 +154,7 @@ function createServer(opts = {}) {
       jobs: store.stats(),
       youtube_upload_enabled: cfg.youtubeUploadEnabled,
       youtube_visibility: cfg.youtubeVisibility,
+      instagram_upload_enabled: cfg.instagramUploadEnabled === true && !!cfg.instagramUserId && !!cfg.instagramAccessToken,
       time: new Date().toISOString(),
     };
   }
@@ -283,7 +288,47 @@ function createServer(opts = {}) {
       const files = Object.fromEntries(['video.mp4', 'thumbnail.png', 'metadata.json', 'result.json', 'qa.json', 'battle.json', 'events.json'].map((f) => {
         const fp = path.join(j.dir, f); return [f, fs.existsSync(fp) && fs.statSync(fp).size > 0];
       }));
-      return send(res, 200, { job_id: j.job_id, status: j.status, error: j.error || null, job_dir: rel(j.dir), files, result: read('result.json'), metadata: j.status === 'complete' ? read('metadata.json') : null, qa: read('qa.json'), battle: read('battle.json'), upload: uploads.readUpload(j.dir, j.job_id) });
+      return send(res, 200, { job_id: j.job_id, status: j.status, error: j.error || null, job_dir: rel(j.dir), files, result: read('result.json'), metadata: j.status === 'complete' ? read('metadata.json') : null, qa: read('qa.json'), battle: read('battle.json'), upload: uploads.readUpload(j.dir, j.job_id), instagram: uploads.readInstagram(j.dir, j.job_id) });
+    }
+
+    // ---- Instagram Reel state (same idempotency rules as YouTube; see service/uploads.js).
+    // A Reel attempt can only start once the job's YouTube upload is recorded as uploaded.
+    // POST /jobs/:id/instagram/publish posts the Reel (service/instagram.js) and always answers
+    // 200 with the outcome, so an Instagram problem can never fail the n8n run.
+    if (m === 'POST' && (mm = /^\/jobs\/([A-Za-z0-9_]+)\/instagram\/publish$/.exec(p))) {
+      const j = store.get(mm[1]);
+      if (!j) return send(res, 404, { error: `unknown job ${mm[1]}` });
+      const auth = authorized(req);
+      if (!auth.ok) return send(res, auth.status, { error: auth.error });
+      if (j.status !== 'complete') return send(res, 409, { error: `job is ${j.status}; only complete, QA-passed jobs can be posted` });
+      let body = {};
+      try { const t = await readBody(req); body = t ? JSON.parse(t) : {}; } catch (e) { return send(res, 400, { error: `invalid JSON: ${e.message}` }); }
+      const runKey = body && typeof body.run_key === 'string' && /^[\w.:#@-]{1,64}$/.test(body.run_key) ? body.run_key : null;
+      const out = await require('./instagram').publishReel(Object.assign({ jobDir: j.dir, jobId: j.job_id, cfg, runKey, log }, cfg.instagramTestOpts || {}));
+      log(`${j.job_id} instagram publish: ${out.status}${out.media_id ? ' ' + out.media_id : ''}${out.reason ? ' (' + out.reason + ')' : ''}${out.error ? ' - ' + out.error : ''}`);
+      return send(res, 200, Object.assign({ job_id: j.job_id }, out));
+    }
+    if (m === 'GET' && p === '/instagram/check') {
+      const auth = authorized(req);
+      if (!auth.ok) return send(res, auth.status, { error: auth.error });
+      const r = await require('./instagram').checkAccount(cfg, cfg.instagramTestOpts || {});
+      return send(res, 200, Object.assign({ enabled: cfg.instagramUploadEnabled === true }, r));
+    }
+    if ((mm = /^\/jobs\/([A-Za-z0-9_]+)\/instagram$/.exec(p)) && (m === 'GET' || m === 'POST')) {
+      const j = store.get(mm[1]);
+      if (!j) return send(res, 404, { error: `unknown job ${mm[1]}` });
+      if (m === 'GET') return send(res, 200, uploads.readInstagram(j.dir, j.job_id));
+      const auth = authorized(req);
+      if (!auth.ok) return send(res, auth.status, { error: auth.error });
+      if (j.status !== 'complete') return send(res, 409, { error: `job is ${j.status}; only complete, QA-passed jobs can be posted` });
+      let body;
+      try { body = JSON.parse(await readBody(req)); } catch (e) { return send(res, 400, { error: `invalid JSON: ${e.message}` }); }
+      if (body && body.status === 'uploading' && uploads.readUpload(j.dir, j.job_id).status !== 'uploaded') {
+        return send(res, 409, { error: 'the YouTube upload of this job is not recorded as uploaded; Instagram only follows a successful YouTube upload' });
+      }
+      const r = uploads.updateInstagram(j.dir, j.job_id, body);
+      if (r.ok) log(`${j.job_id} instagram: ${r.body.status}${r.body.media_id ? ' ' + r.body.media_id : ''}${body && body.container_id ? ' container ' + body.container_id : ''}`);
+      return send(res, r.status, r.body);
     }
 
     // ---- upload state (idempotency for the YouTube step; rules in service/uploads.js)
@@ -337,6 +382,9 @@ function createServer(opts = {}) {
         youtube_visibility: cfg.youtubeVisibility,
         telegram_configured: !!cfg.telegramChatId,
         telegram_chat_id: cfg.telegramChatId || null,
+        // Instagram is ON only when the switch is on AND the account id + token are set.
+        instagram_upload_enabled: cfg.instagramUploadEnabled === true && !!cfg.instagramUserId && !!cfg.instagramAccessToken,
+        instagram_configured: !!cfg.instagramUserId && !!cfg.instagramAccessToken,
         groq_configured: !!cfg.groqKey,
         groq_model: cfg.groqModel || 'openai/gpt-oss-20b',
       });

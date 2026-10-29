@@ -64,6 +64,11 @@ Daily automation (n8n; details in docs/SERVICE.md §5 and §8):
 
 Uploads stay off until `.env` has `YOUTUBE_UPLOAD_ENABLED=true` (default `false`, visibility default `private`).
 
+Instagram Reels cross-post (after each successful YouTube upload; off by default; setup in docs/INSTAGRAM_SETUP.md):
+
+    npm run instagram:connect # one-time: saves a non-expiring Page token + IG account id into .env (prints no secrets)
+    npm run instagram:check   # read-only: token valid? which account? publishing quota
+
 None of the CLI commands need Groq, n8n, a network or any API key.
 
 `generate` exits 0 only if the MP4 passes ffprobe validation:

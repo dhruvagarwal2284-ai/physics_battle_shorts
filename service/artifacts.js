@@ -68,18 +68,19 @@ function thumbnailTime(summary, events, fps) {
  * and tags come from service/packaging.js: pre-fight facts only, never anything about how
  * the battle goes or ends. Without it, the registry template.
  */
-function buildMetadata({ plan, spec, result, jobId, createdAt, events, startPower, round, publishedTitles, abilityName, arenaName }) {
+function buildMetadata({ plan, spec, result, jobId, createdAt, events, startPower, round, publishedTitles, abilityName, arenaName, thumbTime }) {
   const m = spec.metadata || {};
   let title = m.title || spec.name;
   let description = `${m.description || `${spec.name} battle simulation.`}\n\nSeed ${plan.seed} · arena: ${plan.arena}`;
   let tags = m.tags || [];
+  let instagramCaption = `${title}\nWho wins? Pick your side before the countdown ends 👇`;
   let packaging = null;
   if (Array.isArray(events)) {
     const { buildPackaging, packagingProblems } = require('./packaging');
     const pkg = buildPackaging({ plan, spec, startPower, round, publishedTitles, abilityName, arenaName });
     const problems = packagingProblems(pkg, pkg.facts, { winner: result.winner });
     packaging = { hashtags: pkg.hashtags, facts: pkg.facts, problems };
-    if (!problems.length) ({ title, description, tags } = pkg);
+    if (!problems.length) ({ title, description, tags, instagram_caption: instagramCaption } = pkg);
   }
   return {
     job_id: jobId,
@@ -89,6 +90,8 @@ function buildMetadata({ plan, spec, result, jobId, createdAt, events, startPowe
     category_id: '24', // Entertainment (it is a game-style battle, not a science video)
     privacy_status: 'private', // uploads always start private; publishing is a manual decision
     made_for_kids: false,
+    // Instagram Reel: caption + the cover frame (same pre-fight countdown frame as the thumbnail).
+    instagram: { caption: instagramCaption, thumb_offset_ms: thumbTime != null ? Math.round(thumbTime * 1000) : 0, share_to_feed: true },
     planner_title: plan.title || null, // optional suggestion from the planner; not used automatically
     packaging, // pre-fight facts behind the text + gate result (operator only)
     reproduce: { scenario_id: plan.scenario_id, seed: plan.seed, arena: plan.arena, duration: plan.duration, parameters: plan.parameters, abilities: plan.abilities },
