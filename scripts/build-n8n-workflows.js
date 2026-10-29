@@ -406,6 +406,7 @@ return [{ json: {
   job_id: b.job_id, job_dir: b.job_dir, seed: b.result.seed, scenario_id: b.result.scenario_id, arena: b.result.arena,
   winner: b.result.winner || null, decision: b.result.decision || null, duration: b.result.duration,
   title: b.metadata.title, description: b.metadata.description || '', tags: Array.isArray(b.metadata.tags) ? b.metadata.tags : [],
+  category_id: /^\\d{1,3}$/.test(String(b.metadata.category_id)) ? String(b.metadata.category_id) : '24',
   qa_checks: b.qa.checks.length,
 } }];`;
 
@@ -645,7 +646,7 @@ function buildProductionWorkflow() {
     parameters: {
       resource: 'video', operation: 'upload',
       title: "={{ $('QA gate').first().json.title }}",
-      regionCode: 'US', categoryId: '28', binaryProperty: 'data',
+      regionCode: 'US', categoryId: "={{ $('QA gate').first().json.category_id }}", binaryProperty: 'data', // category from metadata.json (24 = Entertainment)
       options: {
         description: "={{ $('QA gate').first().json.description }}",
         tags: "={{ $('QA gate').first().json.tags.join(',') }}",

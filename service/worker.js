@@ -82,7 +82,21 @@ async function main() {
   writeJson('result.json', result);
   writeJson('qa.json', qa);
   writeJson('events.json', events);
-  const metadata = buildMetadata({ plan, spec, result, jobId: job.job_id, createdAt: job.created_at });
+  // Packaging inputs, all known before the fight: the starting "DMG ~X" of each fighter
+  // (a fresh, unstepped battle), and how often this matchup was already published.
+  const { createBattle } = require('../engine/battle');
+  const fresh = createBattle({ Matter: require('matter-js'), scenario, defs, objects: require('../engine/objects'), layout: require('../engine/layout').LAYOUT, seed: plan.seed, fps: render.fps });
+  const startPower = Object.fromEntries(fresh.state.combatants.map((c) => [c.name, c.currentPower]));
+  const { publishedHistory } = require('./packaging');
+  const published = publishedHistory(path.resolve(jobDir, '..', '..'));
+  const metadata = buildMetadata({
+    plan, spec, result, jobId: job.job_id, createdAt: job.created_at, events,
+    startPower,
+    round: 1 + published.filter((p) => p.scenario_id === plan.scenario_id && p.job_id !== job.job_id).length,
+    publishedTitles: published.filter((p) => p.job_id !== job.job_id).map((p) => p.title).filter(Boolean),
+    abilityName: (id) => { const a = registry.getAbility(id); return (a && a.display_name) || id; },
+    arenaName: (id) => { const a = registry.load().arenas[id]; return (a && a.name) || id; },
+  });
   writeJson('metadata.json', metadata);
 
   const secs = ((Date.now() - t0) / 1000).toFixed(1);

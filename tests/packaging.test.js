@@ -1,0 +1,123 @@
+'use strict';
+// Per-Short packaging. Two rules, both tested here:
+//  1. no spoilers: nothing about how the battle goes or ends (a different result must give
+//     byte-identical packaging), thumbnail is a pre-fight frame;
+//  2. no overclaiming: never "real physics" / "physics battle" / "unscripted"; the
+//     description says the fighters are moved by game AI and a physics engine.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const Matter = require('matter-js');
+const { createBattle, runHeadless } = require('../engine/battle');
+const objects = require('../engine/objects');
+const { LAYOUT } = require('../engine/layout');
+const registry = require('../service/registry');
+const { validatePlan } = require('../service/validate');
+const { buildMetadata, thumbnailTime } = require('../service/artifacts');
+const { buildTitle, buildPackaging, packagingProblems, publishedHistory, preFightFacts, TITLE_MAX } = require('../service/packaging');
+
+const abilityName = (id) => (registry.getAbility(id) || {}).display_name || id;
+const arenaName = (id) => (registry.load().arenas[id] || {}).name || id;
+
+function setup(plan) {
+  const v = validatePlan(Object.assign({ duration: 55 }, plan));
+  assert.ok(v.ok, JSON.stringify(v.errors));
+  const { scenario, defs, spec } = registry.resolve(v.plan);
+  const fresh = createBattle({ Matter, scenario, defs, objects, layout: LAYOUT, seed: v.plan.seed, fps: 60 });
+  const startPower = Object.fromEntries(fresh.state.combatants.map((c) => [c.name, c.currentPower]));
+  return { plan: v.plan, spec, scenario, defs, startPower };
+}
+const pkgFor = (s, extra = {}) => buildPackaging(Object.assign({ plan: s.plan, spec: s.spec, startPower: s.startPower, abilityName, arenaName }, extra));
+const meta = (s, result, extra = {}) => buildMetadata(Object.assign({ plan: s.plan, spec: s.spec, result, jobId: 'j', createdAt: 'x', events: [], startPower: s.startPower, abilityName, arenaName }, extra));
+
+test('packaging: genre-native title "Name 🗡️ VS 🏹 Name", passes the gate, for every matchup and arena', () => {
+  for (const id of Object.keys(registry.load().scenarios)) {
+    for (const [i, arena] of ['center_block', 'open', 'twin_ledges', 'steep_ramps'].entries()) {
+      const s = setup({ scenario_id: id, seed: 10 + i, arena });
+      const sm = runHeadless({ Matter, scenario: s.scenario, defs: s.defs, objects, layout: LAYOUT, seed: s.plan.seed, fps: 60 }).summary();
+      const pkg = pkgFor(s);
+      const [A, B] = s.spec.fighters.map((x) => x[0].toUpperCase() + x.slice(1));
+      assert.match(pkg.title, new RegExp(`^${A} \\S+ VS \\S+ ${B}$`), pkg.title);
+      assert.deepEqual(packagingProblems(pkg, pkg.facts, { winner: sm.winner }), [], `${id}/${arena}: ${pkg.title}`);
+      assert.doesNotMatch(`${pkg.title}\n${pkg.description}\n${pkg.tags.join(',')}`, /real physics|physics battle|physics-based|unscripted|no script|nothing scripted/i);
+    }
+  }
+});
+
+test('packaging: a different result never changes the packaging (no spoilers by construction)', () => {
+  const s = setup({ scenario_id: 'hammer_vs_bow', seed: 11, arena: 'center_block', abilities: { fighter_a: ['whirlwind'], fighter_b: ['arcane_volley'] } });
+  const m1 = meta(s, { winner: 'hammer', decision: 'ko' }, { round: 2 });
+  const m2 = meta(s, { winner: 'bow', decision: 'time' }, { round: 2, events: [{ type: 'HIT', amount: 99, hpLeft: 1 }] });
+  assert.deepEqual([m1.title, m1.description, m1.tags], [m2.title, m2.description, m2.tags]);
+  assert.equal(m1.category_id, '24', 'Entertainment, not Science & Technology');
+});
+
+test('packaging: ability loadout names the fighters; repeats on the channel get the arena, then the series number', () => {
+  const f = preFightFacts({ plan: { scenario_id: 'hammer_vs_bow', seed: 1, arena: 'twin_ledges', abilities: { fighter_a: ['whirlwind'], fighter_b: ['arcane_volley'] } }, spec: { fighters: ['hammer', 'bow'] }, abilityName, arenaName, round: 4 });
+  assert.equal(buildTitle(f), 'Whirlwind Hammer 🔨 VS 🏹 Arcane Volley Bow');
+  const bare = preFightFacts({ plan: { scenario_id: 'sword_vs_bow', seed: 1, arena: 'twin_ledges', abilities: {} }, spec: { fighters: ['sword', 'bow'] }, abilityName, arenaName, round: 4 });
+  assert.equal(buildTitle(bare), 'Sword ⚔️ VS 🏹 Bow');
+  assert.equal(buildTitle(bare, ['Sword ⚔️ VS 🏹 Bow']), 'Sword ⚔️ VS 🏹 Bow | Twin ledges');
+  assert.equal(buildTitle(bare, ['Sword ⚔️ VS 🏹 Bow', 'Sword ⚔️ VS 🏹 Bow | Twin ledges']), 'Sword ⚔️ VS 🏹 Bow #4');
+  const two = preFightFacts({ plan: { scenario_id: 'sword_vs_bow', seed: 1, arena: 'open', abilities: { fighter_a: ['flame_slash', 'lunge'], fighter_b: [] } }, spec: { fighters: ['sword', 'bow'] }, abilityName, arenaName });
+  assert.equal(buildTitle(two), 'Sword ⚔️ VS 🏹 Bow', 'two abilities on one side: keep the plain matchup');
+  for (const t of [buildTitle(f), buildTitle(bare, ['Sword ⚔️ VS 🏹 Bow', 'Sword ⚔️ VS 🏹 Bow | Twin ledges'])]) assert.ok(t.length <= TITLE_MAX);
+});
+
+test('packaging: description = side-picking hook first, then pre-fight facts and an honest "how it\'s made"', () => {
+  const s = setup({ scenario_id: 'hammer_vs_bow', seed: 11, arena: 'center_block', abilities: { fighter_a: ['whirlwind'], fighter_b: ['arcane_volley'] } });
+  const pkg = pkgFor(s);
+  const lines = pkg.description.split('\n');
+  assert.equal(lines[0], 'Who wins, Hammer 🔨 or Bow 🏹? Pick your side before the countdown ends.');
+  assert.ok(lines[0].length <= 125);
+  assert.match(pkg.description, /Arena: Center block · Hammer: Whirlwind · Bow: Arcane Volley/);
+  assert.match(pkg.description, new RegExp(`Starting damage per hit: Hammer ~${Math.round(s.startPower.hammer)}, Bow ~${Math.round(s.startPower.bow)}\\.`));
+  assert.match(pkg.description, /Simple game AI decides when each weapon jumps, aims, shoots or uses its ability, with random variation\. A 2D physics engine \(Matter\.js\) moves everything from there/);
+  assert.match(pkg.description, /Nobody picks the winner in advance/);
+  assert.match(pkg.description, /Team Hammer or Team Bow\? Comment your pick/);
+  assert.deepEqual(pkg.hashtags, ['#hammervsbow', '#whowouldwin', '#simulation', '#shorts']);
+  assert.ok(pkg.tags.join(',').length <= 500);
+});
+
+test('packaging gate: catches spoilers, overclaims, stray numbers and winner reveals', () => {
+  const facts = { round: 3 };
+  const ok = { title: 'Sword ⚔️ VS 🏹 Bow #3', description: 'Pick your side', tags: [] };
+  assert.deepEqual(packagingProblems(ok, facts, { winner: 'bow' }), []);
+  for (const bad of ['Sword vs Bow: decided by 4 HP', 'Sword vs Bow: a comeback from 53 HP down', 'Sword vs Bow: the lead flips 5 times', 'Bow wins again', 'Sword ⚔️ VS 🏹 Bow INSANE ENDING']) {
+    assert.ok(packagingProblems({ ...ok, title: bad }, facts, { winner: 'bow' }).length > 0, bad);
+  }
+  for (const bad of ['Real physics, nothing scripted.', 'A physics battle', 'Totally unscripted']) {
+    assert.ok(packagingProblems({ ...ok, description: bad }, facts).some((p) => /claims more/.test(p)), bad);
+  }
+  assert.ok(packagingProblems({ ...ok, title: 'Sword ⚔️ VS 🏹 Bow #7' }, facts).some((p) => /number 7/.test(p)));
+  assert.ok(packagingProblems({ ...ok, description: 'and the bow wins' }, facts, { winner: 'bow' }).includes('reveals the winner'));
+});
+
+test('thumbnail is a pre-fight frame (countdown), never a mid-fight frame that shows who is ahead', () => {
+  const s = setup({ scenario_id: 'sword_vs_bow', seed: 31, arena: 'center_block' });
+  const b = runHeadless({ Matter, scenario: s.scenario, defs: s.defs, objects, layout: LAYOUT, seed: 31, fps: 60 });
+  const t = thumbnailTime(b.summary(), b.state.events, 60);
+  const fight = b.state.events.find((e) => e.type === 'FIGHT');
+  assert.ok(fight && t < fight.t, `thumbnail at ${t}s is before FIGHT! at ${fight && fight.t}s`);
+  assert.ok(!b.state.events.some((e) => (e.type === 'HIT' || e.type === 'CRITICAL_HIT') && e.t <= t));
+});
+
+test('published history: series number and used titles come from uploaded jobs only', () => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'pbs-pub-'));
+  const job = (day, id, sc, status, at, title) => {
+    const d = path.join(out, day, id); fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(d, 'battle.json'), JSON.stringify({ plan: { scenario_id: sc } }));
+    if (status) fs.writeFileSync(path.join(d, 'upload.json'), JSON.stringify({ status, uploaded_at: at }));
+    fs.writeFileSync(path.join(d, 'metadata.json'), JSON.stringify({ title }));
+  };
+  job('2026-10-24', 'battle_a', 'sword_vs_bow', 'uploaded', '2026-10-24T13:00:00Z', 'Sword ⚔️ VS 🏹 Bow');
+  job('2026-10-27', 'battle_b', 'hammer_vs_bow', 'uploaded', '2026-10-27T13:00:00Z', 'Hammer 🔨 VS 🏹 Bow');
+  job('2026-10-28', 'battle_c', 'sword_vs_bow', 'skipped', null, 'Sword ⚔️ VS 🏹 Bow | Open');
+  job('2026-10-29', 'battle_d', 'sword_vs_bow', null, null, null);
+  const h = publishedHistory(out);
+  assert.deepEqual(h.map((x) => x.job_id), ['battle_a', 'battle_b']);
+  assert.deepEqual(h.map((x) => x.title), ['Sword ⚔️ VS 🏹 Bow', 'Hammer 🔨 VS 🏹 Bow']);
+  assert.deepEqual(publishedHistory(path.join(out, 'missing')), []);
+});

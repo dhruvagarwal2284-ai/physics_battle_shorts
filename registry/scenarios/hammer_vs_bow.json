@@ -95,12 +95,14 @@
     "max_video_duration": 65
   },
   "metadata": {
-    "title": "Hammer vs Bow 🔨 | Physics Battle",
-    "description": "A physics-based Hammer vs Bow battle.\nThe actual result is determined by the simulation.",
+    "title": "Hammer 🔨 VS 🏹 Bow",
+    "description": "Hammer vs Bow battle simulation. Nobody picks the winner in advance; the same seed always replays the same fight.",
     "tags": [
-      "physics",
-      "simulation",
-      "physics battle",
+      "hammer vs bow",
+      "bow vs hammer",
+      "who would win",
+      "weapon battle",
+      "battle simulation",
       "hammer",
       "bow",
       "shorts"

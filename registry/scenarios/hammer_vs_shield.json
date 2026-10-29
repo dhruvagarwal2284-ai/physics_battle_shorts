@@ -77,12 +77,14 @@
     "max_video_duration": 65
   },
   "metadata": {
-    "title": "Hammer vs Shield 🔨 | Physics Battle",
-    "description": "A physics-based Hammer vs Shield battle.\nThe actual result is determined by the simulation.",
+    "title": "Hammer 🔨 VS 🛡️ Shield",
+    "description": "Hammer vs Shield battle simulation. Nobody picks the winner in advance; the same seed always replays the same fight.",
     "tags": [
-      "physics",
-      "simulation",
-      "physics battle",
+      "hammer vs shield",
+      "shield vs hammer",
+      "who would win",
+      "weapon battle",
+      "battle simulation",
       "hammer",
       "shield",
       "shorts"

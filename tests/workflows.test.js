@@ -107,6 +107,7 @@ test('production workflow: the video id is recorded right after the upload, befo
   assert.equal(yt.onError, 'continueErrorOutput');
   assert.equal(yt.disabled, undefined, 'no disabled node that would silently pass items through');
   assert.equal(yt.parameters.options.privacyStatus, "={{ $('Check config').first().json.youtube_visibility }}");
+  assert.equal(yt.parameters.categoryId, "={{ $('QA gate').first().json.category_id }}", 'category comes from metadata.json, not a constant');
 });
 
 test('production workflow: notifications and thumbnails are best-effort and can never fail the run', () => {
@@ -224,6 +225,8 @@ test('QA gate: only a complete, QA-passed job with every deliverable continues',
   const files = Object.fromEntries(['video.mp4', 'thumbnail.png', 'metadata.json', 'result.json', 'qa.json', 'battle.json', 'events.json'].map((f) => [f, true]));
   const good = { job_id: 'j', status: 'complete', files, qa: { passed: true, checks: [1, 2] }, result: { seed: 5, winner: 'bow', decision: 'ko', duration: 40 }, metadata: { title: 'T', tags: ['a'] } };
   assert.equal(run(C.QA_GATE, { json: { statusCode: 200, body: good }, nodes })[0].json.title, 'T');
+  assert.equal(run(C.QA_GATE, { json: { statusCode: 200, body: good }, nodes })[0].json.category_id, '24', 'missing/invalid category falls back to Entertainment');
+  assert.equal(run(C.QA_GATE, { json: { statusCode: 200, body: Object.assign({}, good, { metadata: Object.assign({}, good.metadata, { category_id: '20' }) }) }, nodes })[0].json.category_id, '20');
   assert.throws(() => run(C.QA_GATE, { json: { statusCode: 200, body: Object.assign({}, good, { status: 'failed', error: 'QA failed', qa: { passed: false, failed: ['fps'] } }) }, nodes }), /did not complete .*QA: fps/);
   assert.throws(() => run(C.QA_GATE, { json: { statusCode: 200, body: Object.assign({}, good, { qa: { passed: false, failed: ['x'] } }) }, nodes }), /QA did not pass/);
   assert.throws(() => run(C.QA_GATE, { json: { statusCode: 200, body: Object.assign({}, good, { files: Object.assign({}, files, { 'thumbnail.png': false }) }) }, nodes }), /Missing deliverables .*thumbnail.png/);

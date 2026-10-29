@@ -77,12 +77,14 @@
     "max_video_duration": 65
   },
   "metadata": {
-    "title": "Sword vs Shield ⚔️ | Physics Battle",
-    "description": "A physics-based Sword vs Shield battle.\nThe actual result is determined by the simulation.",
+    "title": "Sword ⚔️ VS 🛡️ Shield",
+    "description": "Sword vs Shield battle simulation. Nobody picks the winner in advance; the same seed always replays the same fight.",
     "tags": [
-      "physics",
-      "simulation",
-      "physics battle",
+      "sword vs shield",
+      "shield vs sword",
+      "who would win",
+      "weapon battle",
+      "battle simulation",
       "sword",
       "shield",
       "shorts"

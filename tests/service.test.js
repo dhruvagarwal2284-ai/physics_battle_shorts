@@ -41,8 +41,10 @@ test('registry lists the scenarios (every matchup of 4 fighters but bow vs bow),
       const r = registry.resolve(v.plan);
       assert.deepEqual([r.scenario.left, r.scenario.right], spec.fighters);
     }
-    // the default title names the matchup and never the winner
-    assert.match(spec.metadata.title, new RegExp(`^${spec.name}\\b`));
+    // the default title is the genre-native "Name 🗡️ VS 🏹 Name": the matchup, no claims
+    const [fa, fb] = spec.fighters.map((x) => x[0].toUpperCase() + x.slice(1));
+    assert.match(spec.metadata.title, new RegExp(`^${fa} \\S+ VS \\S+ ${fb}$`));
+    assert.doesNotMatch(JSON.stringify(spec.metadata), /physics/i, 'no physics claim in public text');
   }
 });
 

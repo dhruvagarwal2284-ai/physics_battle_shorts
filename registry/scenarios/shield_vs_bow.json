@@ -95,12 +95,14 @@
     "max_video_duration": 65
   },
   "metadata": {
-    "title": "Shield vs Bow 🛡️ | Physics Battle",
-    "description": "A physics-based Shield vs Bow battle.\nThe actual result is determined by the simulation.",
+    "title": "Shield 🛡️ VS 🏹 Bow",
+    "description": "Shield vs Bow battle simulation. Nobody picks the winner in advance; the same seed always replays the same fight.",
     "tags": [
-      "physics",
-      "simulation",
-      "physics battle",
+      "shield vs bow",
+      "bow vs shield",
+      "who would win",
+      "weapon battle",
+      "battle simulation",
       "shield",
       "bow",
       "shorts"

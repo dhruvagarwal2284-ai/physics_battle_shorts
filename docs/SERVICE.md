@@ -312,8 +312,9 @@ replaces it.
       YYYY-MM-DD/<job_id>/
         battle.json                    the validated plan + render settings (exact reproduction)
         video.mp4                      only if QA passed (else rejected_video.mp4)
-        thumbnail.png                  frame just after the biggest hit
-        metadata.json                  title, description, tags, privacy "private"
+        thumbnail.png                  countdown frame before the fight (no spoiler)
+        metadata.json                  title, description, tags, privacy "private"; packaging {angle, alternatives,
+                                       facts, problems} = why this title (service/packaging.js, see below)
         result.json                    winner, HP, hits, damage, largest hit, crits, projectiles, seed (from the simulation);
                                        with abilities: ability_loadout, abilities {fighter: {assigned, used, hits, misses}}, ability_stats
         qa.json                        every QA check with details
@@ -327,6 +328,34 @@ replaces it.
 
 Reproduce any video: `node main.js generate --plan output/<date>/<job_id>/battle.json`
 (or POST the same plan).
+
+### Per-Short packaging (title, description, hashtags, thumbnail, category)
+
+Two rules (`service/packaging.js`, gate `packagingProblems`, tests `tests/packaging.test.js`):
+
+1. **No spoilers.** Nothing about how a battle goes or ends: no winner, final HP, "close",
+   "comeback", hit or arrow counts. Only what is visible before FIGHT! (matchup, loadout,
+   starting `DMG ~X`, arena) and the channel's series number. A test proves a different
+   result gives byte-identical packaging. The thumbnail is the countdown frame.
+2. **No overclaiming.** The fighters are launched by simple game AI (hops, aiming, evasion,
+   abilities, seeded randomness), and a 2D physics engine (Matter.js) handles gravity,
+   bounces and collisions. So the text never says "real physics", "physics battle" or
+   "unscripted"; the description explains how it is made instead.
+
+Title = the genre-native format `Sword ⚔️ VS 🏹 Bow`. In the latest 120 Shorts of the two
+biggest channels in this exact format (Earclacks, Medieval Spheres) ~100% of titles are
+plain "Name emoji VS emoji Name" (median 47K / 36K views), while the hype/question-title
+channel in the niche has a 12K median. It is the search phrase, it reads instantly as this
+kind of video, and it claims nothing. Variety stays honest: one ability per side becomes
+part of the name (`Whirlwind Hammer 🔨 VS 🏹 Arcane Volley Bow`); a title already used on
+the channel gets ` | <Arena>`, then ` #<series number>`.
+
+Description: "Who wins, Hammer 🔨 or Bow 🏹? Pick your side before the countdown ends." →
+arena + loadout → starting damage per hit → "How it's made" (game AI + Matter.js, damage
+from impact strength, grows over the fight, nobody picks the winner, same seed = same
+fight) → "Team Hammer or Team Bow? Comment your pick…" → seed →
+`#<a>vs<b> #whowouldwin #simulation #shorts`. Category: 24 Entertainment (from
+`metadata.json`; the n8n YouTube node reads it from the QA gate).
 
 ## 7. QA gate
 

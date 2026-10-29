@@ -53,29 +53,44 @@ function buildResult({ plan, summary, events, jobId, effective }) {
   return out;
 }
 
-/** Best frame for a thumbnail: just after the biggest hit (damage number visible), else mid-fight. */
+/**
+ * Thumbnail frame: BEFORE the fight (countdown "1", both fighters at full HP with their
+ * loadout shown). A mid-fight frame would show HP and damage, i.e. who is ahead: a spoiler.
+ */
 function thumbnailTime(summary, events, fps) {
-  const hits = events.filter((e) => DMG.has(e.type));
-  if (hits.length) {
-    const big = hits.reduce((a, b) => (b.amount > a.amount ? b : a));
-    return Math.min(big.t + 0.2, (summary.frames - 1) / fps);
-  }
-  return summary.frames / fps / 2;
+  const counts = events.filter((e) => e.type === 'COUNTDOWN' && !e.final);
+  const t = counts.length ? counts[counts.length - 1].t + 0.35 : 0.5;
+  return Math.min(t, (summary.frames - 1) / fps);
 }
 
-function buildMetadata({ plan, spec, result, jobId, createdAt }) {
+/**
+ * Upload metadata. With the event log (every real job) the title, description, hashtags
+ * and tags come from service/packaging.js: pre-fight facts only, never anything about how
+ * the battle goes or ends. Without it, the registry template.
+ */
+function buildMetadata({ plan, spec, result, jobId, createdAt, events, startPower, round, publishedTitles, abilityName, arenaName }) {
   const m = spec.metadata || {};
-  const title = m.title || `${spec.name} | Physics Battle`;
-  const description = `${m.description || `A physics-based ${spec.name} battle.`}\n\nSimulation seed: ${plan.seed} · arena: ${plan.arena}`;
+  let title = m.title || spec.name;
+  let description = `${m.description || `${spec.name} battle simulation.`}\n\nSeed ${plan.seed} · arena: ${plan.arena}`;
+  let tags = m.tags || [];
+  let packaging = null;
+  if (Array.isArray(events)) {
+    const { buildPackaging, packagingProblems } = require('./packaging');
+    const pkg = buildPackaging({ plan, spec, startPower, round, publishedTitles, abilityName, arenaName });
+    const problems = packagingProblems(pkg, pkg.facts, { winner: result.winner });
+    packaging = { hashtags: pkg.hashtags, facts: pkg.facts, problems };
+    if (!problems.length) ({ title, description, tags } = pkg);
+  }
   return {
     job_id: jobId,
     title,
     description,
-    tags: m.tags || [],
-    category_id: '28', // Science & Technology
+    tags,
+    category_id: '24', // Entertainment (it is a game-style battle, not a science video)
     privacy_status: 'private', // uploads always start private; publishing is a manual decision
     made_for_kids: false,
     planner_title: plan.title || null, // optional suggestion from the planner; not used automatically
+    packaging, // pre-fight facts behind the text + gate result (operator only)
     reproduce: { scenario_id: plan.scenario_id, seed: plan.seed, arena: plan.arena, duration: plan.duration, parameters: plan.parameters, abilities: plan.abilities },
     created_at: createdAt,
     result_summary_private: { winner: result.winner, decision: result.decision }, // for the operator; not part of the public text

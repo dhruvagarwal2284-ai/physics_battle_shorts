@@ -95,12 +95,14 @@
     "max_video_duration": 65
   },
   "metadata": {
-    "title": "Sword vs Bow ⚔️ | Physics Battle",
-    "description": "A physics-based Sword vs Bow battle.\nThe actual result is determined by the simulation.",
+    "title": "Sword ⚔️ VS 🏹 Bow",
+    "description": "Sword vs Bow battle simulation. Nobody picks the winner in advance; the same seed always replays the same fight.",
     "tags": [
-      "physics",
-      "simulation",
-      "physics battle",
+      "sword vs bow",
+      "bow vs sword",
+      "who would win",
+      "weapon battle",
+      "battle simulation",
       "sword",
       "bow",
       "shorts"

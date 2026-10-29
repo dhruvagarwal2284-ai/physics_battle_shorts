@@ -77,12 +77,14 @@
     "max_video_duration": 65
   },
   "metadata": {
-    "title": "Sword vs Hammer ⚔️ | Physics Battle",
-    "description": "A physics-based Sword vs Hammer battle.\nThe actual result is determined by the simulation.",
+    "title": "Sword ⚔️ VS 🔨 Hammer",
+    "description": "Sword vs Hammer battle simulation. Nobody picks the winner in advance; the same seed always replays the same fight.",
     "tags": [
-      "physics",
-      "simulation",
-      "physics battle",
+      "sword vs hammer",
+      "hammer vs sword",
+      "who would win",
+      "weapon battle",
+      "battle simulation",
       "sword",
       "hammer",
       "shorts"
