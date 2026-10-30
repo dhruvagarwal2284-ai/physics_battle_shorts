@@ -23,9 +23,13 @@ const withAb = (left, right, base = scenario) => Object.assign(clone(base), { ab
 const mk = (sc, seed) => createBattle({ Matter, scenario: sc, defs, objects, layout: LAYOUT, seed, fps: 60 });
 const run = (sc, seed) => runHeadless({ Matter, scenario: sc, defs, objects, layout: LAYOUT, seed, fps: 60 });
 const FULL = [['flame_slash', 'lunge'], ['arcane_volley', 'piercing_arrow']];
+// The shipped scenarios open cold (no countdown); the countdown feature stays available
+// (cold_open: false) and is tested on that variant.
+const withCd = (sc) => Object.assign(clone(sc), { timing: Object.assign({}, sc.timing, { cold_open: false }) });
+const cdScenario = withCd(scenario);
 
 test('countdown: 3 / 2 / 1 / FIGHT! events before the fighters are released, total pre-roll short', () => {
-  const b = run(withAb(...FULL), 7);
+  const b = run(withAb(FULL[0], FULL[1], cdScenario), 7);
   const cd = b.state.events.filter((e) => e.type === 'COUNTDOWN');
   assert.deepEqual(cd.map((e) => e.label), ['3', '2', '1', 'FIGHT!']);
   const fight = b.state.events.find((e) => e.type === 'FIGHT');
@@ -37,20 +41,63 @@ test('countdown: 3 / 2 / 1 / FIGHT! events before the fighters are released, tot
   assert.equal(b.state.events.filter((e) => e.frame < fight.frame && e.type !== 'COUNTDOWN').length, 0);
 });
 
+test('cold open (shipped default): fighters launch on frame 1, no countdown, same battle as without one (with and without abilities)', () => {
+  const off = clone(cdScenario); off.timing.countdown = false;
+  for (const [cold, ref] of [[scenario, off], [withAb(...FULL), withAb(FULL[0], FULL[1], off)]]) {
+    assert.equal(cold.timing.cold_open, true);
+    for (const seed of [2, 9, 31]) {
+      const a = run(ref, seed), b = run(cold, seed), d = b.state.countdown.preFrames;
+      assert.equal(d, -(Math.round(cold.timing.intro * 60) - 1));
+      const fight = b.state.events.find((e) => e.type === 'FIGHT');
+      assert.equal(fight.frame, 1, 'launched on frame 1');
+      assert.equal(b.state.events.filter((e) => e.type === 'COUNTDOWN').length, 0);
+      const norm = (ev, k) => ev.map((e) => Object.assign({}, e, { frame: e.frame - k, t: (e.frame - k) / 60, atFrame: e.atFrame != null ? e.atFrame - k : undefined }));
+      assert.deepEqual(norm(b.state.events, d), norm(a.state.events, 0), `seed ${seed}: same events, shifted`);
+      assert.deepEqual(b.summary().combatants, a.summary().combatants);
+      assert.deepEqual(b.summary().abilities, a.summary().abilities);
+      assert.equal(b.summary().winner, a.summary().winner);
+    }
+  }
+});
+
+test('result_hold only moves where the video ends: same fight, video ends result_hold s after the KO', () => {
+  const long = clone(scenario); delete long.timing.result_hold; // falls back to outro (old behaviour)
+  for (const seed of [2, 9, 31]) {
+    const a = run(long, seed), b = run(scenario, seed);
+    const sa = a.summary(), sb = b.summary();
+    assert.deepEqual(sb.combatants, sa.combatants); assert.equal(sb.winner, sa.winner); assert.equal(sb.koTime, sa.koTime);
+    assert.deepEqual(b.state.events.filter((e) => e.frame <= b.state.koTime * 60), a.state.events.filter((e) => e.frame <= a.state.koTime * 60));
+    assert.ok(Math.abs((sb.duration - sb.koTime) - scenario.timing.result_hold) <= 1 / 60 + 1e-9, `ends ${sb.duration - sb.koTime}s after the KO`);
+    assert.ok(Math.abs((sa.duration - sa.koTime) - scenario.timing.outro) <= 1 / 60 + 1e-9);
+  }
+});
+
+test('every shipped scenario opens cold and holds the result long enough to read the result band', () => {
+  const dir = path.join(__dirname, '..', 'scenarios');
+  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.json'))) {
+    const t = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')).timing;
+    assert.equal(t.cold_open, true, f);
+    assert.ok(t.result_hold >= (t.holdAfter != null ? t.holdAfter : 0.9) && t.result_hold < t.outro, f);
+    // The result band appears 0.9 s after a KO (renderer drawResult); keep it readable >= 0.8 s.
+    assert.ok(t.result_hold - 0.9 >= 0.8, `${f}: result band visible only ${(t.result_hold - 0.9).toFixed(2)} s`);
+  }
+  assert.equal(LAYOUT.hook.text, 'WHO WINS?');
+});
+
 test('countdown is configurable (stages, or off) and is shorter without an ability loadout', () => {
-  const custom = clone(scenario); custom.timing.countdown = Object.assign({}, custom.timing.countdown, { stages: ['READY', '3', '2', '1', 'GO'] });
+  const custom = clone(cdScenario); custom.timing.countdown = Object.assign({}, custom.timing.countdown, { stages: ['READY', '3', '2', '1', 'GO'] });
   assert.deepEqual(run(custom, 3).state.events.filter((e) => e.type === 'COUNTDOWN').map((e) => e.label), ['READY', '3', '2', '1', 'GO']);
-  const off = clone(scenario); off.timing.countdown = false;
+  const off = clone(cdScenario); off.timing.countdown = false;
   const b = run(off, 3);
   assert.equal(b.state.events.filter((e) => e.type === 'COUNTDOWN').length, 0);
   assert.equal(b.state.countdown.preFrames, 0);
-  assert.ok(mk(scenario, 1).state.countdown.preFrames < mk(withAb(...FULL), 1).state.countdown.preFrames, 'no loadout => shorter lead-in');
+  assert.ok(mk(cdScenario, 1).state.countdown.preFrames < mk(withAb(FULL[0], FULL[1], cdScenario), 1).state.countdown.preFrames, 'no loadout => shorter lead-in');
 });
 
 test('with a countdown the battle is the same battle, shifted by the pre-roll (no abilities)', () => {
-  const off = clone(scenario); off.timing.countdown = false;
+  const off = clone(cdScenario); off.timing.countdown = false;
   for (const seed of [2, 9]) {
-    const a = run(off, seed), b = run(scenario, seed), pre = b.state.countdown.preFrames;
+    const a = run(off, seed), b = run(cdScenario, seed), pre = b.state.countdown.preFrames;
     const norm = (ev, d) => ev.filter((e) => e.type !== 'COUNTDOWN').map((e) => Object.assign({}, e, { frame: e.frame - d, t: (e.frame - d) / 60, atFrame: e.atFrame != null ? e.atFrame - d : undefined }));
     assert.deepEqual(norm(b.state.events, pre), norm(a.state.events, 0));
     assert.deepEqual(b.summary().combatants, a.summary().combatants);
@@ -168,7 +215,7 @@ test('result.json: per-fighter ability stats counted from the simulation events'
 });
 
 test('no abilities: countdown only, no ability state or ability events at all', () => {
-  const b = run(scenario, 5);
+  const b = run(cdScenario, 5);
   assert.equal(b.state.abil, undefined);
   assert.equal(b.state.events.filter((e) => e.type.startsWith('ABILITY_')).length, 0);
   assert.equal(b.state.events.filter((e) => e.type === 'COUNTDOWN').length, 4);

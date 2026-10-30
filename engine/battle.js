@@ -62,6 +62,11 @@
   function countdownPlan(timing, fps, hasAbilities) {
     const C = timing.countdown;
     const introF = Math.round(timing.intro * fps);
+    // Cold open (`cold_open: true`, wins over `countdown`): no pre-roll at all; the video
+    // starts on the frame before the release, so the fighters are launched on frame 1.
+    // The fight clock is unchanged (release still happens at clock == intro), so it is the
+    // same battle, shifted earlier in the video by the intro.
+    if (timing.cold_open) return { preFrames: -(introF - 1), releaseFrame: 1, stages: [], lead: 0, cold: true };
     if (!C) return { preFrames: 0, releaseFrame: introF, stages: [], lead: 0 };
     const stages = (C.stages || ['3', '2', '1', 'FIGHT!']).map(String);
     // A shorter lead-in when there is no ability loadout to show.
@@ -240,6 +245,10 @@
     // countdown is the same battle as without one, shifted later in the video.
     const hasAbil = !!(scenario.abilities && ((scenario.abilities.left || []).length + (scenario.abilities.right || []).length));
     const CD = countdownPlan(timing, fps, hasAbil);
+    // How long the video runs after the KO / time-up (presentation only: the result is final
+    // by then). `timing.outro` still sets the time limit and the escalation window, so a
+    // shorter `result_hold` changes nothing in the fight, only where the video ends.
+    const RESULT_HOLD = timing.result_hold != null ? timing.result_hold : timing.outro;
     const state = {
       seed, fps, frame: 0, time: 0, clock: -CD.preFrames / fps, simTime: 0, fightStart: CD.releaseFrame / fps,
       intro: timing.intro, pre: CD.preFrames / fps, countdown: CD,
@@ -401,7 +410,7 @@
       state.phase = 'ko';
       state.winner = winner; state.loser = loser; state.decision = 'ko';
       state.koTime = state.time; state.koClock = state.clock;
-      state.endTime = state.time + timing.outro; state.endClock = state.clock + timing.outro;
+      state.endTime = state.time + RESULT_HOLD; state.endClock = state.clock + RESULT_HOLD;
       const h = hubWorld(loser);
       emit(EV.DEFEATED, { winner: winner.name, target: loser.name, x: h.x, y: h.y });
     }
@@ -1119,7 +1128,7 @@
       state.phase = 'ko';
       state.decision = 'time';
       state.koTime = state.time; state.koClock = state.clock;
-      state.endTime = state.time + timing.outro; state.endClock = state.clock + timing.outro;
+      state.endTime = state.time + RESULT_HOLD; state.endClock = state.clock + RESULT_HOLD;
       if (fa !== fb) {
         state.winner = fa > fb ? a : b;
         state.loser = fa > fb ? b : a;

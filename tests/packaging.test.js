@@ -2,8 +2,7 @@
 // Per-Short packaging. Two rules, both tested here:
 //  1. no spoilers: nothing about how the battle goes or ends (a different result must give
 //     byte-identical packaging), thumbnail is a pre-fight frame;
-//  2. no overclaiming: never "real physics" / "physics battle" / "unscripted"; the
-//     description says the fighters are moved by game AI and a physics engine.
+//  2. no overclaiming: never "real physics" / "physics battle" / "unscripted".
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -66,18 +65,12 @@ test('packaging: ability loadout names the fighters; repeats on the channel get 
   for (const t of [buildTitle(f), buildTitle(bare, ['Sword ⚔️ VS 🏹 Bow', 'Sword ⚔️ VS 🏹 Bow | Twin ledges'])]) assert.ok(t.length <= TITLE_MAX);
 });
 
-test('packaging: description = side-picking hook first, then pre-fight facts and an honest "how it\'s made"', () => {
+test('packaging: description = genre-native title line + comment prompt + 5 hashtags, nothing else', () => {
   const s = setup({ scenario_id: 'hammer_vs_bow', seed: 11, arena: 'center_block', abilities: { fighter_a: ['whirlwind'], fighter_b: ['arcane_volley'] } });
   const pkg = pkgFor(s);
-  const lines = pkg.description.split('\n');
-  assert.equal(lines[0], 'Who wins, Hammer 🔨 or Bow 🏹? Pick your side before the countdown ends.');
-  assert.ok(lines[0].length <= 125);
-  assert.match(pkg.description, /Arena: Center block · Hammer: Whirlwind · Bow: Arcane Volley/);
-  assert.match(pkg.description, new RegExp(`Starting damage per hit: Hammer ~${Math.round(s.startPower.hammer)}, Bow ~${Math.round(s.startPower.bow)}\\.`));
-  assert.match(pkg.description, /Simple game AI decides when each weapon jumps, aims, shoots or uses its ability, with random variation\. A 2D physics engine \(Matter\.js\) moves everything from there/);
-  assert.match(pkg.description, /Nobody picks the winner in advance/);
-  assert.match(pkg.description, /Team Hammer or Team Bow\? Comment your pick/);
-  assert.deepEqual(pkg.hashtags, ['#hammervsbow', '#whowouldwin', '#simulation', '#shorts']);
+  assert.equal(pkg.description, `${pkg.title}\nWho wins? Comment your pick before the fight ends 👇\n\n#hammervsbow #satisfying #animation #physics #battle`);
+  assert.deepEqual(pkg.hashtags, ['#hammervsbow', '#satisfying', '#animation', '#physics', '#battle']);
+  assert.doesNotMatch(pkg.description, /how it's made|game AI|simulation|seed/i);
   assert.ok(pkg.tags.join(',').length <= 500);
 });
 
@@ -95,13 +88,17 @@ test('packaging gate: catches spoilers, overclaims, stray numbers and winner rev
   assert.ok(packagingProblems({ ...ok, description: 'and the bow wins' }, facts, { winner: 'bow' }).includes('reveals the winner'));
 });
 
-test('thumbnail is a pre-fight frame (countdown), never a mid-fight frame that shows who is ahead', () => {
-  const s = setup({ scenario_id: 'sword_vs_bow', seed: 31, arena: 'center_block' });
-  const b = runHeadless({ Matter, scenario: s.scenario, defs: s.defs, objects, layout: LAYOUT, seed: 31, fps: 60 });
-  const t = thumbnailTime(b.summary(), b.state.events, 60);
-  const fight = b.state.events.find((e) => e.type === 'FIGHT');
-  assert.ok(fight && t < fight.t, `thumbnail at ${t}s is before FIGHT! at ${fight && fight.t}s`);
-  assert.ok(!b.state.events.some((e) => (e.type === 'HIT' || e.type === 'CRITICAL_HIT') && e.t <= t));
+test('thumbnail is a pre-fight frame (countdown / frame 0), never a mid-fight frame that shows who is ahead', () => {
+  for (const id of ['sword_vs_bow', 'sword_vs_shield', 'hammer_vs_bow', 'shield_vs_bow', 'sword_vs_hammer', 'hammer_vs_shield']) {
+    for (const seed of [3, 31]) {
+      const s = setup({ scenario_id: id, seed, arena: 'center_block' });
+      const b = runHeadless({ Matter, scenario: s.scenario, defs: s.defs, objects, layout: LAYOUT, seed, fps: 60 });
+      const t = thumbnailTime(b.summary(), b.state.events, 60);
+      const fight = b.state.events.find((e) => e.type === 'FIGHT');
+      assert.ok(fight && t < fight.t, `${id}/${seed}: thumbnail at ${t}s is before FIGHT! at ${fight && fight.t}s`);
+      assert.ok(!b.state.events.some((e) => (e.type === 'HIT' || e.type === 'CRITICAL_HIT') && e.t <= t));
+    }
+  }
 });
 
 test('published history: series number and used titles come from uploaded jobs only', () => {
@@ -122,18 +119,13 @@ test('published history: series number and used titles come from uploaded jobs o
   assert.deepEqual(publishedHistory(path.join(out, 'missing')), []);
 });
 
-test('Instagram caption: title line + pick a side, honest note, 4 hashtags, no spoilers, same for any result', () => {
+test('Instagram caption: same text as the description, 5 hashtags (Instagram cap), same for any result', () => {
   const s = setup({ scenario_id: 'hammer_vs_bow', seed: 11, arena: 'center_block', abilities: { fighter_a: ['whirlwind'], fighter_b: ['arcane_volley'] } });
   const pkg = pkgFor(s);
   const c = pkg.instagram_caption;
-  assert.ok(c.startsWith(pkg.title + '\n'), 'first line is the title (Instagram shows ~125 chars)');
-  assert.ok(c.split('\n')[0].length <= 125);
-  assert.match(c, /Pick your side before the countdown ends/);
-  assert.match(c, /computer simulation: simple game AI/);
-  assert.match(c, /Team Hammer or Team Bow\? Comment your pick/);
-  assert.doesNotMatch(c, /real physics|unscripted|nothing scripted|physics battle|physics-based|\[object/i);
-  assert.deepEqual(c.match(/#\w+/g), ['#hammervsbow', '#whowouldwin', '#simulation', '#weaponbattle']);
-  assert.ok(c.length <= 2200);
+  assert.equal(c, pkg.description);
+  assert.ok(c.startsWith(pkg.title + '\n') && c.split('\n')[0].length <= 125);
+  assert.equal(c.match(/#\w+/g).length, 5);
   assert.deepEqual(packagingProblems(pkg, pkg.facts, { winner: 'Bow' }), []);
   assert.ok(packagingProblems(Object.assign({}, pkg, { instagram_caption: c + ' real physics' }), pkg.facts, { winner: 'Bow' }).length > 0);
   const m = buildMetadata({ plan: s.plan, spec: s.spec, result: { winner: 'Bow' }, jobId: 'j', createdAt: 't', events: [], startPower: s.startPower, abilityName, arenaName, thumbTime: 1.25 });

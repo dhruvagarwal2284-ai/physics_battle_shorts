@@ -471,6 +471,14 @@
       pixText(cd.label, L.width / 2, A.y + A.h * C.y, s, final ? TH.hurt : TH.text, fade, 'center');
     }
 
+    /** Cold open only: "WHO WINS?" over the upper arena while the fight starts, then fades. */
+    function drawHook() {
+      const H = L.hook;
+      if (!H || !st.countdown || !st.countdown.cold || st.time >= H.until) return;
+      const a = clamp01((H.until - st.time) / H.fade);
+      pixText(H.text, L.width / 2, A.y + A.h * H.y, H.scale, TH.text, a, 'center');
+    }
+
     /**
      * Pre-fight loadout: each fighter's name and its abilities (icon + registered
      * display name), two columns, in the empty lower arena. Shown from the start of
@@ -681,6 +689,7 @@
       drawAbilityHud();
       drawLoadout();
       drawCountdown();
+      drawHook();
       drawResult();
       drawStats();
     }

@@ -319,7 +319,7 @@ replaces it.
       YYYY-MM-DD/<job_id>/
         battle.json                    the validated plan + render settings (exact reproduction)
         video.mp4                      only if QA passed (else rejected_video.mp4)
-        thumbnail.png                  countdown frame before the fight (no spoiler)
+        thumbnail.png                  pre-fight frame (frame 0 on a cold open; no spoiler)
         metadata.json                  title, description, tags, privacy "private"; packaging {angle, alternatives,
                                        facts, problems} = why this title (service/packaging.js, see below)
         result.json                    winner, HP, hits, damage, largest hit, crits, projectiles, seed (from the simulation);
@@ -343,7 +343,7 @@ Two rules (`service/packaging.js`, gate `packagingProblems`, tests `tests/packag
 1. **No spoilers.** Nothing about how a battle goes or ends: no winner, final HP, "close",
    "comeback", hit or arrow counts. Only what is visible before FIGHT! (matchup, loadout,
    starting `DMG ~X`, arena) and the channel's series number. A test proves a different
-   result gives byte-identical packaging. The thumbnail is the countdown frame.
+   result gives byte-identical packaging. The thumbnail is a pre-fight frame (frame 0 with the WHO WINS? hook; both at 100 HP).
 2. **No overclaiming.** The fighters are launched by simple game AI (hops, aiming, evasion,
    abilities, seeded randomness), and a 2D physics engine (Matter.js) handles gravity,
    bounces and collisions. So the text never says "real physics", "physics battle" or
@@ -357,11 +357,16 @@ kind of video, and it claims nothing. Variety stays honest: one ability per side
 part of the name (`Whirlwind Hammer 🔨 VS 🏹 Arcane Volley Bow`); a title already used on
 the channel gets ` | <Arena>`, then ` #<series number>`.
 
-Description: "Who wins, Hammer 🔨 or Bow 🏹? Pick your side before the countdown ends." →
-arena + loadout → starting damage per hit → "How it's made" (game AI + Matter.js, damage
-from impact strength, grows over the fight, nobody picks the winner, same seed = same
-fight) → "Team Hammer or Team Bow? Comment your pick…" → seed →
-`#<a>vs<b> #whowouldwin #simulation #shorts`. Category: 24 Entertainment (from
+Description: exactly what both top channels use, the title line plus hashtags, and one comment
+prompt (comments weigh more than likes):
+
+    Hammer 🔨 VS 🏹 Bow
+    Who wins? Comment your pick before the fight ends 👇
+
+    #hammervsbow #satisfying #animation #physics #battle
+
+No "how it's made", loadout or seed: Shorts are watched in the feed, not picked from the
+description, and the top channels say nothing more. Category: 24 Entertainment (from
 `metadata.json`; the n8n YouTube node reads it from the QA gate).
 
 ## 7. QA gate

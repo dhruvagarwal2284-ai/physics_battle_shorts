@@ -30,6 +30,9 @@
     // Pre-fight loadout card (inside the arena, below the fighters' start positions).
     loadout: { y: 0.81, scale: 4, titleScale: 6, rowH: 48, colGap: 40 },
     countdown: { y: 0.1, scale: 15, finalScale: 12 },
+    // Cold-open hook (no countdown): one line of pixel type over the upper arena for the
+    // first seconds, fully visible on frame 0 (that frame is also the thumbnail / Reel cover).
+    hook: { text: 'WHO WINS?', y: 0.1, scale: 12, until: 1.6, fade: 0.35 },
   };
 
   return { LAYOUT };

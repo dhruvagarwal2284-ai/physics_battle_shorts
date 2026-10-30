@@ -54,12 +54,15 @@ function buildResult({ plan, summary, events, jobId, effective }) {
 }
 
 /**
- * Thumbnail frame: BEFORE the fight (countdown "1", both fighters at full HP with their
- * loadout shown). A mid-fight frame would show HP and damage, i.e. who is ahead: a spoiler.
+ * Thumbnail frame: BEFORE the fight, both fighters at full HP (countdown "1" when there is a
+ * countdown; frame 0 with the "WHO WINS?" hook on a cold open). A mid-fight frame would show
+ * HP and damage, i.e. who is ahead: a spoiler.
  */
 function thumbnailTime(summary, events, fps) {
   const counts = events.filter((e) => e.type === 'COUNTDOWN' && !e.final);
-  const t = counts.length ? counts[counts.length - 1].t + 0.35 : 0.5;
+  // Without a countdown (cold open) the first hit can land within 0.3 s, so use frame 0:
+  // both fighters at full HP, with the "WHO WINS?" hook.
+  const t = counts.length ? counts[counts.length - 1].t + 0.35 : 0;
   return Math.min(t, (summary.frames - 1) / fps);
 }
 
@@ -73,7 +76,7 @@ function buildMetadata({ plan, spec, result, jobId, createdAt, events, startPowe
   let title = m.title || spec.name;
   let description = `${m.description || `${spec.name} battle simulation.`}\n\nSeed ${plan.seed} · arena: ${plan.arena}`;
   let tags = m.tags || [];
-  let instagramCaption = `${title}\nWho wins? Pick your side before the countdown ends 👇`;
+  let instagramCaption = `${title}\nWho wins? Comment your pick before the fight ends 👇`;
   let packaging = null;
   if (Array.isArray(events)) {
     const { buildPackaging, packagingProblems } = require('./packaging');
@@ -90,7 +93,7 @@ function buildMetadata({ plan, spec, result, jobId, createdAt, events, startPowe
     category_id: '24', // Entertainment (it is a game-style battle, not a science video)
     privacy_status: 'private', // uploads always start private; publishing is a manual decision
     made_for_kids: false,
-    // Instagram Reel: caption + the cover frame (same pre-fight countdown frame as the thumbnail).
+    // Instagram Reel: caption + the cover frame (same pre-fight frame as the thumbnail).
     instagram: { caption: instagramCaption, thumb_offset_ms: thumbTime != null ? Math.round(thumbTime * 1000) : 0, share_to_feed: true },
     planner_title: plan.title || null, // optional suggestion from the planner; not used automatically
     packaging, // pre-fight facts behind the text + gate result (operator only)

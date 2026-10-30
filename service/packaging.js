@@ -6,8 +6,8 @@
 //     (matchup, loadout, starting damage per hit, arena) and the channel's series count.
 //  2. NO OVERCLAIMING. The fighters are launched by simple game AI (hops, aim, evasion,
 //     seeded randomness); a 2D physics engine then handles gravity, bounces and collisions.
-//     So never "real physics", "physics battle" or "nothing scripted". The description
-//     says plainly how it is made.
+//     So never "real physics", "physics battle" or "nothing scripted". (#physics as a genre
+//     hashtag is fine: the genre's top channels use it and the engine does run on one.)
 //
 // Title strategy, from the genre's own data (latest 120 Shorts of the two biggest channels
 // in this exact format, Earclacks and Medieval Spheres: ~100% plain "Name 🗡️ VS 🏹 Name"
@@ -67,36 +67,20 @@ function buildTitle(f, publishedTitles = []) {
 function buildPackaging(o) {
   const f = preFightFacts(o);
   const title = buildTitle(f, o.publishedTitles || []);
-  const hasKit = f.kitA.length || f.kitB.length;
-  const loadout = (n, k) => `${n}: ${k.length ? k.join(' + ') : 'no ability'}`;
-  const hashtags = [`#${f.a}vs${f.b}`, '#whowouldwin', '#simulation', '#shorts'];
+  // Description = what the genre's top channels use (Earclacks, Medieval Spheres: title line +
+  // hashtags, nothing else). Shorts are watched in the feed, not chosen from the description;
+  // the only job here is search terms + one comment prompt (comments weigh more than likes).
+  const hashtags = [`#${f.a}vs${f.b}`, '#satisfying', '#animation', '#physics', '#battle'];
   const description = [
-    `Who wins, ${f.A} ${f.emojiA} or ${f.B} ${f.emojiB}? Pick your side before the countdown ends.`,
+    title,
+    'Who wins? Comment your pick before the fight ends 👇',
     '',
-    `Arena: ${cap(f.arenaName)} · ${loadout(f.A, f.kitA)} · ${loadout(f.B, f.kitB)}`,
-    ...(f.powerA && f.powerB ? [`Starting damage per hit: ${f.A} ~${f.powerA}, ${f.B} ~${f.powerB}.`] : []),
-    '',
-    'How it\'s made: a computer simulation, not a hand-drawn animation. Simple game AI decides when each weapon jumps, aims, shoots or uses its ability, with random variation. A 2D physics engine (Matter.js) moves everything from there: gravity, bounces and collisions. '
-      + `Each hit does more damage the harder it lands${hasKit ? ', abilities add a little' : ''}, and damage grows as the fight goes on. Nobody picks the winner in advance; the same seed always replays the same fight.`,
-    '',
-    `Team ${f.A} or Team ${f.B}? Comment your pick, and which matchup should fight next.`,
-    `Seed ${o.plan.seed}`,
     hashtags.join(' '),
   ].join('\n');
-  const tags = [...new Set([`${f.a} vs ${f.b}`, `${f.b} vs ${f.a}`, 'who would win', 'weapon battle', 'battle simulation', f.a, f.b, 'shorts'])];
-  // Instagram has no title field: the first caption line plays that role (~125 chars show
-  // before "more"). Same rules: pre-fight facts only, honest "how it's made", 4 hashtags.
-  const instagramCaption = [
-    title,
-    `Who wins? Pick your side before the countdown ends 👇`,
-    '',
-    `${loadout(f.A, f.kitA)} · ${loadout(f.B, f.kitB)}${f.powerA && f.powerB ? ` · starting damage ${f.A} ~${f.powerA}, ${f.B} ~${f.powerB}` : ''}`,
-    'A computer simulation: simple game AI decides when each weapon jumps, aims, shoots or uses its ability (with random variation), and a 2D physics engine handles gravity, bounces and collisions. Nobody picks the winner in advance.',
-    '',
-    `Team ${f.A} or Team ${f.B}? Comment your pick.`,
-    '',
-    [`#${f.a}vs${f.b}`, '#whowouldwin', '#simulation', '#weaponbattle'].join(' '),
-  ].join('\n');
+  const tags = [...new Set([`${f.a} vs ${f.b}`, `${f.b} vs ${f.a}`, 'who would win', 'weapon battle', 'satisfying', 'animation', f.a, f.b, 'shorts'])];
+  // Instagram: same text (it has no title field; the first line plays that role). 5 hashtags
+  // = Instagram's per-post cap.
+  const instagramCaption = description;
   return { title, description, tags, hashtags, instagram_caption: instagramCaption, facts: f };
 }
 

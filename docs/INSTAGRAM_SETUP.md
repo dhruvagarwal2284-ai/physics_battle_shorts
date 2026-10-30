@@ -20,10 +20,9 @@ setup below and set `INSTAGRAM_UPLOAD_ENABLED=true`.
 - Instagram problems never fail the run or change the YouTube record. They show up in the
   Telegram message (`Instagram: posted · <link>`, `⚠️ Instagram FAILED: ...`,
   `⚠️ INSTAGRAM UNCERTAIN: ...`) and in the run record (`instagram_status`, `instagram_media_id`).
-- Caption (from `service/packaging.js`, same rules as YouTube: no spoilers, no "real physics"):
-  title line, "Who wins? Pick your side before the countdown ends 👇", loadout and starting
-  damage, the honest "computer simulation" note, "Team A or Team B? Comment your pick", and 4
-  hashtags. Cover = the same pre-fight countdown frame as the YouTube thumbnail.
+- Caption = the YouTube description (from `service/packaging.js`, no spoilers): title line,
+  "Who wins? Comment your pick before the fight ends 👇", 5 hashtags (Instagram's per-post cap).
+  Cover = the same pre-fight countdown frame as the YouTube thumbnail.
 - Limits: 100 API posts per 24 h per account (we use 2). Reels must be 3 s to 15 min, 9:16; our
   720x1280 H.264/AAC MP4s qualify.
 

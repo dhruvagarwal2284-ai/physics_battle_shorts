@@ -293,7 +293,13 @@ Events emitted: `ABILITY_READY`, `ABILITY_WINDUP`, `ABILITY_TRIGGERED`, `ABILITY
 
 The UI is built so the viewer learns the rules just by watching: anticipation, then action, then consequence. Every element reads the real engine state or events. Nothing is timed by the UI on its own.
 
-**Countdown.** `scenario.timing.countdown` sets the stages. The default is `3, 2, 1, FIGHT!`, with 0.75 s per stage.
+**Opening and ending (shipped: cold open).** Every scenario has `timing.cold_open: true` and `timing.result_hold: 1.8`, copied from the genre's top channel (no countdown, fighters already moving on frame 1, video ends right after the result):
+
+- The video starts on the frame before the launch: no countdown, no 0.6 s intro hang. A pixel `WHO WINS?` line (`layout.hook`) sits over the upper arena for the first 1.6 s, fully visible on frame 0, which is also the thumbnail / Reel cover (both fighters at 100 HP).
+- The video ends `result_hold` s after the KO (was `outro` = 3.5 s): the loser drops for 0.9 s, then the result band shows for 0.9 s, so the Short loops back to the start quickly.
+- Both are presentation only: the fight clock, the time limit and escalation (`outro`) are unchanged, so every battle has the same events and outcome, just earlier in the video (tests in `tests/presentation.test.js`; 180/180 identical over 30 seeds x 6 matchups). Set `cold_open: false` to get the countdown below back.
+
+**Countdown (off while `cold_open` is true).** `scenario.timing.countdown` sets the stages. The default is `3, 2, 1, FIGHT!`, with 0.75 s per stage.
 
 - The countdown adds a short pre-roll: 3.1 s with a loadout to show, 2.5 s without one (`lead_no_abilities`).
 - The fight keeps its own clock (`state.clock`), so it is the same battle as before, just shifted.

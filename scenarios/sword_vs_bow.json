@@ -9,6 +9,8 @@
     "intro": 0.6,
     "fireStart": 1.8,
     "outro": 3.5,
+    "cold_open": true,
+    "result_hold": 1.8,
     "countdown": { "stages": ["3", "2", "1", "FIGHT!"], "lead": 1.0, "lead_no_abilities": 0.4, "step": 0.75, "final": 0.45 }
   },
   "physics": {

@@ -337,9 +337,9 @@ test('CLI: `simulate` is unchanged and a job battle.json validates for `generate
   const env = Object.assign({}, process.env, { GROQ_API_KEY: '', ENGINE_API_KEY: '', PBS_ENV_FILE: path.join(tmp(), 'none') });
   const r = spawnSync(process.execPath, [path.join(ROOT, 'main.js'), 'simulate', '--scenario', 'sword_vs_bow', '--seed', '12345'], { encoding: 'utf8', env });
   assert.equal(r.status, 0, r.stderr);
-  // Same battle as before the countdown existed (KO at 48.5 s of fight time); the
-  // video now opens with a 3-2-1 countdown, so the KO lands 2.5 s later in the video.
-  assert.match(r.stdout, /BOW WINS \(KO\) at 51\.0s — sword 0hp vs bow 37hp/);
+  // Same battle as ever (KO at 48.5 s of fight time). The video now opens cold: it starts
+  // on the frame before the launch, skipping the 0.6 s intro hang, so the KO lands at 47.9 s.
+  assert.match(r.stdout, /BOW WINS \(KO\) at 47\.9s — sword 0hp vs bow 37hp/);
   // battle.json as written by the job store ({job_id, plan, render, ...}) is accepted by the validator CLI
   const dir = tmp();
   const bj = path.join(dir, 'battle.json');
