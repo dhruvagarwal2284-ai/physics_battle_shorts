@@ -35,6 +35,7 @@ function divergence(sm, bs, totalFrames) {
  * @param {number} o.seed, o.fps, o.width, o.height
  * @param {string} o.out                     final .mp4 path (written only if validation passes)
  * @param {boolean} [o.audio=true]
+ * @param {boolean} [o.music=true]            music bed under the SFX (video/music.js)
  * @param {number} [o.workers]
  * @param {object} [o.expect]                extra validate() expectations (minDuration, maxDuration)
  * @param {function} [o.onPhase]             (phase, info) => void   simulating|simulated|rendering|encoding|validating
@@ -82,7 +83,8 @@ async function produceVideo(o) {
     const wav = path.join(path.dirname(out), `.${base}.wav`);
     const withAudio = path.join(path.dirname(out), `.${base}.av.mp4`);
     try {
-      audio.writeWav(wav, audio.synthesize(battle.state.events, { fps, duration: totalFrames / fps, seed, bannerDelay: 0.55 }));
+      const maxHp = Object.fromEntries(battle.state.combatants.map((c) => [c.name, c.maxHp]));
+      audio.writeWav(wav, audio.synthesize(battle.state.events, { fps, duration: totalFrames / fps, seed, bannerDelay: 0.55, music: o.music !== false, maxHp }));
       ff.muxAudio(tmpOut, wav, withAudio);
       fs.rmSync(tmpOut, { force: true });
       finalTmp = withAudio;

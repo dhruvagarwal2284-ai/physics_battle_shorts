@@ -44,6 +44,7 @@ async function main() {
   const r = await produceVideo({
     scenario, defs, seed: plan.seed, fps: render.fps, width: render.width, height: render.height, out: video,
     audio: render.audio,
+    music: render.music !== false,
     expect: { minDuration: 1, maxDuration: 600 }, // hard duration limits are enforced by the QA gate
     onPhase: (p, info) => {
       if (p === 'simulated') {

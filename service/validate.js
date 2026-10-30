@@ -13,7 +13,7 @@ const SEED_MAX = 4294967295;
 const SIZES = { '1080x1920': [1080, 1920], '720x1280': [720, 1280] };
 const REQUEST_KEYS = ['scenario', 'render', 'source', 'allow_duplicate'];
 const SCENARIO_KEYS = ['scenario_id', 'seed', 'duration', 'arena', 'parameters', 'fighters', 'fighter_a', 'fighter_b', 'abilities', 'title', 'description'];
-const RENDER_KEYS = ['size', 'fps', 'audio'];
+const RENDER_KEYS = ['size', 'fps', 'audio', 'music'];
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -142,7 +142,7 @@ function validateRequest(body) {
   const p = body.scenario !== undefined ? validatePlan(body.scenario) : { ok: false, errors: [] };
   errors.push(...p.errors);
 
-  const render = { size: '1080x1920', fps: 60, audio: true };
+  const render = { size: '1080x1920', fps: 60, audio: true, music: true };
   if (body.render !== undefined) {
     if (!isObj(body.render)) errors.push({ path: 'render', message: 'must be an object' });
     else {
@@ -151,6 +151,7 @@ function validateRequest(body) {
       if (r.size !== undefined) { if (!SIZES[r.size]) errors.push({ path: 'render.size', message: `must be one of ${Object.keys(SIZES).join(', ')}` }); else render.size = r.size; }
       if (r.fps !== undefined) { if (![30, 60].includes(r.fps)) errors.push({ path: 'render.fps', message: 'must be 30 or 60' }); else render.fps = r.fps; }
       if (r.audio !== undefined) { if (typeof r.audio !== 'boolean') errors.push({ path: 'render.audio', message: 'must be true or false' }); else render.audio = r.audio; }
+      if (r.music !== undefined) { if (typeof r.music !== 'boolean') errors.push({ path: 'render.music', message: 'must be true or false' }); else render.music = r.music; }
     }
   }
   let source = 'manual';

@@ -192,7 +192,9 @@ const SFX = {
 /**
  * Build a stereo-less (mono) soundtrack from the event log.
  * @param {object[]} events   bus log entries: {type, frame, ...}
- * @param {object} o          {fps, duration, seed, bannerDelay}
+ * @param {object} o          {fps, duration, seed, bannerDelay, music?, maxHp?}
+ *   music: true (default) mixes the fight-reactive music bed (video/music.js) under the
+ *   SFX, ducked on every impact; music: false = the SFX-only soundtrack, bit-identical.
  */
 function synthesize(events, o) {
   const mix = createMix(o.duration);
@@ -226,6 +228,7 @@ function synthesize(events, o) {
       default: break;
     }
   }
+  if (o.music !== false) mixMusic(mix, events, o);
   // Master: gentle soft-clip + normalise to -1 dBFS peak, cut to exact length.
   const n = Math.round(o.duration * SR);
   const out = new Float32Array(n);
@@ -237,6 +240,28 @@ function synthesize(events, o) {
   const fade = Math.min(n, Math.round(0.25 * SR));
   for (let i = 0; i < fade; i++) out[n - 1 - i] *= i / fade;
   return out;
+}
+
+// Music level under the SFX, and how far it ducks on an impact (hits stay the loudest thing).
+const MUSIC_GAIN = 0.3;
+const DUCK = { depth: 0.55, attack: 0.008, release: 0.32 };
+const DUCK_ON = new Set(['HIT', 'CRITICAL_HIT', 'HEAVY_IMPACT', 'DEFEATED', 'TIME_UP', 'ABILITY_TRIGGERED']);
+
+function mixMusic(mix, events, o) {
+  const { renderMusic } = require('./music');
+  const m = renderMusic(events, { fps: o.fps, duration: o.duration, seed: o.seed, maxHp: o.maxHp }).buf;
+  const n = Math.min(mix.length, m.length);
+  const gain = new Float32Array(n).fill(1);
+  for (const e of events) {
+    if (!DUCK_ON.has(e.type)) continue;
+    const s0 = Math.floor((e.frame / o.fps) * SR), a = Math.floor(DUCK.attack * SR), r = Math.floor(DUCK.release * SR);
+    for (let i = 0; i < a + r && s0 + i < n; i++) {
+      const k = i < a ? i / a : 1 - (i - a) / r;           // 0 -> 1 -> 0
+      const g = 1 - DUCK.depth * k;
+      if (s0 + i >= 0 && g < gain[s0 + i]) gain[s0 + i] = g;
+    }
+  }
+  for (let i = 0; i < n; i++) mix[i] += m[i] * MUSIC_GAIN * gain[i];
 }
 
 function writeWav(file, samples) {

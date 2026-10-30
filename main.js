@@ -106,6 +106,7 @@ async function cmdGenerate(opts) {
     r = await produceVideo({
       scenario, defs, seed, fps, width, height, out,
       audio: !(opts.audio === 'off' || opts['no-audio'] === true),
+      music: !(opts.music === 'off' || opts['no-music'] === true),
       workers: opts.workers ? parseIntOpt(opts.workers, 'workers') : undefined,
       onPhase: (p, info) => {
         if (p === 'simulated') { bar('simulating').done(); console.log(`Result:   ${describe(info.summary)}`); }
@@ -180,7 +181,7 @@ function cmdList() {
 }
 
 const USAGE = `Usage:
-  node main.js generate --scenario <id> [--seed N] [--output file.mp4] [--size 1080x1920] [--fps 60] [--no-audio]
+  node main.js generate --scenario <id> [--seed N] [--output file.mp4] [--size 1080x1920] [--fps 60] [--no-audio] [--no-music]
   node main.js simulate --scenario <id> [--seed N]
   node main.js report   --scenario <id> [--from 1 --count 12 | --seed N] [--json]
   node main.js stills   --scenario <id> --frames 0,600,1200 [--out dir]

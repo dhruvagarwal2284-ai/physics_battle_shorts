@@ -37,7 +37,7 @@ Fonts: `assets/fonts/Anton-Regular.ttf` (SIL OFL).
 
 ## Commands
 
-    node main.js generate --scenario sword_vs_bow [--seed N] [--size 1080x1920|720x1280] [--fps 60] [--output file.mp4] [--no-audio]
+    node main.js generate --scenario sword_vs_bow [--seed N] [--size 1080x1920|720x1280] [--fps 60] [--output file.mp4] [--no-audio] [--no-music]
     node main.js generate --plan battle.json [--output file.mp4]   # from a JSON battle plan (validated against the registry)
     node main.js simulate --scenario sword_vs_bow [--seed N]      # headless run, prints result + stats JSON
     node main.js report   --scenario sword_vs_bow [--from 1 --count 30]   # dev-only battle-quality report
@@ -396,7 +396,8 @@ No frame files are written to disk. The CLI and the service share one pipeline
 | `engine/fx.js` | Restrained feedback: damage numbers, a small pixel flash, a few pixel chips, a sprite hit-flash, HP-bar easing, and a tiny shake / 50–70 ms hit-stop only on heavy hits and crits |
 | `engine/glyphs.js` | 5×7 pixel font and the authored 7×7 ability icons (outlined like the sprites) |
 | `engine/renderer.js` | Flat Canvas 2D. It reads body poses and fx state and never mutates them. |
-| `video/audio.js` | Simple physical SFX (bow release, arrow thwack, light/heavy metal impact, deflection clink, wall tap, final clatter) placed at `event.frame / fps`. No music or stingers. |
+| `video/audio.js` | Simple physical SFX (bow release, arrow thwack, light/heavy metal impact, deflection clink, wall tap, final clatter) placed at `event.frame / fps`, plus the music bed mixed under them (ducked on every impact). `music: false` gives the SFX-only track, bit-identical. |
+| `video/music.js` | Procedural chiptune music bed, seeded per battle (key, 136-150 BPM, progression, bass pattern, lead motif). Starts on frame 0; layers rise on bar lines as the lowest current HP drops (lead/snare, double time at <= 50%, key lift at <= 25%), a fill every 4 bars and a breakdown every 8; stops at the KO with a short victory sting. Reacts only to the fight so far, never to the result (tested). Fills the ~25% dead air an SFX-only Short has between hits. On by default (`render.music`, CLI `--no-music`). |
 
 ## Determinism
 

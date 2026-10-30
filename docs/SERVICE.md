@@ -82,7 +82,7 @@ Request:
           "fighter_b": ["arcane_volley"]    // bow
         }
       },
-      "render": { "size": "1080x1920", "fps": 60, "audio": true },   // optional
+      "render": { "size": "1080x1920", "fps": 60, "audio": true, "music": true },   // optional (music: generated chiptune bed under the SFX)
       "source": "n8n",                                                 // optional label
       "allow_duplicate": false                                         // optional
     }
