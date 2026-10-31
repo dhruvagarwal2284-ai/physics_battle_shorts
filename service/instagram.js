@@ -77,7 +77,7 @@ async function checkAccount(cfg, opts = {}) {
  * { status: 'uploaded'|'failed'|'uncertain'|'skipped'|'not_attempted'|'already_uploaded', ... }.
  * @param o.jobDir, o.jobId, o.cfg, o.runKey, o.log, o.fetchImpl, o.pollMs, o.maxPolls, o.uploadTries, o.uploadRetryMs
  */
-async function publishReel({ jobDir, jobId, cfg, runKey = null, log = () => {}, fetchImpl, pollMs = 5000, maxPolls = 60, uploadTries = 3, uploadRetryMs = 10000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+async function publishReel({ jobDir, jobId, cfg, runKey = null, log = () => {}, fetchImpl, pollMs = 5000, maxPolls = 60, uploadTries = 5, uploadRetryMs = 15000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const cur = uploads.readInstagram(jobDir, jobId);
   if (cur.status === 'uploaded') return { status: 'already_uploaded', media_id: cur.media_id, permalink: cur.permalink || null };
   if (cur.status === 'uploading') return { status: 'uncertain', container_id: cur.container_id || null, error: `an earlier Instagram attempt (${cur.attempt_started_at}) never reported back; check the account and reconcile (docs/INSTAGRAM_SETUP.md)` };
@@ -109,7 +109,7 @@ async function publishReel({ jobDir, jobId, cfg, runKey = null, log = () => {}, 
   try {
     // 2 + 3. container, then upload the file. rupload sometimes rejects a perfectly good file
     // (ProcessingFailedError, container left with FILE_NOT_FOUND, 0 bytes) and accepts the same
-    // bytes on the next try. A container whose upload failed is dead, so every try creates a
+    // bytes on the next try (measured: ~1 in 3 uploads fail, in clusters). A container whose upload failed is dead, so every try creates a
     // fresh one (unpublished containers expire after 24 h). Nothing is published here, so
     // retrying is safe; a container refusal (e.g. bad token) is not retried.
     const bytes = fs.readFileSync(video);
@@ -131,7 +131,7 @@ async function publishReel({ jobDir, jobId, cfg, runKey = null, log = () => {}, 
       } catch (e) {
         lastUploadError = e;
         log(`${jobId} instagram: upload try ${t}/${uploadTries} (container ${containerId}) failed: ${e.message}`);
-        if (t < uploadTries) await sleep(uploadRetryMs);
+        if (t < uploadTries) await sleep(uploadRetryMs * t); // 15, 30, 45, 60 s
       }
     }
     if (lastUploadError) return fail(`${lastUploadError.message} (after ${uploadTries} tries)`);
