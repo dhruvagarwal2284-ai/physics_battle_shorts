@@ -198,7 +198,7 @@ test('job store: in-flight jobs are marked failed after an engine restart', () =
 // ---------------------------------------------------------------- HTTP API
 async function withServer(fn, opts = {}) {
   const outputDir = tmp();
-  const { server } = createServer(Object.assign({ outputDir, apiKey: KEY, quiet: true, youtubeUploadEnabled: false, youtubeVisibility: 'private' }, opts)); // independent of the real .env switches
+  const { server } = createServer(Object.assign({ outputDir, apiKey: KEY, quiet: true, youtubeUploadEnabled: false, youtubeVisibility: 'private', instagramUploadEnabled: false, instagramUserId: '', instagramAccessToken: '' }, opts)); // independent of the real .env switches
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = async (method, p, body, key = KEY) => {

@@ -102,6 +102,27 @@ test('publishReel: happy path = container, upload, poll, publish, permalink; rec
   assert.equal((await go(d, m2)).status, 'already_uploaded'); assert.equal(m2.calls.length, 0);
 });
 
+test('publishReel: metadata.instagram.video_file posts an Instagram-only re-render from the job dir', async () => {
+  const d = job(); const m = mockFetch();
+  fs.writeFileSync(path.join(d, 'instagram.mp4'), Buffer.alloc(4096, 9));
+  const meta = JSON.parse(fs.readFileSync(path.join(d, 'metadata.json'), 'utf8'));
+  meta.instagram.video_file = 'instagram.mp4';
+  fs.writeFileSync(path.join(d, 'metadata.json'), JSON.stringify(meta));
+  assert.equal((await go(d, m)).status, 'uploaded');
+  const up = m.calls[1];
+  assert.equal(up.headers.file_size, '4096'); assert.equal(up.body.length, 4096); assert.equal(up.body[0], 9);
+  // only a plain .mp4 name inside the job dir is accepted; anything else is never posted
+  for (const bad of ['../video.mp4', 'C:/x.mp4', 'clip.mov', 'missing.mp4']) {
+    const d2 = job(); const m2 = mockFetch();
+    const meta2 = JSON.parse(fs.readFileSync(path.join(d2, 'metadata.json'), 'utf8'));
+    meta2.instagram.video_file = bad;
+    fs.writeFileSync(path.join(d2, 'metadata.json'), JSON.stringify(meta2));
+    const r = await go(d2, m2);
+    assert.equal(r.status, 'not_attempted', bad); assert.equal(m2.calls.length, 0);
+    assert.equal(uploads.readInstagram(d2, 'j').status, 'none');
+  }
+});
+
 test('publishReel: never posts unless enabled, configured, and YouTube is recorded as uploaded', async () => {
   for (const [d, o, why] of [
     [job(), { cfg: { instagramUploadEnabled: false } }, /INSTAGRAM_UPLOAD_ENABLED is false/],
@@ -143,6 +164,33 @@ test('publishReel: errors before publish are definite failures; token scrubbed; 
   const d3 = job();
   const r3 = await go(d3, mockFetch({ container: () => { throw new Error('getaddrinfo ENOTFOUND graph.test'); } }));
   assert.equal(r3.status, 'failed'); assert.match(r3.error, /ENOTFOUND/);
+});
+
+test('publishReel: a failed upload to rupload is retried on a FRESH container (bounded), never published twice', async () => {
+  // Real-world: rupload answered ProcessingFailedError / FILE_NOT_FOUND intermittently for the
+  // same 10 MB file that uploaded fine on the next try. A failed container is dead, so each
+  // retry creates a new one; nothing is published before media_publish, so this is safe.
+  let ups = 0; let conts = 0;
+  const flaky = mockFetch({
+    container: ({ reply }) => reply(200, { id: `1799900000000000${++conts}` }),
+    upload: ({ reply }) => (++ups < 3 ? reply(400, { debug_info: { retriable: false, type: 'ProcessingFailedError', message: 'Request processing failed' } }) : reply(200, { success: true })),
+  });
+  const d = job();
+  const r = await go(d, flaky);
+  assert.equal(r.status, 'uploaded');
+  assert.equal(conts, 3); assert.equal(ups, 3);
+  assert.equal(flaky.calls.filter((c) => /media_publish/.test(c.url)).length, 1);
+  assert.equal(JSON.parse(flaky.calls.find((c) => /media_publish/.test(c.url)).body).creation_id, '17999000000000003', 'publishes the container that uploaded');
+  const rec = uploads.readInstagram(d, 'j');
+  assert.equal(rec.attempts, 1, 'one attempt, several upload tries'); assert.equal(rec.container_id, '17999000000000003');
+  // the upload request carries no Content-Type (as in Meta's sample request)
+  assert.ok(!Object.keys(flaky.calls[1].headers).some((h) => /content-type/i.test(h)));
+  // all tries fail -> failed, uploadTries containers, never published
+  const d2 = job(); const always = mockFetch({ upload: [400, { debug_info: { type: 'ProcessingFailedError' } }] });
+  const r2 = await go(d2, always, { uploadTries: 2 });
+  assert.equal(r2.status, 'failed'); assert.match(r2.error, /2 tries/);
+  assert.equal(always.calls.filter((c) => /\/media$/.test(c.url)).length, 2);
+  assert.ok(!always.calls.some((c) => /media_publish/.test(c.url)));
 });
 
 test('publishReel: a publish that may have gone through is UNCERTAIN and blocks every retry', async () => {

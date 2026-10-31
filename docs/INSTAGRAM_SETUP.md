@@ -9,9 +9,14 @@ setup below and set `INSTAGRAM_UPLOAD_ENABLED=true`.
 - n8n calls `POST /jobs/:id/instagram/publish` on the engine after the YouTube outcome is final.
   The engine posts the Reel itself (it has the video file, so nothing needs a public URL):
   1. create a Reels container (`media_type=REELS`, `upload_type=resumable`, caption, cover frame)
-  2. upload `video.mp4` to `rupload.facebook.com`
+  2. upload `video.mp4` to `rupload.facebook.com` (rupload sometimes rejects a good file with
+     `ProcessingFailedError` and accepts it on the next try, so a failed upload is retried up to
+     3 times, each on a fresh container; nothing is published before step 4)
   3. wait until Instagram has processed it (`status_code=FINISHED`, checks every 5 s, max 5 min)
   4. `media_publish` -> the Reel is live; the permalink is fetched and recorded
+- The Reel is the YouTube `video.mp4` unless `metadata.json` → `instagram.video_file` names an
+  Instagram-only re-render in the same job folder (used for the Shorts published before the cold
+  open + music format: `instagram.mp4`, same plan and seed, the YouTube file is untouched).
 - It only posts when **all** of these hold: `INSTAGRAM_UPLOAD_ENABLED=true`, `INSTAGRAM_USER_ID`
   and `INSTAGRAM_ACCESS_TOKEN` set, and the job's YouTube upload is recorded as `uploaded`.
 - State lives in `<job dir>/instagram.json`, with the same rules as `upload.json`: a posted job is

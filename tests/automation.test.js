@@ -211,7 +211,7 @@ function fakeCompleteJob(outputDir, { seed = 4242, source = 'pbs-2026-01-01', st
 async function withServer(fn, opts = {}, prepare = () => {}) {
   const outputDir = tmp(), pendingRunsDir = tmp('pbs-pend-');
   prepare(outputDir, pendingRunsDir);
-  const { server } = createServer(Object.assign({ outputDir, pendingRunsDir, apiKey: KEY, quiet: true, youtubeUploadEnabled: false, youtubeVisibility: 'private', telegramChatId: '', groqKey: '', groqModel: '' }, opts));
+  const { server } = createServer(Object.assign({ outputDir, pendingRunsDir, apiKey: KEY, quiet: true, youtubeUploadEnabled: false, youtubeVisibility: 'private', telegramChatId: '', groqKey: '', groqModel: '', instagramUploadEnabled: false, instagramUserId: '', instagramAccessToken: '' }, opts));
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
   const base = `http://127.0.0.1:${server.address().port}`;
   const call = async (method, p, body, key = KEY) => {

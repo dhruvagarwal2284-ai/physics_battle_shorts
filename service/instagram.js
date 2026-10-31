@@ -75,9 +75,9 @@ async function checkAccount(cfg, opts = {}) {
 /**
  * Post one job's video as a Reel. Never throws for Instagram problems: returns
  * { status: 'uploaded'|'failed'|'uncertain'|'skipped'|'not_attempted'|'already_uploaded', ... }.
- * @param o.jobDir, o.jobId, o.cfg, o.runKey, o.log, o.fetchImpl, o.pollMs, o.maxPolls
+ * @param o.jobDir, o.jobId, o.cfg, o.runKey, o.log, o.fetchImpl, o.pollMs, o.maxPolls, o.uploadTries, o.uploadRetryMs
  */
-async function publishReel({ jobDir, jobId, cfg, runKey = null, log = () => {}, fetchImpl, pollMs = 5000, maxPolls = 60, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+async function publishReel({ jobDir, jobId, cfg, runKey = null, log = () => {}, fetchImpl, pollMs = 5000, maxPolls = 60, uploadTries = 3, uploadRetryMs = 10000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const cur = uploads.readInstagram(jobDir, jobId);
   if (cur.status === 'uploaded') return { status: 'already_uploaded', media_id: cur.media_id, permalink: cur.permalink || null };
   if (cur.status === 'uploading') return { status: 'uncertain', container_id: cur.container_id || null, error: `an earlier Instagram attempt (${cur.attempt_started_at}) never reported back; check the account and reconcile (docs/INSTAGRAM_SETUP.md)` };
@@ -87,9 +87,14 @@ async function publishReel({ jobDir, jobId, cfg, runKey = null, log = () => {}, 
   if (yt.status !== 'uploaded') return { status: 'not_attempted', reason: `the YouTube upload is ${yt.status}; Instagram only follows a successful YouTube upload` };
   let meta;
   try { meta = JSON.parse(fs.readFileSync(path.join(jobDir, 'metadata.json'), 'utf8')); } catch (e) { return { status: 'not_attempted', reason: `metadata.json unreadable: ${e.message}` }; }
-  const video = path.join(jobDir, 'video.mp4');
-  if (!fs.existsSync(video)) return { status: 'not_attempted', reason: 'video.mp4 missing' };
   const ig = meta.instagram || {};
+  // Normally the Reel is the YouTube video.mp4. metadata.instagram.video_file may name an
+  // Instagram-only re-render in the same job dir (e.g. an older Short re-rendered in the
+  // current format); only a plain *.mp4 file name is accepted, never a path.
+  const videoName = ig.video_file == null ? 'video.mp4' : String(ig.video_file);
+  if (!/^[\w.-]{1,80}\.mp4$/.test(videoName) || videoName.startsWith('.')) return { status: 'not_attempted', reason: `metadata.instagram.video_file "${videoName.slice(0, 80)}" is not a plain .mp4 file name` };
+  const video = path.join(jobDir, videoName);
+  if (!fs.existsSync(video)) return { status: 'not_attempted', reason: `${videoName} missing` };
   const caption = String(ig.caption || meta.title || '').slice(0, 2200);
 
   const start = uploads.updateInstagram(jobDir, jobId, { status: 'uploading', run_key: runKey });
@@ -102,18 +107,34 @@ async function publishReel({ jobDir, jobId, cfg, runKey = null, log = () => {}, 
   };
   let containerId;
   try {
-    // 2. container
-    const cont = await c.call('POST', `${c.graph}/${cfg.instagramUserId}/media`, { json: {
-      media_type: 'REELS', upload_type: 'resumable', caption, share_to_feed: ig.share_to_feed !== false,
-      thumb_offset: Number.isFinite(ig.thumb_offset_ms) ? Math.max(0, Math.round(ig.thumb_offset_ms)) : 0,
-    } });
-    containerId = String(cont.id || '');
-    if (!/^\d{5,30}$/.test(containerId)) return fail(`no container id returned (${JSON.stringify(cont).slice(0, 200)})`);
-    uploads.updateInstagram(jobDir, jobId, { container_id: containerId });
-    // 3. upload the file
+    // 2 + 3. container, then upload the file. rupload sometimes rejects a perfectly good file
+    // (ProcessingFailedError, container left with FILE_NOT_FOUND, 0 bytes) and accepts the same
+    // bytes on the next try. A container whose upload failed is dead, so every try creates a
+    // fresh one (unpublished containers expire after 24 h). Nothing is published here, so
+    // retrying is safe; a container refusal (e.g. bad token) is not retried.
     const bytes = fs.readFileSync(video);
-    const up = await c.call('POST', `${c.upload}/${containerId}`, { auth: 'OAuth', body: bytes, headers: { offset: '0', file_size: String(bytes.length), 'Content-Type': 'application/octet-stream' }, timeout: 120000 });
-    if (up && up.success === false) return fail(`upload refused: ${JSON.stringify(up).slice(0, 200)}`);
+    let lastUploadError = null;
+    for (let t = 1; t <= uploadTries; t++) {
+      const cont = await c.call('POST', `${c.graph}/${cfg.instagramUserId}/media`, { json: {
+        media_type: 'REELS', upload_type: 'resumable', caption, share_to_feed: ig.share_to_feed !== false,
+        thumb_offset: Number.isFinite(ig.thumb_offset_ms) ? Math.max(0, Math.round(ig.thumb_offset_ms)) : 0,
+      } });
+      containerId = String(cont.id || '');
+      if (!/^\d{5,30}$/.test(containerId)) return fail(`no container id returned (${JSON.stringify(cont).slice(0, 200)})`);
+      uploads.updateInstagram(jobDir, jobId, { container_id: containerId });
+      try {
+        // Headers as in Meta's sample request: no Content-Type.
+        const up = await c.call('POST', `${c.upload}/${containerId}`, { auth: 'OAuth', body: bytes, headers: { offset: '0', file_size: String(bytes.length) }, timeout: 300000 });
+        if (up && up.success === false) throw new GraphError(`upload refused: ${JSON.stringify(up).slice(0, 200)}`);
+        lastUploadError = null;
+        break;
+      } catch (e) {
+        lastUploadError = e;
+        log(`${jobId} instagram: upload try ${t}/${uploadTries} (container ${containerId}) failed: ${e.message}`);
+        if (t < uploadTries) await sleep(uploadRetryMs);
+      }
+    }
+    if (lastUploadError) return fail(`${lastUploadError.message} (after ${uploadTries} tries)`);
     // 4. wait for processing
     let state = null;
     for (let i = 0; i < maxPolls; i++) {
