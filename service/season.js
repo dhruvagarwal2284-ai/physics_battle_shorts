@@ -195,12 +195,23 @@ function seasonCounts({ sourceDir, lbRoot, exclude = new Set(), clock, registere
   return { season: n, counts, roster };
 }
 
-/** Per-job presentation extras (stored in battle.json): the defending champion's crown. */
+/**
+ * Per-job presentation extras (stored in battle.json): the season the battle counts for (drawn
+ * as the "S<n>" tag under the stats) and the defending champion's crown. `season` is null when
+ * the matchup is not on that season's frozen roster (it will not count in the table).
+ */
 function presentationFor({ lbRoot, clock, plan, fighters, nowIso = new Date().toISOString() }) {
   const n = clock.seasonAt(Date.parse(nowIso));
   const champ = n ? defendingChampion(lbRoot, n) : null;
   const fs2 = fighters || (plan && plan.fighters) || [];
-  return { season: n || null, crown: champ && fs2.includes(champ) ? champ : null };
+  let onRoster = true;
+  if (n) {
+    try {
+      const r = JSON.parse(fs.readFileSync(rosterFile(lbRoot, n), 'utf8')).roster;
+      if (Array.isArray(r) && r.length) onRoster = r.some((m) => pairKey(m.fighters) === pairKey(fs2));
+    } catch (_) { /* roster not frozen yet: every registered matchup joins it */ }
+  }
+  return { season: n && onRoster ? n : null, crown: champ && fs2.includes(champ) ? champ : null };
 }
 
 module.exports = {

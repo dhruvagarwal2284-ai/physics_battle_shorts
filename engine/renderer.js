@@ -64,6 +64,8 @@
     // the defending season champion's crown.
     const presentation = scenario.presentation || {};
     const crownOn = presentation.crown && L.crown ? presentation.crown : null;
+    // ...and the season this battle counts for ("S1" under the stats).
+    const seasonN = Number.isInteger(presentation.season) && presentation.season > 0 && L.seasonTag ? presentation.season : null;
 
     const baked = new Map();
     const spriteOf = (obj) => {
@@ -834,6 +836,13 @@
       }
     }
 
+    /** Season tag: dim pixel "SEASON <n>" in the arena's top-left corner (mirrors the watermark). */
+    function drawSeasonTag() {
+      if (!seasonN) return;
+      const T = L.seasonTag;
+      pixText(T.format.replace('{n}', String(seasonN)), A.x + T.pad, A.y + T.pad + (G.FONT_H + 2) * T.scale / 2, T.scale, TH.text, T.alpha, 'left');
+    }
+
     function drawResult() {
       const b = fx.banner;
       if (!b) return;
@@ -871,6 +880,7 @@
       ctx.beginPath(); ctx.rect(A.x, A.y, A.w, A.h); ctx.clip();
       if (sh > 0.05) ctx.translate(Math.round(Math.sin(st.frame * 2.3) * sh), Math.round(Math.cos(st.frame * 3.1) * sh));
       drawWatermark();
+      drawSeasonTag();
       if (st.hazards) drawPads();
       drawProjectiles((p) => p.state === 'stuck' || p.state === 'loose');
       drawProjectiles((p) => p.state === 'embedded');

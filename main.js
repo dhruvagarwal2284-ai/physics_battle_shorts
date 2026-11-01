@@ -82,6 +82,9 @@ async function cmdGenerate(opts) {
     const v = validatePlan(raw.plan && !raw.scenario_id ? raw.plan : raw.scenario && !raw.scenario_id ? raw.scenario : raw);
     if (!v.ok) throw new UserError(`Invalid plan:\n${v.errors.map((e) => `  ${e.path}: ${e.message}`).join('\n')}`);
     ({ scenario, defs } = registry.resolve(v.plan));
+    // A job's battle.json carries presentation extras (season tag, crown): keep them so a
+    // re-render looks like the original video. Presentation only; the simulation never reads it.
+    if (raw.presentation && typeof raw.presentation === 'object') scenario.presentation = raw.presentation;
     id = v.plan.scenario_id; seedDefault = v.plan.seed;
   } else {
     if (!id || id === true) throw new UserError('Missing --scenario (see: node main.js list)');

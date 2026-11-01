@@ -60,3 +60,47 @@ test('frame 0: the crown sits on the champion only, the watermark is in the aren
   }
   assert.ok(other > tw * th * 0.15, `watermark pixels in the corner (${other})`);
 });
+
+test('season tag: "SEASON <n>" in the arena top-left only when the job counts for a season; sim unchanged', { timeout: 180000 }, async () => {
+  const T = LAYOUT.seasonTag, A = LAYOUT.arena, W = LAYOUT.watermark;
+  const label = T.format.replace('{n}', '12');
+  for (const ch of label) assert.ok(G.FONT[ch], `glyph for "${ch}"`);
+  const tw = G.textWidth(T.format.replace('{n}', '1')) * T.scale, th = (G.FONT_H + 2) * T.scale;
+  // Platform-safe: inside the arena (clear of the Shorts/Reels bottom + right-edge overlays)
+  // and clear of the watermark in the opposite corner.
+  assert.ok(A.x + T.pad + G.textWidth(label) * T.scale < A.x + A.w - W.pad - G.textWidth(W.text) * W.scale - 40, 'tag and watermark do not meet');
+  assert.ok(A.y + T.pad + th < LAYOUT.height * 0.75, 'tag sits above the bottom overlay zone');
+  const v = validatePlan({ scenario_id: 'sword_vs_bow', seed: 4, arena: 'open', duration: 55, abilities: { fighter_a: [], fighter_b: [] } });
+  const make = (presentation) => { const r = registry.resolve(v.plan); if (presentation) r.scenario.presentation = presentation; return r; };
+  const hash = (r) => { const b = runHeadless({ Matter, scenario: r.scenario, defs: r.defs, objects, layout: LAYOUT, seed: 4, fps: 60 }); return crypto.createHash('sha1').update(JSON.stringify([b.summary(), b.state.events])).digest('hex'); };
+  const tagged = make({ season: 1, crown: null }), plain = make({ season: null, crown: null });
+  assert.equal(hash(tagged), hash(plain), 'presentation never changes the simulation');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pbs-season-'));
+  const shot = async (r, name, f) => { const d = path.join(dir, name); fs.mkdirSync(d); return (await captureStills({ scenario: r.scenario, defs: r.defs, seed: 4, fps: 60, width: 1080, height: 1920 }, [f], d))[0]; };
+  const x0 = A.x + T.pad, y0 = A.y + T.pad;
+  for (const f of [0, 900]) {
+    const a = rgb(await shot(tagged, `a${f}`, f)), b = rgb(await shot(plain, `b${f}`, f));
+    let diffIn = 0, diffOut = 0;
+    for (let y = 0; y < 1920; y++) for (let x = 0; x < 1080; x++) {
+      const i = (y * 1080 + x) * 3;
+      if (a[i] === b[i] && a[i + 1] === b[i + 1] && a[i + 2] === b[i + 2]) continue;
+      const inBox = x >= x0 - 2 && x <= x0 + tw + 2 && y >= y0 - 2 && y <= y0 + th + 2;
+      if (inBox) diffIn++; else diffOut++;
+    }
+    assert.ok(diffIn > tw * th * 0.1, `frame ${f}: tag drawn (${diffIn} px)`);
+    assert.equal(diffOut, 0, `frame ${f}: nothing else on screen changes`);
+  }
+});
+
+test('presentationFor: season only for matchups on the frozen roster', () => {
+  const Season = require('../service/season');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pbs-roster-'));
+  const clock = Season.seasonClock('2026-11-01');
+  const now = '2026-11-02T10:00:00.000Z';
+  assert.equal(Season.presentationFor({ lbRoot: root, clock, plan: { fighters: ['sword', 'bow'] }, nowIso: now }).season, 1, 'no frozen roster yet: counts');
+  fs.mkdirSync(path.join(root, 'seasons'), { recursive: true });
+  fs.writeFileSync(Season.rosterFile(root, 1), JSON.stringify({ season: 1, roster: [{ scenario_id: 'sword_vs_bow', fighters: ['sword', 'bow'] }] }));
+  assert.equal(Season.presentationFor({ lbRoot: root, clock, plan: { fighters: ['bow', 'sword'] }, nowIso: now }).season, 1);
+  assert.equal(Season.presentationFor({ lbRoot: root, clock, plan: { fighters: ['hammer', 'bow'] }, nowIso: now }).season, null, 'not on the roster: no tag');
+  assert.equal(Season.presentationFor({ lbRoot: root, clock, plan: { fighters: ['sword', 'bow'] }, nowIso: '2026-10-30T10:00:00.000Z' }).season, null, 'pre-season: no tag');
+});

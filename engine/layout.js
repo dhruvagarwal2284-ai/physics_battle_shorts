@@ -39,6 +39,12 @@
     // The defending season champion wears a pixel crown above its HP bar (presentation only;
     // set per job from the published season finale, see service/season.js).
     crown: { scale: 7, color: '#f5cf57', color2: '#b8862b', gap: 6 },
+    // Season tag ("SEASON 1") on every battle that counts for a season (battle.json
+    // presentation.season; presentation only). Inside the arena's top-left corner, mirroring the
+    // watermark: the strip under the stats and the right edge are covered by the YouTube Shorts /
+    // Reels overlays (title, Subscribe/Follow, caption, like/comment/share column), the arena
+    // corner is not. Under everything that moves, slightly brighter than the credit.
+    seasonTag: { format: 'SEASON {n}', scale: 4, alpha: 0.75, pad: 16 },
   };
 
   return { LAYOUT };
