@@ -25,7 +25,16 @@ function load() {
   if (cache) return cache;
   const scenarios = {}, arenas = {};
   for (const f of listJson(path.join(REG_DIR, 'scenarios'))) { const s = readJson(f); scenarios[s.scenario_id] = s; }
-  for (const f of listJson(path.join(REG_DIR, 'arenas'))) { const a = readJson(f); arenas[a.arena_id] = a; }
+  // Arenas: every entry (obstacles, materials, hazard / pad parameters) must pass the
+  // engine's own validator and caps (engine/arena.js), or the registry refuses to load.
+  const { validateArena } = require('../engine/arena');
+  for (const f of listJson(path.join(REG_DIR, 'arenas'))) {
+    const a = readJson(f);
+    const errs = validateArena(a);
+    if (errs.length) throw new Error(`${path.relative(ROOT, f)}: ${errs.join('; ')}`);
+    arenas[a.arena_id] = a;
+  }
+  for (const s of Object.values(scenarios)) for (const id of s.arenas || []) if (!arenas[id]) throw new Error(`registry scenario ${s.scenario_id}: unknown arena ${id}`);
   const defs = readJson(path.join(ROOT, 'data', 'objects.json'));
   // Ability registry: every definition must pass the engine's own validator.
   const { validateDef } = require('../engine/abilities');

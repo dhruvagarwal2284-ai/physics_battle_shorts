@@ -55,6 +55,21 @@ function config() {
     pendingRunsDir: env.PBS_PENDING_RUNS_DIR && env.PBS_PENDING_RUNS_DIR.trim()
       ? path.resolve(ROOT, env.PBS_PENDING_RUNS_DIR.trim())
       : path.join(require('os').homedir(), '.n8n-files', 'physics_battle_shorts', 'pending_runs'),
+    // Weekly weapon leaderboard (service/leaderboard*.js). OFF unless LEADERBOARD_ENABLED=true.
+    // Snapshots go to <OUTPUT_DIR>/leaderboards/<date>/; the published battles it counts are read
+    // (read-only) from LEADERBOARD_SOURCE_DIR (default: OUTPUT_DIR, i.e. this engine's own jobs).
+    leaderboardEnabled: /^(1|true|yes)$/i.test(env.LEADERBOARD_ENABLED || 'false'),
+    leaderboardDir: path.join(out, 'leaderboards'),
+    leaderboardSourceDir: env.LEADERBOARD_SOURCE_DIR && env.LEADERBOARD_SOURCE_DIR.trim() ? path.resolve(ROOT, env.LEADERBOARD_SOURCE_DIR.trim()) : out,
+    leaderboardExclude: require('./leaderboard').loadExclude({ extra: env.LEADERBOARD_EXCLUDE_VIDEO_IDS || '' }),
+    // Public image hosting for the Instagram carousel (Instagram needs a public image_url):
+    // the slides are committed to a GitHub Pages repo via the REST contents API. The token is
+    // a secret (only in .env; never logged, recorded or returned).
+    pagesGithubRepo: /^[\w.-]+\/[\w.-]+$/.test(String(env.PAGES_GITHUB_REPO || '').trim()) ? String(env.PAGES_GITHUB_REPO).trim() : 'code0r-ops/code0r-ops.github.io',
+    pagesGithubToken: String(env.PAGES_GITHUB_TOKEN || '').trim(),
+    pagesGithubBranch: /^[\w./-]{1,100}$/.test(String(env.PAGES_GITHUB_BRANCH || '').trim()) ? String(env.PAGES_GITHUB_BRANCH).trim() : '',
+    pagesBaseUrl: String(env.PAGES_BASE_URL || 'https://code0r-ops.github.io').trim().replace(/\/+$/, ''),
+    githubApiBase: String(env.GITHUB_API_BASE || 'https://api.github.com').trim().replace(/\/+$/, ''),
   };
 }
 

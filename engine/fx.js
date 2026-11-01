@@ -114,6 +114,24 @@
     bus.on(EV.CRITICAL_HIT, (e) => addDamage(e.attacker, e.amount, e.frame));
     bus.on(EV.ABILITY_HIT, (e) => { if (e.direct) addDamage(e.by, e.amount, e.frame); });
 
+    // ---- arena hazards / pads (only emitted in arenas that have them) ----
+    // Hazard damage credited to the opponent counts in the opponent's Damage counter
+    // exactly like a hit (white "<LABEL> -N" + the counter's "+N"); uncredited hazard damage
+    // is nobody's: a smaller grey "<LABEL> -N" at the contact, never in either counter.
+    fx.padFx = {};
+    bus.on(EV.HAZARD_HIT, (e) => {
+      const tgt = byName(e.target);
+      popup({ x: e.x, y: e.y, target: e.target, amount: e.amount, crit: false, heavy: false, cls: e.credited_to ? 'normal' : 'glancing' });
+      const pp = fx.popups[fx.popups.length - 1];
+      pp.text = `${e.label} -${e.amount}`;
+      pp.size = e.credited_to ? 48 : 40;
+      if (e.credited_to) addDamage(e.credited_to, e.amount, e.frame);
+      if (tgt) fx.hud[tgt.name].flash = 1;
+      flash(e.x, e.y, 2, 0.06);
+      chips(e.x, e.y, 4, 340, [tgt ? tgt.color : '#f2f2f0', e.hazard === 'pendulum' ? '#8c6239' : '#c3cbd4'], 0.3);
+    });
+    bus.on(EV.PAD_BOUNCE, (e) => { fx.padFx[e.pad] = 0; });
+
     // ---- abilities: small pixel bursts, a short name tag, trails for dashing bodies / magic bolts.
     const abilDef = (id) => (state.abil && state.abil.defs[id]) || null;
     const shortName = (d) => ((d.ui && d.ui.short) || d.display_name).toUpperCase();
@@ -232,6 +250,7 @@
       for (const pp of fx.dmgPops) pp.age += h;
       fx.dmgPops = fx.dmgPops.filter((pp) => pp.age < pp.life);
       for (const k of Object.keys(fx.dmgBump)) fx.dmgBump[k] += h;
+      for (const k of Object.keys(fx.padFx)) fx.padFx[k] += h;
     }
 
     return { fx, update, lowHealthFraction: cfg.lowHealth, shortName };

@@ -1,0 +1,22 @@
+{
+  "arena_id": "pendulum",
+  "name": "Pendulum",
+  "description": "A heavy log swings on two chains from the middle of the ceiling between two tilted side ledges, over corner ramps. The log is a real swinging body: it smacks whoever it meets, and a hard hit from it hurts; damage from being knocked into it counts for the opponent.",
+  "balance_by_scenario": {
+    "hammer_vs_bow": {"hammer_power": 0.85},
+    "shield_vs_bow": {"shield_power": 0.8},
+    "sword_vs_bow": {"sword_power": 0.8},
+    "sword_vs_shield": {"sword_power": 1.05}
+  },
+  "arena": {
+    "mirror": "seeded",
+    "obstacles": [
+      { "type": "wedge", "corner": "bl", "w": 170, "h": 110 },
+      { "type": "wedge", "corner": "br", "w": 170, "h": 110 },
+      { "type": "ledge", "x": 0.13, "y": 0.6, "w": 150, "h": 24, "angle": 0.12, "bevel": 10, "friction": 0.12, "restitution": 0.5, "keel": 30 },
+      { "type": "ledge", "x": 0.87, "y": 0.6, "w": 150, "h": 24, "angle": -0.12, "bevel": 10, "friction": 0.12, "restitution": 0.5, "keel": 30 },
+      { "type": "pendulum", "x": 0.5, "length": 560, "log": { "w": 209, "h": 55 }, "density": 0.018, "amplitude": [0.6, 0.78], "restitution": 0.35, "friction": 0.3,
+        "hazard": { "label": "LOG", "min_speed": 330, "ref_speed": 900, "damage": 3, "max_damage": 6, "cooldown": 1.0, "knockback": 100 } }
+    ]
+  }
+}

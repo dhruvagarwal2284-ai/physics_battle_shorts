@@ -411,3 +411,138 @@ test('Windows startup tasks: supervisors run in a headless console and stop-serv
   const stop = W('stop-services.ps1');
   assert.ok(stop.indexOf('start-engine') > 0 && stop.indexOf('start-engine') < stop.indexOf('Get-NetTCPConnection'), 'supervisors are stopped before the listeners');
 });
+
+// ================================================================= weekly weapon leaderboard
+const lbWf = gen.buildLeaderboardWorkflow();
+const LBC = gen.CODE_LB;
+const LB_SCHED = 'Weekly Sun 18:00 IST';
+const LBCTX = { run_key: 'pbs-lb-2026-11-01', run_date_ist: '2026-11-01', engine_url: 'http://127.0.0.1:3810', execution_id: '4711', started_at: '2026-11-01T12:30:00.000Z', health_wait_seconds: 15, health_max_checks: 8, poll_seconds: 10, max_polls: 90 };
+
+test('leaderboard workflow: manual + Sunday 18:00 Asia/Kolkata, failure workflow attached, imported inactive, clear of the daily slots', () => {
+  assert.equal(lbWf.active, false);
+  assert.equal(lbWf.id, gen.LEADERBOARD_ID);
+  assert.equal(lbWf.settings.timezone, 'Asia/Kolkata');
+  assert.equal(lbWf.settings.errorWorkflow, errWf.id);
+  assert.equal(lbWf.nodes.indexOf(byName(lbWf, 'Manual trigger')), 0, 'manual trigger first');
+  const sched = byName(lbWf, LB_SCHED);
+  assert.deepEqual(sched.parameters.rule.interval, [{ field: 'weeks', weeksInterval: 1, triggerAtDay: [0], triggerAtHour: 18, triggerAtMinute: 0 }]);
+  // an EXTRA post: at least 2 h before the first daily battle slot, never on a slot
+  const mins = (s) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3, 5));
+  for (const s of gen.SCHEDULE.slots) assert.ok(mins(s) - mins(gen.LB_SCHEDULE.time) >= 120, `leaderboard clear of the ${s} slot`);
+  assert.equal(new Set(lbWf.nodes.map((n) => n.name)).size, lbWf.nodes.length, 'unique node names');
+  for (const [from, c] of Object.entries(lbWf.connections)) for (const o of c.main) for (const l of o) assert.ok(byName(lbWf, l.node), `${from} -> ${l.node}`);
+  assert.notEqual(lbWf.id, prod.id);
+});
+
+test('leaderboard workflow: YouTube only after QA gate, the switches, the download and "Mark uploading"', () => {
+  const MUST = ['Engine healthy?', 'Get automation config', 'Leaderboard enabled?', 'Snapshot ref', 'QA gate', 'Get upload record', 'Upload decision', 'Upload enabled?', 'Check download', 'Mark uploading', 'Check uploading'];
+  const check = (wf) => {
+    for (const trigger of ['Manual trigger', LB_SCHED]) {
+      const ps = paths(wf, trigger, 'YouTube upload');
+      assert.ok(ps.length > 0, 'YouTube is reachable');
+      for (const p of ps) {
+        for (const must of MUST) assert.ok(p.includes(must), `${must} on every path to YouTube: ${p.join(' > ')}`);
+        assert.ok(p.indexOf('QA gate') < p.indexOf('Mark uploading') && p.indexOf('Mark uploading') < p.indexOf('YouTube upload'));
+      }
+    }
+  };
+  check(lbWf);
+  const E = edges(lbWf);
+  assert.deepEqual(E['Leaderboard enabled?'], [{ to: 'Generate leaderboard', out: 0 }, { to: 'Leaderboard disabled', out: 1 }]);
+  assert.deepEqual(E['Leaderboard disabled'] || [], [], 'switch off: the run just ends');
+  assert.deepEqual(E['Upload enabled?'], [{ to: 'Download video', out: 0 }, { to: 'Mark skipped', out: 1 }]);
+  assert.deepEqual(E['Already uploaded?'][0], { to: 'Final upload record', out: 0 });
+  // the rule bites: a shortcut around the QA gate or "Mark uploading" is caught
+  for (const [from, to] of [['Get snapshot', 'Get upload record'], ['Check download', 'Check uploading']]) {
+    const bad = JSON.parse(JSON.stringify(lbWf));
+    bad.connections[from].main[0].push({ node: to, type: 'main', index: 0 });
+    assert.throws(() => check(bad), /on every path to YouTube/);
+  }
+});
+
+test('leaderboard workflow: video id recorded right after upload; thumbnail, Instagram and Telegram are best effort; loops bounded', () => {
+  const E = edges(lbWf);
+  assert.deepEqual(E['YouTube upload'], [{ to: 'Check upload response', out: 0 }, { to: 'Classify upload error', out: 1 }]);
+  assert.deepEqual(E['Check upload response'], [{ to: 'Record uploaded', out: 0 }]);
+  assert.deepEqual(E['Final upload record'], [{ to: 'Post carousel to Instagram', out: 0 }]);
+  const yt = byName(lbWf, 'YouTube upload');
+  assert.equal(yt.onError, 'continueErrorOutput'); assert.equal(yt.disabled, undefined);
+  assert.equal(yt.parameters.options.privacyStatus, "={{ $('Check config').first().json.youtube_visibility }}");
+  assert.equal(yt.parameters.categoryId, "={{ $('QA gate').first().json.category_id }}");
+  for (const n of ['Telegram success', 'Download thumbnail', 'Set thumbnail', 'Record thumbnail', 'Post carousel to Instagram', 'Instagram outcome']) assert.equal(byName(lbWf, n).onError, 'continueRegularOutput', n);
+  assert.deepEqual([byName(lbWf, 'Telegram success').retryOnFail, byName(lbWf, 'Telegram success').maxTries], [true, 3]);
+  for (const rec of ['Record run', 'Record uploaded', 'Mark uploading', 'YouTube upload']) {
+    assert.equal(reachable(lbWf, 'Telegram success').has(rec), false);
+    if (rec !== 'Record run') assert.equal(reachable(lbWf, 'Post carousel to Instagram').has(rec), false, `Instagram cannot lead back to ${rec}`);
+  }
+  const ig = byName(lbWf, 'Post carousel to Instagram');
+  assert.match(ig.parameters.url, /\/leaderboard\/\{\{ \$\('Snapshot ref'\)\.first\(\)\.json\.id \}\}\/instagram\/publish$/);
+  assert.ok(ig.parameters.options.timeout >= 360000 && ig.parameters.options.timeout <= 600000, 'covers the 5 min Pages wait');
+  const back = [];
+  for (const [from, list] of Object.entries(E)) for (const e of list) if (reachable(lbWf, e.to).has(from)) back.push(from, e.to);
+  for (const n of new Set(back)) assert.ok(['Engine health', 'Health check', 'Engine healthy?', 'Wait for engine', 'Snapshot status', 'Snapshot state', 'Snapshot finished?', 'Wait for snapshot'].includes(n), `unexpected loop through ${n}`);
+  assert.throws(() => run(LBC.SNAPSHOT_STATE, { json: { statusCode: 200, body: { status: 'rendering' } }, nodes: { 'Run context': LBCTX, 'Snapshot ref': { id: 'lb_20261101' } }, runIndex: 89 }), /Timed out after 90 polls/);
+  for (const w of ['Wait for engine', 'Wait for snapshot']) assert.equal(byName(lbWf, w).parameters.unit, 'seconds');
+  const txt = JSON.stringify(lbWf);
+  assert.doesNotMatch(txt, /graph\.facebook\.com|api\.github\.com|PAGES_GITHUB_TOKEN|INSTAGRAM_ACCESS_TOKEN|youtube_upload_enabled:\s*(true|false)/);
+  for (const n of ['Get automation config', 'Generate leaderboard', 'Mark skipped', 'Mark uploading', 'Record uploaded', 'Record upload failed', 'Record thumbnail', 'Post carousel to Instagram', 'Record run']) assert.equal(byName(lbWf, n).credentials.httpHeaderAuth.name, 'Physics Engine API', n);
+  for (const n of lbWf.nodes.filter((q) => q.type === 'n8n-nodes-base.httpRequest' && /Mark|Record|Generate|Post/.test(q.name))) assert.match(n.parameters.url, /\/(leaderboard|runs)/, `${n.name} talks to the leaderboard endpoints, never /jobs`);
+});
+
+test('leaderboard run context: one run key per week (the Sunday, India time)', () => {
+  const at = (iso) => run(LBC.RUN_CONTEXT, { now: Date.parse(iso) })[0].json.run_key;
+  assert.equal(at('2026-11-01T12:30:00Z'), 'pbs-lb-2026-11-01');   // Sun 18:00 IST
+  assert.equal(at('2026-11-01T18:29:59Z'), 'pbs-lb-2026-11-01');   // Sun 23:59:59 IST
+  assert.equal(at('2026-11-04T05:00:00Z'), 'pbs-lb-2026-11-01');   // Wed: a manual rerun reuses this week's snapshot
+  assert.equal(at('2026-11-07T18:29:59Z'), 'pbs-lb-2026-11-01');   // Sat 23:59:59 IST
+  assert.equal(at('2026-11-07T18:30:00Z'), 'pbs-lb-2026-11-08');   // next Sunday 00:00 IST
+  assert.match(at('2026-11-01T12:30:00Z'), require('../service/leaderboard').RUN_KEY_RE, 'the engine maps this key to the snapshot date');
+});
+
+test('leaderboard nodes: config, generate, QA gate and summary stop or report correctly', () => {
+  const base = { 'Run context': LBCTX };
+  assert.throws(() => run(LBC.CHECK_CONFIG, { json: { statusCode: 200, body: { youtube_upload_enabled: false, youtube_visibility: 'private' } }, nodes: base }), /leaderboard_enabled/);
+  const c = run(LBC.CHECK_CONFIG, { json: { statusCode: 200, body: { youtube_upload_enabled: false, youtube_visibility: 'private', leaderboard_enabled: false } }, nodes: base })[0].json;
+  assert.equal(c.leaderboard_enabled, false);
+  assert.equal(run(LBC.DISABLED, { nodes: base })[0].json.skipped, true);
+  assert.throws(() => run(LBC.CHECK_GENERATE, { json: { statusCode: 409, body: { error: 'leaderboard lb_20261101 failed 3 times' } }, nodes: base }), /not generated: .*failed 3 times/);
+  assert.throws(() => run(LBC.CHECK_GENERATE, { json: { error: { message: 'ECONNREFUSED' } }, nodes: base }), /unreachable/);
+  assert.throws(() => run(LBC.CHECK_GENERATE, { json: { statusCode: 200, body: { id: '../x' } }, nodes: base }), /request failed/);
+  assert.deepEqual(run(LBC.CHECK_GENERATE, { json: { statusCode: 200, body: { id: 'lb_20261101', reused: true, status: 'complete' } }, nodes: base })[0].json, { id: 'lb_20261101', reused: true, status: 'complete' });
+  const nodes = { 'Run context': LBCTX, 'Snapshot ref': { id: 'lb_20261101' } };
+  const files = Object.fromEntries(['leaderboard.json', 'metadata.json', 'video.mp4', 'thumbnail.png', 'qa.json'].map((f) => [f, true]));
+  const good = { id: 'lb_20261101', status: 'complete', week: 2, total_battles: 9, files, slides: [{ exists: true }, { exists: true }], qa: { passed: true, checks: [1] }, metadata: { title: 'Weapon Leaderboard 🏆 Week 2', tags: ['a'], category_id: '24' }, standings: [{ rank: 1, weapon: 'sword', win_pct: 66.7 }] };
+  const g = run(LBC.QA_GATE, { json: { statusCode: 200, body: good }, nodes })[0].json;
+  assert.deepEqual([g.job_id, g.title, g.category_id, g.slides, g.standings], ['lb_20261101', 'Weapon Leaderboard 🏆 Week 2', '24', 2, '1. SWORD 67%']);
+  assert.throws(() => run(LBC.QA_GATE, { json: { statusCode: 200, body: Object.assign({}, good, { status: 'failed', error: 'QA failed', qa: { passed: false, failed: ['slide 2: not a JPEG'] } }) }, nodes }), /did not complete .*not a JPEG/);
+  assert.throws(() => run(LBC.QA_GATE, { json: { statusCode: 200, body: Object.assign({}, good, { slides: [{ exists: true }, { exists: false }] }) }, nodes }), /Missing deliverables .*slides/);
+  assert.throws(() => run(LBC.QA_GATE, { json: { statusCode: 200, body: Object.assign({}, good, { files: Object.assign({}, files, { 'video.mp4': false }) }) }, nodes }), /Missing deliverables .*video.mp4/);
+  assert.throws(() => run(LBC.QA_GATE, { json: { statusCode: 200, body: Object.assign({}, good, { slides: new Array(11).fill({ exists: true }) }) }, nodes }), /slides/);
+  // the shared upload decision works on the snapshot (QA gate exposes job_id = snapshot id)
+  assert.throws(() => run(C.UPLOAD_DECISION, { json: { statusCode: 200, body: { status: 'uploading', attempt_started_at: 't' } }, nodes: { 'Run context': LBCTX, 'Check config': { youtube_upload_enabled: true, youtube_visibility: 'private' }, 'QA gate': g } }), /UPLOAD OUTCOME UNCERTAIN for lb_20261101/);
+  assert.throws(() => run(LBC.CHECK_RECORDED_UPLOAD, { json: { statusCode: 500, body: {} }, nodes: { 'Run context': LBCTX, 'QA gate': g, 'Check upload response': { video_id: 'dQw4w9WgXcQ' } } }), /POST \/leaderboard\/lb_20261101\/upload/);
+  const sumNodes = (final, ig) => Object.assign({ 'Run context': LBCTX, 'QA gate': g, 'Snapshot ref': { id: 'lb_20261101', reused: false }, 'Final upload record': { statusCode: 200, body: final } }, ig ? { 'Instagram outcome': { instagram: ig } } : {});
+  const s = run(LBC.RUN_SUMMARY, { nodes: sumNodes({ status: 'uploaded', video_id: 'dQw4w9WgXcQ', visibility: 'public', url: 'https://www.youtube.com/shorts/dQw4w9WgXcQ', uploaded_at: '2026-11-01T12:40:00.000Z' }, { status: 'uploaded', media_id: '17900000000000555', permalink: 'https://www.instagram.com/p/x/' }) })[0].json;
+  assert.match(s.message, /🏆 Weapon Leaderboard — Week 2 \(2026-11-01\)/);
+  assert.match(s.message, /Standings: 1\. SWORD 67%/);
+  assert.match(s.message, /Instagram carousel: posted/);
+  for (const [k, v] of Object.entries({ run_key: 'pbs-lb-2026-11-01', status: 'success', job_id: 'lb_20261101', upload_status: 'uploaded', youtube_video_id: 'dQw4w9WgXcQ', instagram_status: 'uploaded' })) assert.equal(s.record[k], v, k);
+  assert.match(run(LBC.RUN_SUMMARY, { nodes: sumNodes({ status: 'skipped' }) })[0].json.message, /skipped \(YOUTUBE_UPLOAD_ENABLED is false\)[\s\S]*Instagram carousel: not posted/);
+  assert.equal(run(LBC.RUN_SUMMARY, { nodes: sumNodes({ status: 'uploaded', video_id: 'dQw4w9WgXcQ', uploaded_at: '2026-11-01T12:40:00.000Z' }, { status: 'failed', error: 'x' }) })[0].json.record.status, 'success', 'an Instagram problem never fails the run');
+  assert.throws(() => run(LBC.RUN_SUMMARY, { nodes: sumNodes({ status: 'uploading' }) }), /Unexpected final upload state/);
+});
+
+test('failure workflow: keeps a leaderboard run key and names the leaderboard in the alert', () => {
+  const ctx = run(C.FAILURE_CONTEXT, { json: { execution: { id: 9, lastNodeExecuted: 'QA gate', error: { message: '[pbs-lb-2026-11-01] QA did not pass for lb_20261101' } } }, now: Date.parse('2026-11-01T13:00:00Z') })[0].json;
+  assert.equal(ctx.run_key, 'pbs-lb-2026-11-01', 'not mistaken for a battle slot');
+  const msg = run(C.FAILURE_MESSAGE.replace('__TELEGRAM_CHAT_ID__', '123456789'), { nodes: { 'Failure context': ctx, 'Record outcome': { recorded: true } } })[0].json;
+  assert.match(msg.text, /❌ Weapon Leaderboard FAILED — pbs-lb-2026-11-01/);
+});
+
+test('n8n setup imports the leaderboard workflow INACTIVE and never publishes it', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'scripts', 'n8n-setup.js'), 'utf8');
+  assert.match(src, /WORKFLOW_FILES = \[[^\]]*'leaderboard_weekly\.json'/);
+  assert.match(src, /wf\.active = false/);
+  assert.doesNotMatch(src, /publish:workflow', `--id=\$\{gen\.(LEADERBOARD_ID|PRODUCTION_ID)/);
+  assert.ok(gen.buildAll()['leaderboard_weekly.json'], 'generated with the other workflows (stale check above covers the file)');
+});

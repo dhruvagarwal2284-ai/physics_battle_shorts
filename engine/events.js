@@ -26,6 +26,9 @@
     DEFEATED: 'DEFEATED',         // fighter reaches 0 HP
     TIME_UP: 'TIME_UP',           // time limit reached, decision on HP
     COUNTDOWN: 'COUNTDOWN',       // pre-battle countdown stage ("3", "2", "1", "FIGHT!"); only if configured
+    // Arena hazards / materials (engine/arena.js). Only emitted in arenas that declare them.
+    HAZARD_HIT: 'HAZARD_HIT',     // spikes / swinging log hurt a fighter; credited_to = opponent name or null
+    PAD_BOUNCE: 'PAD_BOUNCE',     // a springy pad returned extra speed on a contact
     // Ability system (engine/abilities.js). Only emitted when abilities are configured.
     ABILITY_READY: 'ABILITY_READY',         // cooldown finished
     ABILITY_WINDUP: 'ABILITY_WINDUP',       // committed: short visible wind-up (telegraph) before the effect

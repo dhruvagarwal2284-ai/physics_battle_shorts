@@ -122,6 +122,35 @@ The arena has two small corner ramps and one slightly tilted ledge
 (`scenario.arena.obstacles`). Physically they're plain walls, so fighters slide
 and bounce off them and arrows stick into them or ricochet.
 
+### Hazard and material arenas
+
+Four more arenas (`registry/arenas/`, engine code in `engine/arena.js`, pixel art in
+`engine/arena_art.js` + `engine/renderer.js`). The four stone arenas are untouched and stay
+bit-identical (`tests/fixtures/old_arenas_sha1.json`).
+
+| arena | what it does |
+|---|---|
+| `spike_pit` | sunken pit and one side wall lined with steel spikes; a hard landing on them hurts |
+| `bounce_pads` | rubber mats on coil springs (ramps, floor, one wall) that throw fighters back up; no damage |
+| `ice_rink` | near-frictionless ice floor, long ramps and a hump; fighters slide and spin out; no damage |
+| `pendulum` | a heavy log swinging on two chains from the ceiling; a hard hit from it hurts |
+
+- Hazard damage comes from the impact speed (threshold, cap, per-fighter cooldown). It counts
+  for the opponent only when the fighter was knocked straight into it; otherwise it is nobody's
+  (small grey `SPIKES -N` / `LOG -N`, in neither Damage counter). It is 0-17 % of all damage
+  depending on arena and matchup (most in spike_pit / pendulum against the bow).
+- One-sided layouts are mirrored per battle from a separate seeded stream (no start-side bias).
+- A fighter standing on the swinging log steps off its end instead of hopping into it at an
+  enemy below (it could otherwise ride the log for a whole fight).
+- Balance is per arena and matchup (`balance_by_scenario`, multipliers 0.7-1.1). Tuned on seeds
+  1-240, checked on unseen seeds 241-360: first-fighter wins 43-58 %, 92-100 % KOs.
+
+### Weekly weapon leaderboard
+
+An extra Sunday post (YouTube Short + Instagram carousel), off by default
+(`LEADERBOARD_ENABLED=false`). See `docs/LEADERBOARD.md` for what it counts, the API, the n8n
+workflow and the go-live checklist.
+
 ### Sword navigation (why it no longer gets stuck low)
 
 Diagnosed across 20 seeds before any change:

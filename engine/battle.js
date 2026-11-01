@@ -20,12 +20,12 @@
 // Units: pixels in the 1080x1920 logical layout, seconds, px/s, px/s^2.
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('./rng'), require('./damage'), require('./detmath'), require('./events'), require('./fx'), require('./abilities'));
+    module.exports = factory(require('./rng'), require('./damage'), require('./detmath'), require('./events'), require('./fx'), require('./abilities'), require('./arena'));
   } else {
     const PBS = (root.PBS = root.PBS || {});
-    PBS.battle = factory(PBS.rng, PBS.damage, PBS.detmath, PBS.events, PBS.fx, PBS.abilities);
+    PBS.battle = factory(PBS.rng, PBS.damage, PBS.detmath, PBS.events, PBS.fx, PBS.abilities, PBS.arena);
   }
-})(typeof self !== 'undefined' ? self : this, function (RNG, DMG, DetMath, Events, FX, Abilities) {
+})(typeof self !== 'undefined' ? self : this, function (RNG, DMG, DetMath, Events, FX, Abilities, Arena) {
   'use strict';
 
   // Bit-identical trig in Node and Chromium (see detmath.js).
@@ -151,7 +151,16 @@
     // They are plain walls physically, so fighters bounce/slide on them and
     // arrows stick into or glance off them. Defined in scenario.arena.obstacles.
     const obstacles = [];
-    for (const o of (scenario.arena && scenario.arena.obstacles) || []) {
+    // Arena materials / hazards / seeded mirror (engine/arena.js). Only set up when the arena
+    // uses them, with its OWN seeded stream, so every original arena stays bit-identical.
+    const arenaDef = scenario.arena || {};
+    const HZ = Arena && Arena.usesFeatures(arenaDef) ? { rng: RNG.createRng((seed ^ 0x27d4eb2f) >>> 0), pendulums: [], surfaces: [], taken: {}, creditedTo: {}, padBounces: 0 } : null;
+    let obstacleDefs = arenaDef.obstacles || [];
+    if (HZ) {
+      HZ.mirrored = arenaDef.mirror === 'seeded' ? HZ.rng.next() < 0.5 : false;
+      if (HZ.mirrored) obstacleDefs = obstacleDefs.map(Arena.mirrorObstacle);
+    }
+    for (const o of obstacleDefs) {
       let pts;
       if (o.type === 'wedge') {
         // Right-triangle ramp in a floor corner: `w` along the floor, `h` up the wall.
@@ -173,13 +182,84 @@
         else if (bv > 0) local = [[-hw + bv, -hh], [hw - bv, -hh], [hw, -hh + bv], [hw, hh - bv], [hw - bv, hh], [-hw + bv, hh], [-hw, hh - bv], [-hw, -hh + bv]];
         else local = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]];
         pts = local.map(([x, y]) => [cx + x * ca - y * sa, cy + x * sa + y * ca]);
+      } else if (HZ && o.type === 'strip') {
+        pts = Arena.stripPoints(o, inner);
+      } else if (HZ && o.type === 'pendulum') {
+        // Built after the fighters exist, so its release can be placed clear of them.
+        HZ.pendulumDefs = (HZ.pendulumDefs || []).concat([o]);
+        continue;
       } else continue;
       if (sxSign(pts) < 0) pts.reverse();
       // Convex, so a single Body with explicit vertices is exact (no decomposition, no recentring surprises).
-      const body = S_poly(pts, Object.assign({}, wallOpts, { label: 'wall', plugin: { wall: o.type } },
+      // Material surfaces (ice / pad / spikes) carry a small descriptor the contact handler reads.
+      const surf = HZ && (o.material || o.hazard || o.spring || o.type === 'strip') ? {
+        id: HZ.surfaces.length, type: o.type, material: o.material || 'stone', hazard: o.hazard || null, spring: o.spring || null,
+        noStick: o.material === 'pad', wall: o.wall || null,
+      } : null;
+      const body = S_poly(pts, Object.assign({}, wallOpts, { label: 'wall', plugin: surf ? { wall: o.type, surface: surf } : { wall: o.type } },
         o.friction != null ? { friction: o.friction } : {}, o.restitution != null ? { restitution: o.restitution } : {}));
+      // Matter's isStatic silently resets a static body to friction 1 / restitution 0 (so every
+      // original obstacle contacts with the fighter's own friction/restitution: pair friction =
+      // min, restitution = max). A material surface (ice / pad / spikes) re-applies its own
+      // values after creation, so ice really is slippery and a pad really is springy. Plain
+      // stone obstacles keep the original behaviour, so the original arenas stay bit-identical.
+      if (surf && surf.material !== 'stone') {
+        if (o.friction != null) body.friction = o.friction;
+        if (o.restitution != null) body.restitution = o.restitution;
+      }
       Composite.add(world, body);
-      obstacles.push({ type: o.type, body, pts });
+      if (surf) HZ.surfaces.push(surf);
+      obstacles.push(surf ? { type: o.type, body, pts, material: surf.material, wall: o.wall || null, corner: o.corner || null, surface: surf, def: o } : { type: o.type, body, pts });
+    }
+    /**
+     * Swinging log: a heavy dynamic body hung from a ceiling pivot by two chains (rigid
+     * distance constraints to both log ends), so the log keeps facing across its swing like
+     * a classic log trap. Released at rest from a seeded angle (own stream) and then only
+     * gravity and collisions move it: no motor, no keyframes, no air drag on the log.
+     * The release is placed clear of both fighters' spawn and of the side walls: the seeded
+     * angle first, then the nearest clear angle in the registered range on the seeded side,
+     * then on the other side (else the seeded angle as is).
+     */
+    function makePendulum(o) {
+      const px = inner.x0 + wW * o.x, py = inner.y0;
+      const th0 = HZ.rng.range(o.amplitude[0], o.amplitude[1]) * HZ.rng.sign();
+      const hw = o.log.w / 2, hh = o.log.h / 2, ch = Math.min(hh * 0.8, 14);
+      const local = [[-hw + ch, -hh], [hw - ch, -hh], [hw, -hh + ch], [hw, hh - ch], [hw - ch, hh], [-hw + ch, hh], [-hw, hh - ch], [-hw, -hh + ch]];
+      const body = Body.create({
+        position: { x: 0, y: 0 }, vertices: local.map(([x, y]) => ({ x, y })), label: 'wall',
+        density: o.density, friction: o.friction != null ? o.friction : 0.3, frictionAir: 0, frictionStatic: 0.2,
+        restitution: o.restitution != null ? o.restitution : 0.4,
+        collisionFilter: { category: CAT.WALL, mask: 0xffff },
+      });
+      const place = (t) => { Body.setPosition(body, { x: px + Math.sin(t) * o.length, y: py + Math.cos(t) * o.length }); Body.setAngle(body, -t); };
+      const clear = (t) => {
+        place(t);
+        const xs = body.vertices.map((v) => v.x);
+        if (Math.min(...xs) < inner.x0 + 4 || Math.max(...xs) > inner.x1 - 4) return false;
+        return !combatants.some((c) => c.body.parts.some((p, i) => i > 0 && Matter.Collision.collides(body, p)));
+      };
+      const [aMin, aMax] = o.amplitude, mags = [];
+      for (let a = aMin; a <= aMax + 1e-9; a += 0.02) mags.push(a);
+      mags.sort((p, q) => Math.abs(p - Math.abs(th0)) - Math.abs(q - Math.abs(th0)));
+      const s0 = Math.sign(th0) || 1;
+      const cands = [th0, ...mags.map((a) => a * s0), ...mags.map((a) => -a * s0)];
+      const th = cands.find(clear);
+      const t = th != null ? th : th0;
+      place(t);
+      const cx = body.position.x, cy = body.position.y;
+      const surf = { id: HZ.surfaces.length, type: 'pendulum', material: 'log', hazard: o.hazard, spring: null, noStick: true, moving: true };
+      body.plugin = { wall: 'pendulum', surface: surf };
+      HZ.surfaces.push(surf);
+      Composite.add(world, body);
+      const chains = [-1, 1].map((sgn) => {
+        const lx = sgn * (hw - 6), ca = Math.cos(-t), sa = Math.sin(-t);
+        const off = { x: lx * ca, y: lx * sa };
+        const length = Math.hypot(cx + off.x - px, cy + off.y - py);
+        const k = Matter.Constraint.create({ pointA: { x: px, y: py }, bodyB: body, pointB: off, length, stiffness: 1, damping: 0 });
+        Composite.add(world, k);
+        return { k, local: { x: lx, y: 0 } };
+      });
+      return { def: o, body, pivot: { x: px, y: py }, chains, surface: surf, w: o.log.w, h: o.log.h, startAngle: t, mass: body.mass };
     }
     function sxSign(pts) { let a = 0; for (let i = 0; i < pts.length; i++) { const [x0, y0] = pts[i], [x1, y1] = pts[(i + 1) % pts.length]; a += x0 * y1 - x1 * y0; } return Math.sign(a); }
     function S_poly(pts, opts) {
@@ -237,6 +317,8 @@
     const right = makeCombatant('right', scenario.right);
     const combatants = [left, right];
     left.enemy = right; right.enemy = left;
+    // Swinging logs (pendulum arenas): placed now, clear of the fighters' spawn.
+    if (HZ) for (const o of HZ.pendulumDefs || []) HZ.pendulums.push(makePendulum(o));
 
     const projectiles = [];
     const ctl = { hitStop: 0 }; // frames remaining
@@ -266,6 +348,15 @@
     state.fx = director.fx;
     state.events = bus.log;
     const emit = bus.emit;
+    // Hazard credit: an ability impulse from the opponent (e.g. a shockwave) also knocks.
+    if (HZ) {
+      bus.on(EV.ABILITY_HIT, (e) => {
+        if (e.via !== 'impulse') return;
+        const t = combatants.find((c) => c.name === e.target), by = combatants.find((c) => c.name === e.by);
+        if (t && by && t !== by) t.knockedBy = by;
+      });
+      state.hazards = { mirrored: HZ.mirrored, pendulums: HZ.pendulums, surfaces: HZ.surfaces };
+    }
 
     // ---- fantasy abilities (engine/abilities.js): only created when configured, so
     // ability-free battles are bit-identical to the plain engine. Own seeded stream.
@@ -460,11 +551,77 @@
           c.cooldowns.bounce = 0.2;
           emit(EV.BOUNCE, { by: c.name, x: q.pt.x, y: q.pt.y, nx: n.x, ny: n.y, speed: q.speed });
         }
+        if (HZ) surfaceContact(c, ra.type === 'combatant' ? q.pa : q.pb, ra.type === 'combatant' ? q.pb : q.pa, q, n);
       }
+    }
+
+    // ---- arena materials and hazards (only in arenas that declare them) ----
+    const surfaceOf = (part) => (part.plugin && part.plugin.surface) || (part.parent && part.parent.plugin && part.parent.plugin.surface) || null;
+
+    /**
+     * A fighter touched an arena surface. `n` points from the fighter into the surface.
+     *   * any non-hazard surface (floor, wall, ramp, ledge, pad, ice...) ends a knock: the
+     *     fighter's own trajectory takes over again, so later hazard damage is nobody's;
+     *   * pads return a little extra speed along their normal (contact response only);
+     *   * spikes / the log hurt a vulnerable part from the normal impact speed.
+     */
+    function surfaceContact(c, myPart, wallPart, q, n) {
+      const s = surfaceOf(wallPart);
+      if (!s || !s.hazard) c.knockedBy = null;
+      if (!s) return;
+      if (s.spring) padContact(c, s, q, n);
+      if (s.hazard) hazardContact(c, myPart, s, q, n);
+    }
+
+    function padContact(c, s, q, n) {
+      const key = 'pad:' + s.id;
+      if ((c.cooldowns[key] || 0) > 0) return; // several parts of one body touching at once = one bounce
+      const kick = Arena.padKick(s.spring, q.speed);
+      if (kick <= 0) return;
+      c.cooldowns[key] = 0.12;
+      knock(c, -n.x, -n.y, kick);
+      HZ.padBounces = (HZ.padBounces || 0) + 1;
+      emit(EV.PAD_BOUNCE, { by: c.name, pad: s.id, x: q.pt.x, y: q.pt.y, speed: Math.round(q.speed), kick: Math.round(kick) });
+    }
+
+    /**
+     * Hazard damage (spikes, swinging log). Only a vulnerable part is hurt, from the normal
+     * impact speed (relative: a moving log counts its own speed), with a threshold, a cap
+     * and a per-fighter cooldown (engine/arena.js hazardDamage). It does not raise the fight
+     * heat and is not a weapon hit.
+     * Credit rule: if the fighter was knocked here by the opponent (opponent contact or
+     * weapon hit, and no non-hazard surface touched since), the damage counts as the
+     * opponent's (Damage counter, damage_by); otherwise it is nobody's. A KO by hazard
+     * damage always makes the opponent the winner.
+     */
+    function hazardContact(c, myPart, s, q, n) {
+      if (!c.alive || state.phase !== 'fight' || !isVulnerable(c, myPart)) return;
+      const key = 'hz:' + s.id;
+      if ((c.cooldowns[key] || 0) > 0) return;
+      const raw = Arena.hazardDamage(s.hazard, q.speed, c.def.resistance);
+      if (raw <= 0) return;
+      c.cooldowns[key] = s.hazard.cooldown;
+      const credit = c.knockedBy && c.knockedBy !== c ? c.knockedBy : null;
+      c.knockedBy = null;
+      const amount = Math.min(raw, c.hp);
+      c.hp -= amount;
+      c.damageTaken += amount;
+      const ht = (HZ.taken[c.name] = HZ.taken[c.name] || { credited: 0, uncredited: 0, hits: 0 });
+      ht.hits += 1;
+      if (credit) { ht.credited += amount; credit.damageDealt += amount; HZ.creditedTo[credit.name] = (HZ.creditedTo[credit.name] || 0) + amount; }
+      else ht.uncredited += amount;
+      if (s.hazard.knockback) knock(c, -n.x, -n.y, s.hazard.knockback);
+      emit(EV.HAZARD_HIT, {
+        hazard: s.type === 'pendulum' ? 'pendulum' : s.material, label: s.hazard.label, surface: s.id, target: c.name, amount,
+        credited_to: credit ? credit.name : null, speed: Math.round(q.speed), x: q.pt.x, y: q.pt.y, hpLeft: c.hp,
+      });
+      afterDamage(credit || c.enemy, c);
     }
 
     function combatantContact(q) {
       const a = q.ra.ref, b = q.rb.ref;
+      // Hazard credit: the two fighters touched, so each one's next path is the other's doing.
+      if (HZ) { a.knockedBy = b; b.knockedBy = a; }
       const hits = [];
       if (isStrike(a, q.pa) && isVulnerable(b, q.pb)) hits.push([a, b, 1]);
       if (isStrike(b, q.pb) && isVulnerable(a, q.pa)) hits.push([b, a, -1]);
@@ -512,6 +669,8 @@
       if (other.type === 'combatant') {
         const tgt = other.ref;
         if (tgt === proj.owner) return;
+        // Hazard credit: an opponent's weapon (arrow) struck this fighter.
+        if (HZ) tgt.knockedBy = proj.owner;
         const w = proj.owner.def.weapon;
         // Below the target's glance threshold the arrow slides off instead of biting
         // (default 0.25; a round shield sets it higher, so oblique arrows glance off its rim).
@@ -544,6 +703,9 @@
       }
       if (other.type === 'wall') {
         const pd = projDef(proj);
+        // Springy pads and the swinging log never hold an arrow: it drops off them.
+        const surf = HZ ? surfaceOf(otherPart) : null;
+        if (surf && surf.noStick) { proj.pendingLoose = true; return; }
         if (pd.stickToWalls && projPart.label === 'head' && q.speed > pd.stickMinSpeed && headOn > (pd.stickHeadOn || 0.5)) {
           proj.pendingStick = { n, pt: q.pt };
         } else if (q.speed > (pd.ricochetMinSpeed || 1e9) && (proj.bounces || 0) < (pd.maxRicochets || 0)) {
@@ -774,7 +936,8 @@
     }
 
     // ---- behaviour (impulses only) ----
-    const grounded = (c) => state.simTime - c.lastGround < 0.3 || Math.hypot(velOf(c.body).x, velOf(c.body).y) < 140;
+    // Resting on the swinging log counts as standing (it moves, so the speed test alone misses it).
+    const grounded = (c) => state.simTime - c.lastGround < 0.3 || Math.hypot(velOf(c.body).x, velOf(c.body).y) < 140 || !!(HZ && HZ.pendulums.length && standingOnLog(c));
     const distance = () => { const a = hubWorld(left), b = hubWorld(right); return Math.hypot(a.x - b.x, a.y - b.y); };
 
     /**
@@ -805,7 +968,34 @@
       // If nothing is clear, the aimed hop is taken anyway and the collision (the
       // ledge's sloped keel and bevels) decides. Only the aim / flight time change.
       let Tf = T;
-      if (!close && H.route !== false) {
+      // Standing on the swinging log (pendulum arenas only): an aimed hop at an enemy lower
+      // down drives straight back into the log, so the fighter can ride it for a whole fight
+      // (diagnosed: seed 138 sword_vs_hammer, 0 hits in 51 s). Step off the log's end
+      // instead: a short hop up and out past the end, toward the enemy's side (seeded).
+      // Then gravity and the next normal hop take over. Only the aim point / flight time
+      // change; no extra speed, and other arenas never reach this.
+      let stepOff = false;
+      const log = HZ && HZ.pendulums.length ? standingOnLog(c) : null;
+      if (log && ay > log.top - 20) {
+        // Clear the end by the fighter's own half-length (a long blade otherwise lands with
+        // its far end still over the log and levers straight back onto it).
+        const bb = c.body.bounds, R = Math.max(bb.max.x - bb.min.x, bb.max.y - bb.min.y) / 2 + 20;
+        // Toward the enemy's side, unless the log is swinging that way: then off its trailing
+        // end, so the log swings away instead of carrying the fighter along under its feet.
+        let side = Math.sign(tgt.x - log.cx) || rng.sign();
+        if (log.vx * side > 150) side = -side;
+        for (let k = 0; k < 2; k++, side = -side) {
+          const t = rng.range(0.4, 0.55);
+          // aim past where that end will be when it lands (the log keeps swinging meanwhile)
+          const ex = (side < 0 ? log.minX : log.maxX) + log.vx * t * 0.8 + side * (R + rng.range(60, 140));
+          if (ex < inner.x0 + 50 || ex > inner.x1 - 50) continue;
+          // Land beside the end and below the log's level: the log sweeps nearly the whole
+          // arena width at its own height, so a flat hop just lands on it again.
+          ax = ex; ay = log.top + rng.range(120, 220); Tf = t; stepOff = true;
+          break;
+        }
+      }
+      if (!close && !stepOff && H.route !== false) {
         const R = (H.clearance != null ? H.clearance : 30) + (H.reach != null ? H.reach : 0);
         const blocked = (x, y, t) => arcBlocked(me.x, me.y, (x - me.x) / t, (y - me.y) / t - 0.5 * g * t, t, R);
         if (blocked(ax, ay, Tf)) {
@@ -827,7 +1017,8 @@
       }
       // Stop short by the blade reach: the spinning blade, not the hilt, should sweep through the target.
       const ddx = ax - me.x, ddy = ay - me.y, dd = Math.hypot(ddx, ddy) || 1;
-      const so = Math.min(H.standoff || 0, dd * 0.5);
+      const so = stepOff ? 0 : Math.min(H.standoff || 0, dd * 0.5);
+      if (log) { c.lastGround = state.simTime; c.groundNormal = log.up; } // it is standing on the log
       let vx = (ax - (ddx / dd) * so - me.x) / Tf, vy = (ay - (ddy / dd) * so - me.y) / Tf - 0.5 * g * Tf;
       const s = Math.hypot(vx, vy);
       if (s > H.maxSpeed) { vx *= H.maxSpeed / s; vy *= H.maxSpeed / s; }
@@ -840,6 +1031,7 @@
       spinAfterTakeoff(c, w0 * 0.25 + sgn * spin);
       c.strike = { t0: state.simTime, until: state.simTime + Tf + 0.35, minD: 1e9, hit: false, kind: close ? 'strike' : 'approach' };
       emit(EV.LUNGE, { by: c.name, kind: c.strike.kind, x: me.x, y: me.y, dirX: vx / Math.hypot(vx, vy), dirY: vy / Math.hypot(vx, vy) });
+      return stepOff;
     }
 
     /**
@@ -910,6 +1102,24 @@
         best = Math.min(best, Math.hypot(x - (x0 + k * dx), y - (y0 + k * dy)));
       }
       return inside ? 0 : best;
+    }
+    /**
+     * The swinging log a fighter is resting on (pendulum arenas), or null: some part of the
+     * fighter (not counting its compound parent) is within a few px of the log's polygon and
+     * the fighter is above the log's centre line. Returns the log's extents and up normal.
+     */
+    function standingOnLog(c) {
+      for (const pd of HZ.pendulums) {
+        const lb = pd.body;
+        if (c.body.position.y > lb.position.y) continue;
+        const pts = lb.vertices.map((v) => [v.x, v.y]);
+        const touching = c.body.parts.some((p, i) => i > 0 && p.vertices.some((v) => distToPoly(v.x, v.y, pts) < 6));
+        if (!touching) continue;
+        const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+        const up = { x: Math.sin(lb.angle), y: -Math.cos(lb.angle) };
+        return { cx: lb.position.x, vx: velOf(lb).x, minX: Math.min(...xs), maxX: Math.max(...xs), top: Math.min(...ys), up: up.y < 0 ? up : { x: -up.x, y: -up.y } };
+      }
+      return null;
     }
     function nearestLedge(x, y) {
       let best = null, bd = 1e9;
@@ -1034,9 +1244,10 @@
             const interval = d < H.strikeRange ? H.strikeInterval : H.interval;
             if (c.recover <= 0 && c.hopTimer >= c.hopNext && (grounded(c) || c.hopTimer >= c.hopNext + (H.maxWait || 2))) {
               if (c.nav && c.nav.stuck > 0) c.nav.tries += 1; // a normal attempt made while stuck low
-              swordHop(c, H);
+              // A step off the swinging log is re-tried at the quicker strike rhythm if it fails.
+              const steppedOff = swordHop(c, H);
               c.hopTimer = 0;
-              c.hopNext = interval * (1 + rng.range(-1, 1) * (H.jitter || 0));
+              c.hopNext = (steppedOff ? H.strikeInterval : interval) * (1 + rng.range(-1, 1) * (H.jitter || 0));
             }
           } else {
             const threatened = d < H.evadeRange;
@@ -1213,6 +1424,16 @@
         counts: bus.log.reduce((m, e) => { m[e.type] = (m[e.type] || 0) + 1; return m; }, {}),
       };
       if (abil) out.abilities = abil.summary();
+      if (HZ) {
+        const taken = {}, credited = {};
+        for (const c of combatants) {
+          const t = HZ.taken[c.name] || { credited: 0, uncredited: 0, hits: 0 };
+          taken[c.name] = { credited: t.credited, uncredited: t.uncredited, hits: t.hits };
+          credited[c.name] = HZ.creditedTo[c.name] || 0;
+        }
+        const tot = (k) => Object.values(taken).reduce((s, t) => s + t[k], 0);
+        out.hazards = { mirrored: HZ.mirrored, taken, credited_to: credited, credited: tot('credited'), uncredited: tot('uncredited'), hits: tot('hits'), pad_bounces: HZ.padBounces };
+      }
       return out;
     }
 

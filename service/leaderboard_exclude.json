@@ -1,0 +1,7 @@
+{
+  "_comment": "YouTube video ids left out of the weekly weapon leaderboard (e.g. deleted from the channel). Extra ids can also be given in .env as LEADERBOARD_EXCLUDE_VIDEO_IDS=id1,id2.",
+  "video_ids": ["VEMin6GhPMY"],
+  "notes": {
+    "VEMin6GhPMY": "2026-10-23 Sword vs Bow, deleted from the channel"
+  }
+}

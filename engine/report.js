@@ -25,7 +25,8 @@
     const hp = { [A.name]: A.maxHp, [B.name]: B.maxHp };
     const timeline = [{ t: start, a: A.maxHp, b: B.maxHp }];
     const hits = events.filter((e) => DMG.has(e.type));
-    for (const e of hits) {
+    // HP timeline: weapon hits plus arena hazard damage (HAZARD_HIT, new arenas only).
+    for (const e of events.filter((x) => DMG.has(x.type) || x.type === 'HAZARD_HIT')) {
       hp[e.target] = e.hpLeft;
       timeline.push({ t: e.t, a: hp[A.name], b: hp[B.name] });
     }
@@ -64,7 +65,7 @@
     for (let i = 1; i < hits.length; i++) if (hits[i].t - hits[i - 1].t < 1.2 && hits[i].t - hits[i - 1].t > 0.05) chains++;
     const winnerC = summary.combatants.find((c) => c.name === winner);
 
-    return {
+    return Object.assign({
       seed: summary.seed,
       winner, decision: summary.decision,
       duration: +end.toFixed(1),
@@ -88,7 +89,15 @@
       early_leader: earlyLeader,
       early_leader_won: earlyLeader ? earlyLeader === winner : null,
       loser,
-    };
+    }, hazardFields(events));
+  }
+
+  /** Arena hazard damage (only when the battle had any; keeps old reports unchanged). */
+  function hazardFields(events) {
+    const hz = events.filter((e) => e.type === 'HAZARD_HIT');
+    if (!hz.length) return {};
+    const sum = (f) => hz.filter(f).reduce((s, e) => s + e.amount, 0);
+    return { hazard_damage: { credited: sum((e) => e.credited_to), uncredited: sum((e) => !e.credited_to), hits: hz.length } };
   }
 
   /** Aggregate a list of reports into distribution stats. */

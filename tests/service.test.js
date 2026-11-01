@@ -31,7 +31,12 @@ const run = (scenario, defs, seed) => runHeadless({ Matter, scenario, defs, obje
 test('registry lists the scenarios (every matchup of 4 fighters but bow vs bow), fighters and arenas', () => {
   assert.deepEqual(registry.listScenarios().map((s) => s.scenario_id).sort(), ['hammer_vs_bow', 'hammer_vs_shield', 'shield_vs_bow', 'sword_vs_bow', 'sword_vs_hammer', 'sword_vs_shield']);
   assert.deepEqual(registry.listObjects().map((o) => o.object_id).sort(), ['arrow', 'bow', 'hammer', 'shield', 'sword']);
-  assert.deepEqual(registry.listArenas().map((a) => a.arena_id).sort(), ['center_block', 'open', 'steep_ramps', 'twin_ledges']);
+  // Arenas = exactly the registry files (the 4 original stone arenas + the 4 hazard/material arenas).
+  const arenaFiles = fs.readdirSync(path.join(ROOT, 'registry', 'arenas')).filter((f) => f.endsWith('.json')).map((f) => f.replace(/\.json$/, '')).sort();
+  assert.deepEqual(registry.listArenas().map((a) => a.arena_id).sort(), arenaFiles);
+  for (const id of ['center_block', 'open', 'steep_ramps', 'twin_ledges', 'spike_pit', 'bounce_pads', 'ice_rink', 'pendulum']) assert.ok(arenaFiles.includes(id), `arena ${id} registered`);
+  // every scenario offers every registered arena
+  for (const s of registry.listScenarios()) assert.deepEqual([...s.arenas].sort(), arenaFiles, `${s.scenario_id} arenas`);
   for (const s of registry.listScenarios()) {
     const spec = registry.getScenario(s.scenario_id);
     // every scenario resolves in every one of its arenas, with its own defaults
@@ -127,7 +132,8 @@ test('LLM schema is strict-mode compatible and omits the seed', () => {
   };
   walk(s, '$');
   assert.equal('seed' in s.properties, false);
-  assert.deepEqual(s.properties.arena.enum, ['center_block', 'open', 'twin_ledges', 'steep_ramps']);
+  assert.deepEqual(s.properties.arena.enum, registry.getScenario('sword_vs_bow').arenas);
+  assert.equal(s.properties.arena.enum[0], 'center_block', 'registry order kept (default arena first)');
 });
 
 // ---------------------------------------------------------------- Groq planner (mock endpoint)
@@ -222,7 +228,8 @@ test('API: capability endpoints, auth, validation errors, routing', async () => 
     const scen = (await call('GET', '/scenarios')).body.scenarios.map((s) => s.scenario_id);
     assert.ok(scen.includes('sword_vs_bow') && scen.length === 6, scen.join(','));
     assert.equal((await call('GET', '/objects')).status, 200);
-    assert.equal((await call('GET', '/arenas')).body.arenas.length, 4);
+    assert.deepEqual((await call('GET', '/arenas')).body.arenas.map((a) => a.arena_id).sort(), registry.listArenas().map((a) => a.arena_id).sort());
+    assert.equal((await call('GET', '/arenas')).body.arenas.length, fs.readdirSync(path.join(ROOT, 'registry', 'arenas')).filter((f) => f.endsWith('.json')).length);
     assert.equal((await call('GET', '/schema/sword_vs_bow')).body.additionalProperties, false);
     const pr = await call('GET', '/planner/groq-request');
     assert.equal(pr.status, 200);

@@ -12,7 +12,11 @@
     "center_block",
     "open",
     "twin_ledges",
-    "steep_ramps"
+    "steep_ramps",
+    "spike_pit",
+    "bounce_pads",
+    "ice_rink",
+    "pendulum"
   ],
   "default_arena": "center_block",
   "duration": {

@@ -17,7 +17,9 @@
     "n8n:setup": "node scripts/n8n-setup.js",
     "n8n:status": "node scripts/n8n-setup.js --status",
     "instagram:connect": "node scripts/instagram-cli.js connect",
-    "instagram:check": "node scripts/instagram-cli.js check"
+    "instagram:check": "node scripts/instagram-cli.js check",
+    "leaderboard:stats": "node service/leaderboard_cli.js stats",
+    "leaderboard:preview": "node service/leaderboard_cli.js preview"
   },
   "license": "UNLICENSED",
   "type": "commonjs",

@@ -1,0 +1,23 @@
+{
+  "arena_id": "ice_rink",
+  "name": "Ice rink",
+  "description": "A frozen half-pipe: an ice floor, two long shallow ice ramps and a low ice hump in the middle, plus two small tilted ice ledges. Almost no friction, so fighters slide, skid past each other and spin out; the ice itself does no damage.",
+  "balance_by_scenario": {
+    "hammer_vs_bow": {"hammer_power": 0.75},
+    "hammer_vs_shield": {"hammer_power": 1.05},
+    "shield_vs_bow": {"shield_power": 0.85},
+    "sword_vs_bow": {"sword_power": 0.75},
+    "sword_vs_shield": {"sword_power": 0.85}
+  },
+  "arena": {
+    "mirror": "seeded",
+    "obstacles": [
+      { "type": "strip", "wall": "bottom", "from": 0, "to": 1, "depth": 18, "material": "ice", "friction": 0.015, "restitution": 0.3 },
+      { "type": "wedge", "corner": "bl", "w": 320, "h": 170, "material": "ice", "friction": 0.015, "restitution": 0.3 },
+      { "type": "wedge", "corner": "br", "w": 320, "h": 170, "material": "ice", "friction": 0.015, "restitution": 0.3 },
+      { "type": "strip", "wall": "bottom", "from": 0.42, "to": 0.58, "depth": 52, "bevel": 70, "material": "ice", "friction": 0.015, "restitution": 0.3 },
+      { "type": "ledge", "x": 0.2, "y": 0.47, "w": 150, "h": 24, "angle": 0.16, "bevel": 10, "keel": 30, "material": "ice", "friction": 0.02, "restitution": 0.4 },
+      { "type": "ledge", "x": 0.8, "y": 0.47, "w": 150, "h": 24, "angle": -0.16, "bevel": 10, "keel": 30, "material": "ice", "friction": 0.02, "restitution": 0.4 }
+    ]
+  }
+}

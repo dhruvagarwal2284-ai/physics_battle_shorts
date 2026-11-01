@@ -9,6 +9,10 @@
 //                                    (best effort) -> run record -> Telegram (best effort)
 //   n8n/production_error_alert.json  Error Trigger -> run record (engine, or a pending file when the
 //                                    engine is down) -> Telegram (best effort)
+//   n8n/leaderboard_weekly.json      Manual + weekly Sunday 18:00 Asia/Kolkata -> run key pbs-lb-<Sunday>
+//                                    -> engine health -> /automation/config (LEADERBOARD_ENABLED) ->
+//                                    /leaderboard/generate -> poll -> QA gate -> upload state -> YouTube
+//                                    -> video id -> thumbnail -> Instagram carousel -> run record -> Telegram
 //
 // Legacy test workflows (kept for reference; superseded by production_*):
 //   n8n/phase1_manual_test.json     Manual -> Groq -> Engine -> poll -> QA -> result
@@ -560,7 +564,7 @@ const err = ex.error || (d.trigger && d.trigger.error) || {};
 const scrub = (s) => String(s || '').replace(/gsk_[A-Za-z0-9]+/g, '[REDACTED]').replace(/Bearer\\s+[A-Za-z0-9._~+\\/=-]+/gi, 'Bearer [REDACTED]');
 const message = scrub(err.message || err.description || JSON.stringify(err)).slice(0, 700);
 ${SLOT_JS}
-const m = message.match(/pbs-\\d{4}-\\d{2}-\\d{2}(?:-\\d{4})?/);
+const m = message.match(/pbs-(?:lb-)?\\d{4}-\\d{2}-\\d{2}(?:-\\d{4})?/);
 return [{ json: {
   run_key: m ? m[0] : slotKey,
   engine_url: '${ENGINE_URL}',
@@ -600,7 +604,7 @@ if (!o.recorded) {
   where += wrote ? ' - saved to a pending file; the engine ingests it when it starts' : ' - NOT saved (pending file write failed); see the n8n execution';
 }
 const chat = '__TELEGRAM_CHAT_ID__';
-const lines = ['❌ Physics Battle Short FAILED — ' + c.run_key, 'Stage: ' + c.stage, 'Error: ' + String(c.error).slice(0, 500), 'Run record: ' + where];
+const lines = ['❌ ' + (/^pbs-lb-/.test(c.run_key) ? 'Weapon Leaderboard' : 'Physics Battle Short') + ' FAILED — ' + c.run_key, 'Stage: ' + c.stage, 'Error: ' + String(c.error).slice(0, 500), 'Run record: ' + where];
 if (c.uncertain_upload) lines.push('⚠️ UPLOAD NEEDS RECONCILIATION: check YouTube Studio for this job before any re-run (docs/SERVICE.md).');
 lines.push('n8n execution ' + (c.execution_id || '?'));
 return [{ json: { text: lines.join('\\n'), chat_id: chat, telegram_configured: /^-?\\d+$/.test(chat) || /^@\\w{4,}$/.test(chat) } }];`;
@@ -912,6 +916,296 @@ function buildOpsWorkflow() {
   };
 }
 
+// =====================================================================================
+// WEEKLY WEAPON LEADERBOARD: one Short + one Instagram carousel per week (Sunday 18:00 IST,
+// an EXTRA post; the daily battle slots keep running). Same safety pattern as production:
+// bounded health/poll loops, QA gate, engine-side upload record, "uploading" before YouTube,
+// video id recorded at once, classified errors, Instagram + Telegram can never fail the run.
+// =====================================================================================
+const LEADERBOARD_ID = 'pbsLbWeekly00001';
+const LB_SCHEDULE = { weekday: 0, time: '18:00', label: 'Sun 18:00 IST' };   // 0 = Sunday (n8n weeks rule)
+const LB = {};
+
+LB.RUN_CONTEXT = `// Stable run key = India date of this week's Sunday (UTC+05:30, no DST), e.g. pbs-lb-2026-11-01.
+// The Sunday 18:00 run and every retry or manual run until the next Sunday share the key, so they
+// find the same snapshot and can never post a second leaderboard for the same week.
+const IST_OFFSET_MS = 330 * 60 * 1000;
+const ist = new Date(Date.now() + IST_OFFSET_MS);
+const sunday = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() - ist.getUTCDay()));
+const day = sunday.toISOString().slice(0, 10);
+return [{ json: {
+  run_key: 'pbs-lb-' + day,
+  run_date_ist: day,
+  engine_url: '${ENGINE_URL}',
+  execution_id: String($execution.id),
+  started_at: new Date().toISOString(),
+  // Bounded waits (workflow wiring, not engine configuration):
+  health_wait_seconds: 15, health_max_checks: 8,   // the engine gets up to ~2 min to become healthy
+  poll_seconds: 10, max_polls: 90,                 // one snapshot gets up to 15 min (renders in ~20 s)
+} }];`;
+
+LB.CHECK_CONFIG = `const ctx = $('Run context').first().json;
+const r = $json;
+if (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not read /automation/config (' + (r.statusCode || 'no response') + '): ' + JSON.stringify(r.error || r.body).slice(0, 300));
+const c = r.body || {};
+if (typeof c.youtube_upload_enabled !== 'boolean') throw new Error('[' + ctx.run_key + '] /automation/config has no boolean youtube_upload_enabled');
+if (!['private', 'unlisted', 'public'].includes(c.youtube_visibility)) throw new Error('[' + ctx.run_key + '] /automation/config has an invalid youtube_visibility: ' + c.youtube_visibility);
+if (typeof c.leaderboard_enabled !== 'boolean') throw new Error('[' + ctx.run_key + '] /automation/config has no boolean leaderboard_enabled (engine too old for the leaderboard?)');
+return [{ json: {
+  leaderboard_enabled: c.leaderboard_enabled,
+  youtube_upload_enabled: c.youtube_upload_enabled,
+  youtube_visibility: c.youtube_visibility,
+  telegram_chat_id: c.telegram_configured && c.telegram_chat_id ? String(c.telegram_chat_id) : '',
+  engine_version: c.engine_version || null,
+} }];`;
+
+LB.DISABLED = `// LEADERBOARD_ENABLED is false on the engine: nothing is generated or posted (not an error).
+const ctx = $('Run context').first().json;
+return [{ json: { skipped: true, run_key: ctx.run_key, reason: 'LEADERBOARD_ENABLED is false' } }];`;
+
+LB.CHECK_GENERATE = `const ctx = $('Run context').first().json;
+const r = $json;
+if (r.error) throw new Error('[' + ctx.run_key + '] Engine unreachable when requesting the leaderboard: ' + (r.error.message || JSON.stringify(r.error)));
+const b = r.body || {};
+if (r.statusCode === 409) throw new Error('[' + ctx.run_key + '] Leaderboard not generated: ' + String(b.error || JSON.stringify(b)).slice(0, 400));
+if ((r.statusCode !== 200 && r.statusCode !== 202) || !/^lb_\\d{8}$/.test(String(b.id || ''))) throw new Error('[' + ctx.run_key + '] Leaderboard request failed (HTTP ' + r.statusCode + '): ' + JSON.stringify(b).slice(0, 300));
+return [{ json: { id: b.id, reused: b.reused === true, status: b.status } }];`;
+
+LB.SNAPSHOT_REF = `const j = $json;
+if (!j.id) throw new Error('No leaderboard snapshot id to follow');
+return [{ json: { id: j.id, reused: j.reused === true } }];`;
+
+LB.SNAPSHOT_STATE = `const ctx = $('Run context').first().json;
+const id = $('Snapshot ref').first().json.id;
+const r = $json;
+const polls = $runIndex + 1;
+if (r.error || r.statusCode !== 200) {
+  if (polls >= ctx.max_polls) throw new Error('[' + ctx.run_key + '] Engine unreachable while polling ' + id + ' (' + polls + ' polls): ' + JSON.stringify(r.error || r.body).slice(0, 300));
+  return [{ json: { done: false, status: 'unreachable', polls } }];
+}
+const s = r.body;
+const done = s.status === 'complete' || s.status === 'failed';
+if (!done && polls >= ctx.max_polls) throw new Error('[' + ctx.run_key + '] Timed out after ' + polls + ' polls (~' + Math.round(polls * ctx.poll_seconds / 60) + ' min) waiting for ' + id + ' (last status ' + s.status + ')');
+return [{ json: { done, status: s.status, progress: s.progress, polls } }];`;
+
+LB.QA_GATE = `// Only a complete snapshot whose QA passed and whose deliverables all exist may continue.
+const ctx = $('Run context').first().json;
+const id = $('Snapshot ref').first().json.id;
+const r = $json;
+if (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not fetch leaderboard ' + id + ': ' + JSON.stringify(r.error || r.body).slice(0, 300));
+const b = r.body || {};
+if (b.status !== 'complete') throw new Error('[' + ctx.run_key + '] Leaderboard ' + id + ' did not complete (' + b.status + '): ' + b.error + (b.qa && b.qa.failed ? ' | QA: ' + b.qa.failed.join('; ') : ''));
+if (!b.qa || b.qa.passed !== true) throw new Error('[' + ctx.run_key + '] QA did not pass for ' + id + ': ' + JSON.stringify(b.qa && b.qa.failed));
+const REQUIRED = ['leaderboard.json', 'metadata.json', 'video.mp4', 'thumbnail.png', 'qa.json'];
+const missing = REQUIRED.filter((f) => !(b.files && b.files[f] === true));
+const slides = Array.isArray(b.slides) ? b.slides : [];
+if (!slides.length || slides.length > 10 || slides.some((s) => s.exists !== true)) missing.push('slides');
+if (missing.length) throw new Error('[' + ctx.run_key + '] Missing deliverables for ' + id + ': ' + missing.join(', '));
+if (!b.metadata || !b.metadata.title) throw new Error('[' + ctx.run_key + '] Metadata missing for ' + id);
+return [{ json: {
+  job_id: b.id, id: b.id, week: b.week, total_battles: b.total_battles,
+  standings: (b.standings || []).map((s) => s.rank + '. ' + String(s.weapon).toUpperCase() + ' ' + Math.round(s.win_pct) + '%').join(' · '),
+  title: b.metadata.title, description: b.metadata.description || '', tags: Array.isArray(b.metadata.tags) ? b.metadata.tags : [],
+  category_id: /^\\d{1,3}$/.test(String(b.metadata.category_id)) ? String(b.metadata.category_id) : '24',
+  slides: slides.length, qa_checks: b.qa.checks.length,
+} }];`;
+
+LB.CHECK_RECORDED_UPLOAD = `const ctx = $('Run context').first().json;
+const snap = $('QA gate').first().json;
+const vid = $('Check upload response').first().json.video_id;
+const r = $json;
+if (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] UPLOAD RECORD MISSING: video ' + vid + ' IS on YouTube but the engine did not store it (' + JSON.stringify(r.error || r.body).slice(0, 200) + '). Record it: POST /leaderboard/' + snap.id + '/upload {"status":"uploaded","video_id":"' + vid + '","reconciled":true}');
+return [{ json: { video_id: vid } }];`;
+
+LB.RUN_SUMMARY = `const ctx = $('Run context').first().json;
+const snap = $('QA gate').first().json;
+const ref = $('Snapshot ref').first().json;
+const r = $('Final upload record').first().json;
+if (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not read the final upload record of ' + snap.id);
+const u = r.body || {};
+let ig = { status: 'not_attempted', error: 'Instagram step did not run' };
+try { ig = $('Instagram outcome').first().json.instagram; } catch (e) { /* keep default */ }
+let note;
+if (u.status === 'uploaded') note = (u.uploaded_at && u.uploaded_at >= ctx.started_at) ? 'uploaded' : 'already uploaded earlier (not uploaded again)';
+else if (u.status === 'skipped') note = 'skipped (YOUTUBE_UPLOAD_ENABLED is false)';
+else throw new Error('[' + ctx.run_key + '] Unexpected final upload state "' + u.status + '" for ' + snap.id);
+const record = {
+  run_key: ctx.run_key, status: 'success', stage: 'done', job_id: snap.id, job_reused: ref.reused,
+  upload_status: u.status, youtube_video_id: u.video_id || null, visibility: u.visibility || null, thumbnail: u.thumbnail || null,
+  instagram_status: ig.status, instagram_media_id: ig.media_id || null, instagram_error: ig.error || null,
+  execution_id: ctx.execution_id, workflow: $workflow.name, recorded_via: 'n8n',
+};
+const IG = {
+  uploaded: () => 'Instagram carousel: posted' + (ig.permalink ? ' · ' + ig.permalink : ''),
+  already_uploaded: () => 'Instagram carousel: already posted earlier' + (ig.permalink ? ' · ' + ig.permalink : ''),
+  not_attempted: () => 'Instagram carousel: not posted (' + (ig.error || 'off') + ')',
+  failed: () => '⚠️ Instagram carousel FAILED: ' + ig.error + ' (YouTube unaffected; a rerun this week tries again, max 3)',
+  uncertain: () => '⚠️ INSTAGRAM UNCERTAIN: ' + ig.error,
+};
+const lines = [
+  '🏆 Weapon Leaderboard — Week ' + snap.week + ' (' + ctx.run_date_ist + ')',
+  snap.id + ' (' + (ref.reused ? 'existing snapshot reused' : 'new snapshot') + ') · ' + snap.total_battles + ' battles · QA passed',
+  'Standings: ' + snap.standings,
+  'Upload: ' + note + (u.video_id ? ' · ' + u.visibility + ' · ' + u.url : ''),
+];
+if (u.video_id) lines.push('Thumbnail: ' + (u.thumbnail || 'not set') + (u.thumbnail === 'failed' && u.thumbnail_error ? ' (' + String(u.thumbnail_error).slice(0, 120) + ')' : ''));
+lines.push((IG[ig.status] || (() => '⚠️ Instagram step: ' + ig.status + (ig.error ? ' - ' + ig.error : '')))());
+lines.push('n8n execution ' + ctx.execution_id);
+return [{ json: { record, message: lines.join('\\n') } }];`;
+
+function buildLeaderboardWorkflow() {
+  x = 0;
+  const nodes = [];
+  const add = (n) => { nodes.push(n); return n; };
+  const SCHED = 'Weekly ' + LB_SCHEDULE.label;
+  const SNAP = "{{ $('Snapshot ref').first().json.id }}";
+  add({ id: id('lb-manual'), name: 'Manual trigger', type: 'n8n-nodes-base.manualTrigger', typeVersion: 1, position: [0, 200], parameters: {} });
+  add({ id: id('lb-schedule'), name: SCHED, type: 'n8n-nodes-base.scheduleTrigger', typeVersion: 1.2, position: [0, 400],
+    parameters: { rule: { interval: [{ field: 'weeks', weeksInterval: 1, triggerAtDay: [LB_SCHEDULE.weekday], triggerAtHour: Number(LB_SCHEDULE.time.slice(0, 2)), triggerAtMinute: Number(LB_SCHEDULE.time.slice(3, 5)) }] } } });
+  x = 1;
+  add(code('Run context', LB.RUN_CONTEXT));
+  add(http('Engine health', { url: E('/health'), options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 } }));
+  add(code('Health check', P.HEALTH_CHECK));
+  add(ifTrue('Engine healthy?', '={{ $json.healthy }}'));
+  add(wait('Wait for engine', "={{ $('Run context').first().json.health_wait_seconds }}", '7a1c2e3d-4b5f-4c6d-8e9f-0a1b2c3d4e5f'));
+  add(http('Get automation config', Object.assign({ url: E('/automation/config') }, engineAuth), { credentials: CRED_ENGINE }));
+  add(code('Check config', LB.CHECK_CONFIG));
+  add(ifTrue('Leaderboard enabled?', '={{ $json.leaderboard_enabled }}'));
+  add(code('Leaderboard disabled', LB.DISABLED));
+  add(http('Generate leaderboard', jsonPost(E('/leaderboard/generate'), "={{ JSON.stringify({ run_key: $('Run context').first().json.run_key }) }}"), { credentials: CRED_ENGINE }));
+  add(code('Check generate', LB.CHECK_GENERATE));
+  add(code('Snapshot ref', LB.SNAPSHOT_REF));
+  add(http('Snapshot status', { url: E(`/leaderboard/${SNAP}`) }));
+  add(code('Snapshot state', LB.SNAPSHOT_STATE));
+  add(ifTrue('Snapshot finished?', '={{ $json.done }}'));
+  add(wait('Wait for snapshot', "={{ $('Run context').first().json.poll_seconds }}", '8b2d3f4e-5c6a-4d7e-9f0a-1b2c3d4e5f6a'));
+  add(http('Get snapshot', { url: E(`/leaderboard/${SNAP}`) }));
+  add(code('QA gate', LB.QA_GATE));
+  add(http('Get upload record', { url: E(`/leaderboard/${SNAP}/upload`) }));
+  add(code('Upload decision', P.UPLOAD_DECISION));
+  add(ifTrue('Already uploaded?', "={{ $json.action === 'already_uploaded' }}"));
+  add(ifTrue('Upload enabled?', "={{ $json.action === 'upload' }}"));
+  add(http('Mark skipped', jsonPost(E(`/leaderboard/${SNAP}/upload`), "={{ JSON.stringify({ status: 'skipped', error: 'YOUTUBE_UPLOAD_ENABLED is false', run_key: $('Run context').first().json.run_key }) }}"), { credentials: CRED_ENGINE }));
+  add(code('Check skipped', P.CHECK_MARK_SKIPPED));
+  add(http('Download video', { url: E(`/leaderboard/${SNAP}/video`), options: { response: { response: { responseFormat: 'file', outputPropertyName: 'data' } }, timeout: 180000 } }, { onError: 'stopWorkflow' }));
+  add(code('Check download', P.CHECK_DOWNLOAD));
+  add(http('Mark uploading', jsonPost(E(`/leaderboard/${SNAP}/upload`), "={{ JSON.stringify({ status: 'uploading', visibility: $('Check config').first().json.youtube_visibility, run_key: $('Run context').first().json.run_key }) }}"), { credentials: CRED_ENGINE }));
+  add(code('Check uploading', P.CHECK_MARK_UPLOADING));
+  add({ id: id('lb-youtube-upload'), name: 'YouTube upload', type: 'n8n-nodes-base.youTube', typeVersion: 1, position: pos(),
+    credentials: CRED_YOUTUBE,
+    onError: 'continueErrorOutput',
+    parameters: {
+      resource: 'video', operation: 'upload',
+      title: "={{ $('QA gate').first().json.title }}",
+      regionCode: 'US', categoryId: "={{ $('QA gate').first().json.category_id }}", binaryProperty: 'data',
+      options: {
+        description: "={{ $('QA gate').first().json.description }}",
+        tags: "={{ $('QA gate').first().json.tags.join(',') }}",
+        privacyStatus: "={{ $('Check config').first().json.youtube_visibility }}",
+        selfDeclaredMadeForKids: false,
+        notifySubscribers: false,
+      },
+    } });
+  add(code('Check upload response', P.CHECK_UPLOAD_RESPONSE));
+  add(http('Record uploaded', jsonPost(E(`/leaderboard/${SNAP}/upload`), "={{ JSON.stringify({ status: 'uploaded', video_id: $json.video_id, visibility: $('Check config').first().json.youtube_visibility, run_key: $('Run context').first().json.run_key }) }}"), { credentials: CRED_ENGINE }));
+  add(code('Check recorded upload', LB.CHECK_RECORDED_UPLOAD));
+  add(http('Download thumbnail', { url: E(`/leaderboard/${SNAP}/thumbnail`), options: { response: { response: { responseFormat: 'file', outputPropertyName: 'thumb' } }, timeout: 60000 } }));
+  add(http('Set thumbnail', {
+    method: 'POST',
+    url: "=https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId={{ $('Check recorded upload').first().json.video_id }}&uploadType=media",
+    authentication: 'predefinedCredentialType', nodeCredentialType: 'youTubeOAuth2Api',
+    sendBody: true, contentType: 'binaryData', inputDataFieldName: 'thumb',
+    options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 },
+  }, { credentials: CRED_YOUTUBE }));
+  add(code('Thumbnail outcome', P.THUMB_OUTCOME));
+  add(http('Record thumbnail', jsonPost(E(`/leaderboard/${SNAP}/upload`), '={{ JSON.stringify({ thumbnail: $json.thumbnail, thumbnail_error: $json.thumbnail_error }) }}'), { credentials: CRED_ENGINE }));
+  add(code('Classify upload error', P.CLASSIFY_UPLOAD_ERROR));
+  add(ifTrue('Definite failure?', '={{ $json.definite }}'));
+  add(http('Record upload failed', jsonPost(E(`/leaderboard/${SNAP}/upload`), "={{ JSON.stringify({ status: 'failed', error: $json.message, run_key: $('Run context').first().json.run_key }) }}"), { credentials: CRED_ENGINE }));
+  add(code('Stop: upload refused', P.STOP_UPLOAD_FAILED));
+  add(code('Stop: upload uncertain', P.STOP_UPLOAD_UNCERTAIN));
+  add(http('Final upload record', { url: E(`/leaderboard/${SNAP}/upload`) }));
+  // Instagram carousel: the engine hosts the slides on GitHub Pages, waits until they are public
+  // (max 5 min) and posts the carousel; always answers 200 with the outcome; never fails the run.
+  add(http('Post carousel to Instagram', jsonPost(E(`/leaderboard/${SNAP}/instagram/publish`), "={{ JSON.stringify({ run_key: $('Run context').first().json.run_key }) }}", 600000), { credentials: CRED_ENGINE }));
+  add(code('Instagram outcome', P.INSTAGRAM_OUTCOME));
+  add(code('Run summary', LB.RUN_SUMMARY));
+  add(http('Record run', jsonPost(E('/runs'), '={{ JSON.stringify($json.record) }}'), { credentials: CRED_ENGINE }));
+  add(code('Check run recorded', P.CHECK_RUN_RECORDED));
+  add(ifTrue('Telegram configured?', "={{ !!$('Check config').first().json.telegram_chat_id }}"));
+  add(telegramNode('Telegram success', "={{ $('Check config').first().json.telegram_chat_id }}", "={{ $('Run summary').first().json.message }}"));
+
+  const connections = {};
+  const link = (a, b, out = 0) => {
+    if (!nodes.find((n) => n.name === a) || !nodes.find((n) => n.name === b)) throw new Error(`bad link ${a} -> ${b}`);
+    connections[a] = connections[a] || { main: [] };
+    while (connections[a].main.length <= out) connections[a].main.push([]);
+    connections[a].main[out].push({ node: b, type: 'main', index: 0 });
+  };
+  link('Manual trigger', 'Run context');
+  link(SCHED, 'Run context');
+  link('Run context', 'Engine health');
+  link('Engine health', 'Health check');
+  link('Health check', 'Engine healthy?');
+  link('Engine healthy?', 'Get automation config', 0);
+  link('Engine healthy?', 'Wait for engine', 1);
+  link('Wait for engine', 'Engine health');          // bounded by health_max_checks
+  link('Get automation config', 'Check config');
+  link('Check config', 'Leaderboard enabled?');
+  link('Leaderboard enabled?', 'Generate leaderboard', 0);
+  link('Leaderboard enabled?', 'Leaderboard disabled', 1);
+  link('Generate leaderboard', 'Check generate');
+  link('Check generate', 'Snapshot ref');
+  link('Snapshot ref', 'Snapshot status');
+  link('Snapshot status', 'Snapshot state');
+  link('Snapshot state', 'Snapshot finished?');
+  link('Snapshot finished?', 'Get snapshot', 0);
+  link('Snapshot finished?', 'Wait for snapshot', 1);
+  link('Wait for snapshot', 'Snapshot status');      // bounded by max_polls
+  link('Get snapshot', 'QA gate');
+  link('QA gate', 'Get upload record');
+  link('Get upload record', 'Upload decision');
+  link('Upload decision', 'Already uploaded?');
+  link('Already uploaded?', 'Final upload record', 0);
+  link('Already uploaded?', 'Upload enabled?', 1);
+  link('Upload enabled?', 'Download video', 0);
+  link('Upload enabled?', 'Mark skipped', 1);
+  link('Mark skipped', 'Check skipped');
+  link('Check skipped', 'Final upload record');
+  link('Download video', 'Check download');
+  link('Check download', 'Mark uploading');
+  link('Mark uploading', 'Check uploading');
+  link('Check uploading', 'YouTube upload');
+  link('YouTube upload', 'Check upload response', 0);
+  link('YouTube upload', 'Classify upload error', 1);
+  link('Check upload response', 'Record uploaded');
+  link('Record uploaded', 'Check recorded upload');
+  link('Check recorded upload', 'Download thumbnail');
+  link('Download thumbnail', 'Set thumbnail');
+  link('Set thumbnail', 'Thumbnail outcome');
+  link('Thumbnail outcome', 'Record thumbnail');
+  link('Record thumbnail', 'Final upload record');
+  link('Classify upload error', 'Definite failure?');
+  link('Definite failure?', 'Record upload failed', 0);
+  link('Definite failure?', 'Stop: upload uncertain', 1);
+  link('Record upload failed', 'Stop: upload refused');
+  link('Final upload record', 'Post carousel to Instagram');
+  link('Post carousel to Instagram', 'Instagram outcome');
+  link('Instagram outcome', 'Run summary');
+  link('Run summary', 'Record run');
+  link('Record run', 'Check run recorded');
+  link('Check run recorded', 'Telegram configured?');
+  link('Telegram configured?', 'Telegram success', 0);
+
+  for (const n of nodes) if (['Download thumbnail', 'Set thumbnail', 'Record thumbnail', 'Post carousel to Instagram', 'Instagram outcome'].includes(n.name)) n.onError = 'continueRegularOutput';
+  return {
+    id: LEADERBOARD_ID, name: 'PBS weekly — Weapon Leaderboard ' + LB_SCHEDULE.label + SUFFIX, nodes, connections, active: false,
+    settings: { executionOrder: 'v1', saveManualExecutions: true, saveDataErrorExecution: 'all', saveDataSuccessExecution: 'all', saveExecutionProgress: true,
+      callerPolicy: 'workflowsFromSameOwner', timezone: SCHEDULE.timezone, errorWorkflow: ERROR_WF_ID },
+    pinData: {}, meta: { templateCredsSetupCompleted: false }, tags: [],
+  };
+}
+
 function buildAll() {
   const { p1, p2, p3 } = buildLegacyWorkflows();
   return {
@@ -921,6 +1215,7 @@ function buildAll() {
     'production_daily.json': buildProductionWorkflow(),
     'production_error_alert.json': buildErrorWorkflow(),
     'ops_youtube_check.json': buildOpsWorkflow(),
+    'leaderboard_weekly.json': buildLeaderboardWorkflow(),
   };
 }
 
@@ -932,4 +1227,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { buildAll, buildProductionWorkflow, buildErrorWorkflow, buildOpsWorkflow, buildLegacyWorkflows, CODE: P, PRODUCTION_ID, ERROR_WF_ID, OPS_WF_ID, SCHEDULE, ENGINE_URL };
+module.exports = { buildAll, buildProductionWorkflow, buildErrorWorkflow, buildOpsWorkflow, buildLegacyWorkflows, buildLeaderboardWorkflow, CODE: P, CODE_LB: LB, PRODUCTION_ID, ERROR_WF_ID, OPS_WF_ID, LEADERBOARD_ID, LB_SCHEDULE, SCHEDULE, ENGINE_URL };

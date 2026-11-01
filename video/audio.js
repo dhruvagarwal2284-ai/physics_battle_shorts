@@ -174,6 +174,28 @@ const SFX = {
     for (const dt of [0, 0.08]) { addTone(mix, t + dt, { f0: r.range(320, 380), dur: 0.14, amp: 0.1, decay: 22, type: 'square' }); addNoise(mix, t + dt, r, { dur: 0.05, amp: 0.1, decay: 50, lp: 0.5 }); }
     addTone(mix, t, { f0: 80, f1: 55, dur: 0.3, amp: 0.2, decay: 10 });
   },
+  // ---- arena hazards / materials ----
+  spikeHit(mix, t, r, e) {
+    // Steel teeth: a short bright crunch over a dull thump (louder for harder hits).
+    const k = Math.min(1, (e.amount || 2) / 8);
+    addTone(mix, t, { f0: 130, f1: 70, dur: 0.14, amp: 0.25 + 0.15 * k, decay: 22 });
+    addNoise(mix, t, r, { dur: 0.07, amp: 0.22 + 0.12 * k, decay: 60, lp: 0.85, hp: 0.6 });
+    const base = r.range(2300, 2700);
+    for (const m of [1, 1.37]) addTone(mix, t, { f0: base * m, dur: 0.12, amp: 0.035, decay: 35 });
+  },
+  logHit(mix, t, r, e) {
+    // Heavy wooden knock: low body + short woody click.
+    const k = Math.min(1, (e.amount || 2) / 8);
+    addTone(mix, t, { f0: 105, f1: 62, dur: 0.26, amp: 0.4 + 0.15 * k, decay: 13 });
+    addTone(mix, t, { f0: r.range(420, 480), f1: 300, dur: 0.06, amp: 0.12, decay: 50, type: 'tri' });
+    addNoise(mix, t, r, { dur: 0.05, amp: 0.15, decay: 70, lp: 0.35 });
+  },
+  padBounce(mix, t, r, e) {
+    // Rubber spring: a quick rising "boing", quiet.
+    const k = Math.min(1, (e.speed || 400) / 1400);
+    addTone(mix, t, { f0: 150, f1: 260 + 60 * k, dur: 0.16, amp: 0.08 + 0.06 * k, decay: 14, type: 'tri', vibrato: 0.04 });
+    addTone(mix, t, { f0: 80, f1: 60, dur: 0.08, amp: 0.08 * k, decay: 30 });
+  },
   // ---- presentation cues (quiet, short) ----
   ready(mix, t, r) {
     // Two rising square blips: "ability ready".
@@ -221,6 +243,8 @@ function synthesize(events, o) {
       case 'DEFEATED': SFX.defeat(mix, t, r); break;
       case 'TIME_UP': SFX.whistle(mix, t, r); break;
       case 'COUNTDOWN': (e.final ? SFX.countGo : SFX.countTick)(mix, t, r); break;
+      case 'HAZARD_HIT': (e.hazard === 'pendulum' ? SFX.logHit : SFX.spikeHit)(mix, t, r, e); break;
+      case 'PAD_BOUNCE': if (allow('pad', t, 0.1)) SFX.padBounce(mix, t, r, e); break;
       case 'ABILITY_READY': if (allow('ready', t, 0.4)) SFX.ready(mix, t, r); break;
       // Abilities: the event carries the registered sound name (unknown names are ignored).
       case 'ABILITY_TRIGGERED': if (e.sfx && SFX[e.sfx] && allow('ab:' + e.ability, t, 0.1)) SFX[e.sfx](mix, t, r, e); break;
@@ -245,7 +269,7 @@ function synthesize(events, o) {
 // Music level under the SFX, and how far it ducks on an impact (hits stay the loudest thing).
 const MUSIC_GAIN = 0.3;
 const DUCK = { depth: 0.55, attack: 0.008, release: 0.32 };
-const DUCK_ON = new Set(['HIT', 'CRITICAL_HIT', 'HEAVY_IMPACT', 'DEFEATED', 'TIME_UP', 'ABILITY_TRIGGERED']);
+const DUCK_ON = new Set(['HIT', 'CRITICAL_HIT', 'HEAVY_IMPACT', 'DEFEATED', 'TIME_UP', 'ABILITY_TRIGGERED', 'HAZARD_HIT']);
 
 function mixMusic(mix, events, o) {
   const { renderMusic } = require('./music');

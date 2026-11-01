@@ -3,6 +3,8 @@
 // It NEVER activates the daily schedule.
 //
 //   node scripts/n8n-setup.js            import/update credentials + workflows (n8n must be stopped)
+//   node scripts/n8n-setup.js --only=production_error_alert.json,leaderboard_weekly.json
+//                                         import just those workflows (the others are left untouched)
 //   node scripts/n8n-setup.js --status   show what n8n has imported/published (read only)
 //
 // What it does (all through the official n8n CLI, against the default ~/.n8n database):
@@ -10,8 +12,8 @@
 //      (`n8n export:credentials` without --decrypted: no secret ever leaves n8n's encryption)
 //   2. creates/updates the "Physics Engine API" Header Auth credential from ENGINE_API_KEY in
 //      .env (temporary 0600 file in the OS temp dir, deleted immediately after the import)
-//   3. imports n8n/production_daily.json, n8n/production_error_alert.json and the manual,
-//      read-only n8n/ops_youtube_check.json with the real
+//   3. imports n8n/production_daily.json, n8n/production_error_alert.json, the weekly
+//      n8n/leaderboard_weekly.json and the manual, read-only n8n/ops_youtube_check.json with the real
 //      credential ids, TELEGRAM_CHAT_ID and the pending-records folder filled in
 //      (n8n deactivates every imported workflow; the daily schedule stays OFF)
 //   4. publishes ONLY the failure workflow: n8n runs error workflows from their published
@@ -37,6 +39,19 @@ const LINKED = [
 ];
 
 const die = (m) => { console.error(`ERROR: ${m}`); process.exit(2); };
+// Imported in this order (the failure workflow first: the others name it as their errorWorkflow).
+// All are imported INACTIVE; only the failure workflow is published (step 4).
+const WORKFLOW_FILES = ['production_error_alert.json', 'production_daily.json', 'ops_youtube_check.json', 'leaderboard_weekly.json'];
+// --only=a.json,b.json imports just those files (e.g. add the weekly leaderboard + the updated
+// failure workflow WITHOUT re-importing production_daily.json, which an import would deactivate).
+function selectedFiles() {
+  const a = process.argv.find((s) => s.startsWith('--only='));
+  if (!a) return WORKFLOW_FILES;
+  const want = a.slice(7).split(',').map((s) => s.trim()).filter(Boolean);
+  const bad = want.filter((f) => !WORKFLOW_FILES.includes(f));
+  if (bad.length || !want.length) die(`--only accepts: ${WORKFLOW_FILES.join(', ')}`);
+  return WORKFLOW_FILES.filter((f) => want.includes(f));
+}
 const tmpFile = (tag) => path.join(os.tmpdir(), `pbs-n8n-${tag}-${crypto.randomBytes(6).toString('hex')}.json`);
 
 function n8n(argv, { quiet = false } = {}) {
@@ -88,7 +103,7 @@ async function setup() {
   if (!cfg.apiKey) die('ENGINE_API_KEY is not set in .env');
   // The files on disk must match the generator (tests enforce this too).
   const built = gen.buildAll();
-  for (const f of ['production_daily.json', 'production_error_alert.json', 'ops_youtube_check.json']) {
+  for (const f of ['production_daily.json', 'production_error_alert.json', 'ops_youtube_check.json', 'leaderboard_weekly.json']) {
     if (fs.readFileSync(path.join(ROOT, 'n8n', f), 'utf8') !== JSON.stringify(built[f], null, 2) + '\n') die(`n8n/${f} is stale: run node scripts/build-n8n-workflows.js first`);
   }
 
@@ -112,14 +127,14 @@ async function setup() {
   } finally { fs.rmSync(credFile, { force: true }); }
   idFor[ENGINE_CRED.placeholder] = engineId;
 
-  console.log('3. Importing the production workflows + the read-only YouTube check (imported inactive)');
+  console.log('3. Importing the production workflows, the weekly leaderboard + the read-only YouTube check (imported inactive)');
   const chat = cfg.telegramChatId;
   const chatOk = /^-?\d{5,20}$/.test(chat) || /^@\w{4,}$/.test(chat);
   if (!chatOk) console.log('   WARNING: TELEGRAM_CHAT_ID is empty or invalid; failure alerts will not be sent');
   const pending = cfg.pendingRunsDir;
   fs.mkdirSync(pending, { recursive: true });
   if (!allowedFolders().some((a) => path.resolve(pending).toLowerCase().startsWith(a))) console.log(`   WARNING: ${pending} is outside n8n's allowed file folders (N8N_RESTRICT_FILE_ACCESS_TO); the engine-down fallback record cannot be written`);
-  for (const f of ['production_error_alert.json', 'production_daily.json', 'ops_youtube_check.json']) {
+  for (const f of selectedFiles()) {
     let txt = fs.readFileSync(path.join(ROOT, 'n8n', f), 'utf8');
     for (const [ph, real] of Object.entries(idFor)) txt = txt.split(`"${ph}"`).join(JSON.stringify(real));
     txt = txt.split('__PENDING_RUNS_DIR__').join(pending.replace(/\\/g, '/'));
@@ -135,9 +150,11 @@ async function setup() {
   }
 
   console.log('4. Publishing the failure workflow only (the daily schedule stays OFF)');
-  n8n(['publish:workflow', `--id=${gen.ERROR_WF_ID}`]);
-  console.log(`\nDone. Production workflow ${gen.PRODUCTION_ID} is imported and INACTIVE.`);
-  console.log('Activate the 21:00 + 23:00 IST schedule only after the acceptance checks (docs/SERVICE.md "Activate / deactivate").');
+  if (selectedFiles().includes('production_error_alert.json')) n8n(['publish:workflow', `--id=${gen.ERROR_WF_ID}`]);
+  else console.log('   (failure workflow not in --only: left as it is)');
+  console.log(`\nDone. Imported (INACTIVE): ${selectedFiles().join(', ')}.`);
+  console.log('Activate the 21:00 + 23:00 IST schedule only after the acceptance checks (docs/SERVICE.md "Activate / deactivate");');
+  console.log('activate the Sunday leaderboard only after its own checks (docs/LEADERBOARD.md "Go live").');
 }
 
 (process.argv.includes('--status') ? status() : setup()).catch((e) => { console.error(`ERROR: ${e.message}`); process.exit(1); });

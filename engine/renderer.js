@@ -6,12 +6,12 @@
 // Pure drawing: reads body poses and fx/game state, never mutates them, so every
 // frame is a pure function of the battle state (parallel workers stay seamless).
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./shapes'), require('./glyphs'));
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./shapes'), require('./glyphs'), require('./arena_art'));
   else {
     const PBS = (root.PBS = root.PBS || {});
-    PBS.renderer = factory(PBS.shapes, PBS.glyphs);
+    PBS.renderer = factory(PBS.shapes, PBS.glyphs, PBS.arenaArt);
   }
-})(typeof self !== 'undefined' ? self : this, function (S, G) {
+})(typeof self !== 'undefined' ? self : this, function (S, G, ART) {
   'use strict';
 
   const FONT = '"Anton", "Arial Narrow", Impact, sans-serif';
@@ -113,12 +113,19 @@
       c.save();
       c.beginPath(); c.rect(A.x, A.y, A.w, A.h); c.clip();
       for (const ob of st.obstacles || []) {
+        // Material obstacles (new arenas only): ice, steel spikes; a pad's stone base is static,
+        // its rubber mat is drawn per frame (it dips a little on a bounce, presentation only).
+        if (ob.material === 'pad') { paintPadBase(c, ob); continue; }
+        if (ob.material === 'ice') { paintIce(c, ob); continue; }
+        if (ob.material === 'spikes') { paintSpikes(c, ob); continue; }
         c.beginPath();
         ob.pts.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)));
         c.closePath();
         c.fillStyle = TH.obstacle; c.fill();
         c.lineWidth = 4; c.strokeStyle = TH.border; c.stroke();
       }
+      // Ceiling brackets the pendulum chains hang from.
+      for (const pd of (st.hazards && st.hazards.pendulums) || []) drawBaked(c, ART.bracket, pd.pivot.x, pd.pivot.y + 1, 0);
       c.restore();
       // Header: SWORD [icon] VS [icon] BOW  (a little higher when the ability HUD needs the room)
       const H = L.header, fs = H.fontSize, icon = H.iconSize;
@@ -191,6 +198,170 @@
           ctx.drawImage(img, (-sp.ox - 0.5) * P, (-sp.oy - 0.5) * P, sp.w * P, sp.h * P);
           ctx.restore();
         } else drawSprite(p.obj, 'normal', o.x, o.y, b.angle, alpha);
+      }
+    }
+
+    // ---------- arena materials and hazards (new arenas only; old arenas never reach these) ----------
+    function artHash(a, b) { let h = (a * 374761393 + b * 668265263) | 0; h = (h ^ (h >>> 13)) * 1274126177; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
+    // (function declarations + a lazy cache: these run inside paintStatic, before later consts exist)
+    function artCache() { return artCache.m || (artCache.m = { baked: new Map(), rows: new Map() }); }
+    /** Draw a pixel sprite (shapes.pixelSprite) at its origin, rotated, crisp. */
+    function drawBaked(c, sp, x, y, angle, alpha = 1) {
+      const bakedArt = artCache().baked;
+      if (!bakedArt.has(sp)) bakedArt.set(sp, bakeSprite(sp, TH.arena).normal);
+      c.save();
+      c.globalAlpha *= alpha;
+      c.translate(x, y); c.rotate(angle);
+      c.imageSmoothingEnabled = false;
+      c.drawImage(bakedArt.get(sp), (-sp.ox - 0.5) * P, (-sp.oy - 0.5) * P, sp.w * P, sp.h * P);
+      c.restore();
+    }
+    function polyPath(c, pts, dx = 0, dy = 0) { c.beginPath(); pts.forEach(([x, y], i) => (i ? c.lineTo(x + dx, y + dy) : c.moveTo(x + dx, y + dy))); c.closePath(); }
+    /**
+     * Edges of an obstacle that face into the arena (midpoint inside the inner rect, so not
+     * the part buried in a wall), longest first, each with its outward unit normal.
+     */
+    function exposedEdges(ob) {
+      if (ob._edges) return ob._edges;
+      const I = st.inner, inside = (x, y) => x > I.x0 + 2 && x < I.x1 - 2 && y > I.y0 + 2 && y < I.y1 - 2;
+      const cx = ob.pts.reduce((s, p) => s + p[0], 0) / ob.pts.length, cy = ob.pts.reduce((s, p) => s + p[1], 0) / ob.pts.length;
+      const out = [];
+      ob.pts.forEach((p, i) => {
+        const q = ob.pts[(i + 1) % ob.pts.length], len = Math.hypot(q[0] - p[0], q[1] - p[1]);
+        if (len < 1 || !inside((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)) return;
+        let nx = -(q[1] - p[1]) / len, ny = (q[0] - p[0]) / len;
+        if ((p[0] - cx) * nx + (p[1] - cy) * ny < 0) { nx = -nx; ny = -ny; }
+        out.push({ a: p, b: q, len, nx, ny });
+      });
+      out.sort((e1, e2) => e2.len - e1.len);
+      ob._edges = out;
+      return out;
+    }
+    /**
+     * Run `fn(R, len)` in a frame aligned with one edge: u along the edge (0..len), v = depth
+     * into the obstacle (0 = surface). R(u, v, w, h, colour) fills a crisp block there.
+     * The caller clips to the obstacle first, so blocks never spill outside it.
+     */
+    function inEdgeFrame(c, e, fn) {
+      const ang = Math.atan2(e.b[1] - e.a[1], e.b[0] - e.a[0]);
+      c.save();
+      c.translate(e.a[0], e.a[1]); c.rotate(ang);
+      // local +y in world = (-sin, cos); v must point into the obstacle (against the outward normal)
+      const sv = (-Math.sin(ang) * e.nx + Math.cos(ang) * e.ny) > 0 ? -1 : 1;
+      fn((u, v, w, h, col) => { c.fillStyle = col; c.fillRect(u, sv > 0 ? v : -v - h, w, h); }, e.len);
+      c.restore();
+    }
+    /**
+     * Ice: a dark, slightly blue-grey block (kept dim like the stone obstacles, and well away
+     * from the hammer's blue) whose exposed faces carry a pale frozen rim; a few small
+     * diagonal pixel glints. Flat tones only, no gradient.
+     */
+    function paintIce(c, ob) {
+      const I = ART.ICE;
+      c.save();
+      polyPath(c, ob.pts); c.clip();
+      c.fillStyle = I.base; c.fillRect(A.x, A.y, A.w, A.h);
+      // Frozen surface: a lighter band under every exposed face, a bright 1-px-ish rim on top.
+      for (const e of exposedEdges(ob)) {
+        inEdgeFrame(c, e, (R, len) => {
+          R(-P, 0, len + 2 * P, 1.6 * P, I.body);
+          R(-P, 0, len + 2 * P, 0.5 * P, I.rim);
+        });
+      }
+      // Sparse glints: short diagonal streaks of 3 half-pixels, on a coarse grid (deterministic).
+      const xs = ob.pts.map((p) => p[0]), ys = ob.pts.map((p) => p[1]);
+      const g = 4 * P, h = P / 2;
+      for (let y = Math.floor(Math.min(...ys) / g) * g; y < Math.max(...ys); y += g) {
+        for (let x = Math.floor(Math.min(...xs) / g) * g; x < Math.max(...xs); x += g) {
+          if (artHash(Math.round(x / g), Math.round(y / g)) > 0.22) continue;
+          const gx = x + P * 1.5, gy = y + P * 1.5;
+          c.fillStyle = I.glint;
+          c.fillRect(gx, gy + 2 * h, h, h); c.fillRect(gx + h, gy + h, h, h); c.fillRect(gx + 2 * h, gy, h, h);
+        }
+      }
+      c.restore();
+      polyPath(c, ob.pts); c.lineWidth = 4; c.strokeStyle = I.edge; c.stroke();
+    }
+    /** Spikes: a row of steel pixel teeth (tips into the arena) along the strip's wall. */
+    function stripFrame(ob) {
+      const d = ob.def, I = st.inner, W = I.x1 - I.x0, H = I.y1 - I.y0;
+      const horiz = d.wall === 'bottom' || d.wall === 'top';
+      const len = (d.to - d.from) * (horiz ? W : H), mid = (d.from + d.to) / 2;
+      const pos = d.wall === 'bottom' ? { x: I.x0 + W * mid, y: I.y1 } : d.wall === 'top' ? { x: I.x0 + W * mid, y: I.y0 }
+        : d.wall === 'left' ? { x: I.x0, y: I.y0 + H * mid } : { x: I.x1, y: I.y0 + H * mid };
+      const angle = d.wall === 'bottom' ? 0 : d.wall === 'top' ? Math.PI : d.wall === 'left' ? Math.PI / 2 : -Math.PI / 2;
+      return { len, pos, angle };
+    }
+    function paintSpikes(c, ob) {
+      const f = stripFrame(ob);
+      const n = Math.max(1, Math.floor(f.len / (5 * P)));
+      const spikeRows = artCache().rows;
+      if (!spikeRows.has(n)) spikeRows.set(n, ART.spikeRow(n));
+      // A dark steel base under the whole collider length, then the teeth.
+      c.save(); c.translate(f.pos.x, f.pos.y); c.rotate(f.angle);
+      c.fillStyle = S.PIXEL_OUTLINE; c.fillRect(-f.len / 2, -P - 2, f.len, P + 4);
+      c.fillStyle = ART.STEEL.d; c.fillRect(-f.len / 2 + 2, -P, f.len - 4, P);
+      c.restore();
+      drawBaked(c, spikeRows.get(n), f.pos.x, f.pos.y, f.angle);
+    }
+    /**
+     * Pads: the obstacle itself is plain stone (same as every other ramp / ledge); its
+     * working face (longest exposed edge) carries a rubber mat on a row of steel coil
+     * springs. On a bounce the mat dips a few px into the springs for ~0.14 s (stepped,
+     * like sprite frames; presentation only). Muted violet: no fighter uses it.
+     */
+    function paintPadBase(c, ob) {
+      polyPath(c, ob.pts);
+      c.fillStyle = TH.obstacle; c.fill();
+      c.lineWidth = 4; c.strokeStyle = TH.border; c.stroke();
+    }
+    function drawPads() {
+      for (const ob of st.obstacles || []) {
+        if (ob.material !== 'pad') continue;
+        const e = exposedEdges(ob)[0];
+        if (!e) continue;
+        const age = fx.padFx ? fx.padFx[ob.surface.id] : undefined;
+        const k = age != null && age < 0.14 ? 1 - age / 0.14 : 0;
+        const dip = Math.round(k * 2) * 3; // 0 / 3 / 6 px, stepped
+        const M = ART.PAD, thick = ob.def.depth != null && ob.def.depth < 3.2 * P;
+        ctx.save();
+        polyPath(ctx, ob.pts); ctx.clip();
+        inEdgeFrame(ctx, e, (R, len) => {
+          const mat = 1.3 * P, coilTop = dip + mat, coilH = 1.6 * P - dip;
+          // springs between the mat and the stone (only where the obstacle is deep enough)
+          if (!thick) {
+            R(-P, coilTop, len + 2 * P, coilH + 0.4 * P, TH.obstacle);
+            for (let u = 0.9 * P, i = 0; u < len - P; u += 2.2 * P, i++) {
+              const zig = Math.max(2, Math.round(coilH / (P / 2)));
+              for (let j = 0; j < zig; j++) R(u + (j % 2 ? P * 0.5 : 0), coilTop + j * (coilH / zig), P * 0.5, coilH / zig, j % 2 ? M.coilDark : M.coil);
+            }
+            R(-P, coilTop + coilH, len + 2 * P, 0.4 * P, S.PIXEL_OUTLINE); // spring base line
+          }
+          // rubber mat: outline line, mid body, lit top face, a few glints (top-left light)
+          R(-P, dip - 2, len + 2 * P, mat + 4, S.PIXEL_OUTLINE);
+          R(-P, dip + 1, len + 2 * P, mat - 2, M.mid);
+          R(-P, dip + 1, len + 2 * P, 0.45 * P, M.top);
+          for (let u = P; u < len - P; u += 4 * P) R(u, dip + 1 + 0.1 * P, 0.8 * P, 0.25 * P, M.glint);
+          R(-P, dip + mat - 0.35 * P, len + 2 * P, 0.35 * P, M.dark);
+        });
+        ctx.restore();
+      }
+    }
+    /** Pendulum: pixel chain links from the ceiling bracket to both log ends, then the log sprite. */
+    function drawPendulums() {
+      for (const pd of (st.hazards && st.hazards.pendulums) || []) {
+        const b = pd.body, ca = Math.cos(b.angle), sa = Math.sin(b.angle);
+        for (const ch of pd.chains) {
+          const ex = b.position.x + ch.local.x * ca - ch.local.y * sa, ey = b.position.y + ch.local.x * sa + ch.local.y * ca;
+          const sx = pd.pivot.x, sy = pd.pivot.y + P;
+          const d = Math.hypot(ex - sx, ey - sy), n = Math.max(2, Math.floor(d / (P * 1.25)));
+          for (let i = 0; i <= n; i++) {
+            const x = Math.round(sx + (ex - sx) * i / n), y = Math.round(sy + (ey - sy) * i / n), s = i % 2 ? P * 0.8 : P;
+            ctx.fillStyle = S.PIXEL_OUTLINE; ctx.fillRect(x - s / 2 - 2, y - s / 2 - 2, s + 4, s + 4);
+            ctx.fillStyle = i % 2 ? ART.IRON.d : ART.IRON.l; ctx.fillRect(x - s / 2, y - s / 2, s, s);
+          }
+        }
+        drawBaked(ctx, ART.log, b.position.x, b.position.y, b.angle);
       }
     }
 
@@ -582,7 +753,11 @@
         ctx.save();
         ctx.globalAlpha = k < 0.55 ? 1 : 1 - (k - 0.55) / 0.45;
         const s = pp.age < 0.06 ? 1.15 : 1;
-        ctx.translate(pp.x, pp.y); ctx.scale(s, s);
+        // Keep the whole label inside the arena (a long "SPIKES -4" next to a side wall
+        // would otherwise be cut off by the border). Presentation only.
+        const hw = (textWidth(pp.text, pp.size) * s) / 2 + 10;
+        const px = Math.min(A.x + A.w - hw, Math.max(A.x + hw, pp.x));
+        ctx.translate(px, pp.y); ctx.scale(s, s);
         if (pp.crit) text('CRIT!', 0, -pp.size * 0.72, Math.round(pp.size * 0.5), TH.hurt);
         text(pp.text, 0, 0, pp.size, pp.color || (pp.big ? TH.hurt : pp.glance ? TH.dim : TH.text), { stroke: Math.round(pp.size * 0.14) });
         ctx.restore();
@@ -670,8 +845,10 @@
       ctx.save();
       ctx.beginPath(); ctx.rect(A.x, A.y, A.w, A.h); ctx.clip();
       if (sh > 0.05) ctx.translate(Math.round(Math.sin(st.frame * 2.3) * sh), Math.round(Math.cos(st.frame * 3.1) * sh));
+      if (st.hazards) drawPads();
       drawProjectiles((p) => p.state === 'stuck' || p.state === 'loose');
       drawProjectiles((p) => p.state === 'embedded');
+      if (st.hazards) drawPendulums();
       drawZones();
       drawTrails();
       const order = st.loser ? [st.loser, st.winner] : [left, right];

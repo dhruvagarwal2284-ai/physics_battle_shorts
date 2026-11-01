@@ -1,0 +1,26 @@
+{
+  "arena_id": "bounce_pads",
+  "name": "Bounce pads",
+  "description": "Springy pads: a trampoline strip in the middle of the floor, two pad-covered corner ramps that throw fighters back up, a pad bumper on one side wall (side picked per battle) and a small stone perch high on the other side. Lots of big air; the pads themselves do no damage.",
+  "balance_by_scenario": {
+    "hammer_vs_bow": {"hammer_power": 0.8},
+    "hammer_vs_shield": {"hammer_power": 1.1},
+    "shield_vs_bow": {"shield_power": 0.75},
+    "sword_vs_bow": {"sword_power": 0.7, "bow_arrow_damage": 1.1},
+    "sword_vs_hammer": {"sword_power": 0.9}
+  },
+  "arena": {
+    "mirror": "seeded",
+    "obstacles": [
+      { "type": "wedge", "corner": "bl", "w": 190, "h": 130, "material": "pad", "restitution": 0.8, "friction": 0.35,
+        "spring": { "min_speed": 180, "kick": 0.12, "kick_max": 170 } },
+      { "type": "wedge", "corner": "br", "w": 190, "h": 130, "material": "pad", "restitution": 0.8, "friction": 0.35,
+        "spring": { "min_speed": 180, "kick": 0.12, "kick_max": 170 } },
+      { "type": "strip", "wall": "bottom", "from": 0.36, "to": 0.64, "depth": 24, "bevel": 18, "material": "pad", "restitution": 0.82, "friction": 0.35,
+        "spring": { "min_speed": 180, "kick": 0.14, "kick_max": 190 } },
+      { "type": "strip", "wall": "left", "from": 0.36, "to": 0.62, "depth": 24, "bevel": 16, "material": "pad", "restitution": 0.8, "friction": 0.35,
+        "spring": { "min_speed": 180, "kick": 0.12, "kick_max": 170 } },
+      { "type": "ledge", "x": 0.74, "y": 0.42, "w": 160, "h": 24, "angle": -0.1, "bevel": 10, "friction": 0.12, "restitution": 0.5, "keel": 34 }
+    ]
+  }
+}

@@ -32,6 +32,16 @@ function buildResult({ plan, summary, events, jobId, effective }) {
     effective_parameters: effective || plan.parameters,
   });
   if (by('sword').escapes != null) out.sword_escapes = by('sword').escapes;
+  // Arena hazards / materials (only in arenas that have them). damage_by already includes
+  // hazard damage credited to a fighter (it shows in that fighter's Damage counter);
+  // uncredited hazard damage is nobody's and appears only here.
+  if (summary.hazards) {
+    const H = summary.hazards;
+    out.arena_mirrored = H.mirrored;
+    out.hazard_damage = { total: H.credited + H.uncredited, credited: H.credited, uncredited: H.uncredited, hits: H.hits, taken_by: H.taken, credited_to: H.credited_to };
+    out.hazard_events = events.filter((e) => e.type === 'HAZARD_HIT').length;
+    if (H.pad_bounces) out.pad_bounces = H.pad_bounces;
+  }
   // Ability metrics (only when abilities were configured): counted from the simulation's events.
   if (summary.abilities) {
     out.ability_stats = summary.abilities;

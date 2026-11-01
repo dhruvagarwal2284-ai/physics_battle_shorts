@@ -37,6 +37,38 @@ test('browser simulation is bit-identical to the Node simulation', async () => {
   }
 });
 
+// The video is rendered in Chromium while the result/captions come from the Node pre-pass,
+// so every hazard / material arena (pads, ice, spikes, the swinging log) must replay
+// identically in the browser too, with and without abilities.
+test('browser simulation is bit-identical to Node in the hazard / material arenas', async () => {
+  const registry = require('../service/registry');
+  const { validatePlan } = require('../service/validate');
+  const cases = [
+    { scenario_id: 'sword_vs_bow', arena: 'spike_pit', seed: 7 },
+    { scenario_id: 'hammer_vs_shield', arena: 'bounce_pads', seed: 5 },
+    { scenario_id: 'shield_vs_bow', arena: 'ice_rink', seed: 11 },
+    { scenario_id: 'sword_vs_hammer', arena: 'pendulum', seed: 4 },
+    { scenario_id: 'sword_vs_hammer', arena: 'pendulum', seed: 138, kit: true },
+  ];
+  const browser = await launchBrowser();
+  try {
+    let page = null;
+    for (const c of cases) {
+      const spec = registry.getScenario(c.scenario_id), opts = registry.abilityOptions(spec);
+      const abilities = c.kit ? { fighter_a: opts.fighter_a.slice(0, 2), fighter_b: opts.fighter_b.slice(0, 2) } : { fighter_a: [], fighter_b: [] };
+      const v = validatePlan({ scenario_id: c.scenario_id, seed: c.seed, arena: c.arena, duration: 55, abilities });
+      assert.ok(v.ok, JSON.stringify(v.errors));
+      const r = registry.resolve(v.plan);
+      if (!page) ({ page } = await openPage(browser, { scenario: r.scenario, defs: r.defs, seed: c.seed, fps: 60, width: 108, height: 192 }));
+      const node = runHeadless({ Matter, scenario: r.scenario, defs: r.defs, objects, layout: LAYOUT, seed: c.seed, fps: 60 }).summary();
+      const web = await page.evaluate((x) => window.PBS_runHeadless(x), { scenario: r.scenario, defs: r.defs, seed: c.seed, fps: 60 });
+      assert.deepEqual(web, node, `${c.arena}/${c.scenario_id}/${c.seed}`);
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
 test('rendered frames are full-size, non-blank, with no page errors', async () => {
   const browser = await launchBrowser();
   try {

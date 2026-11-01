@@ -1,0 +1,25 @@
+{
+  "arena_id": "spike_pit",
+  "name": "Spike pit",
+  "description": "Two stone shelves with sloped inner edges around a sunken pit lined with steel spikes, a tilted stone perch hanging over the pit, and a spiked strip on one side wall (side picked per battle). Spikes hurt only on a hard impact; damage from being knocked in counts for the opponent.",
+  "balance_by_scenario": {
+    "hammer_vs_bow": {"hammer_power": 0.95},
+    "hammer_vs_shield": {"hammer_power": 1.05},
+    "shield_vs_bow": {"shield_power": 0.9},
+    "sword_vs_bow": {"sword_power": 0.75},
+    "sword_vs_hammer": {"sword_power": 0.9},
+    "sword_vs_shield": {"sword_power": 0.9}
+  },
+  "arena": {
+    "mirror": "seeded",
+    "obstacles": [
+      { "type": "strip", "wall": "bottom", "from": 0, "to": 0.29, "depth": 72, "bevel": 64, "friction": 0.3 },
+      { "type": "strip", "wall": "bottom", "from": 0.71, "to": 1, "depth": 72, "bevel": 64, "friction": 0.3 },
+      { "type": "strip", "wall": "bottom", "from": 0.29, "to": 0.71, "depth": 46, "material": "spikes", "friction": 0.5, "restitution": 0.3,
+        "hazard": { "label": "SPIKES", "min_speed": 400, "ref_speed": 1100, "damage": 4, "max_damage": 6, "cooldown": 0.7, "knockback": 150 } },
+      { "type": "strip", "wall": "right", "from": 0.38, "to": 0.76, "depth": 46, "material": "spikes", "friction": 0.5, "restitution": 0.3,
+        "hazard": { "label": "SPIKES", "min_speed": 400, "ref_speed": 1100, "damage": 4, "max_damage": 6, "cooldown": 0.7, "knockback": 150 } },
+      { "type": "ledge", "x": 0.5, "y": 0.56, "w": 180, "h": 26, "angle": 0.1, "bevel": 11, "friction": 0.12, "restitution": 0.5, "keel": 40 }
+    ]
+  }
+}

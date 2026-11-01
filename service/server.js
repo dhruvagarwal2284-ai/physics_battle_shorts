@@ -28,6 +28,16 @@
 //   GET  /instagram/check         (token) read-only token/account check (no post)
 //   POST /runs                    (token) append the run record to output/runs.jsonl (+ <job>/run.json)
 //   GET  /runs                    recent run records
+//
+// Weekly weapon leaderboard (docs/LEADERBOARD.md; off unless LEADERBOARD_ENABLED=true):
+//   GET  /leaderboard                       snapshots (newest last)
+//   POST /leaderboard/generate              (token) {run_key:'pbs-lb-YYYY-MM-DD'} -> snapshot id (idempotent per date)
+//   GET  /leaderboard/:id                   status + progress + files + qa (+ metadata when complete)
+//   GET  /leaderboard/:id/video             the MP4 (only complete, QA-passed snapshots)
+//   GET  /leaderboard/:id/thumbnail         the PNG;  GET /leaderboard/:id/slides/:n  a carousel JPEG
+//   GET/POST /leaderboard/:id/upload        YouTube upload record (same rules as battle jobs)
+//   GET  /leaderboard/:id/instagram         Instagram carousel record
+//   POST /leaderboard/:id/instagram/publish (token) host slides on GitHub Pages + post the carousel (always 200 + outcome)
 'use strict';
 
 const http = require('http');
@@ -41,12 +51,16 @@ const { createJobStore, TERMINAL } = require('./jobs');
 const { planJsonSchema } = require('./schema');
 const uploads = require('./uploads');
 const { pickScenario } = require('./rotation');
+const { createLeaderboardStore } = require('./leaderboard_jobs');
 
 const VERSION = require('../package.json').version;
 const MAX_BODY = 64 * 1024;
 
 function createServer(opts = {}) {
   const cfg = Object.assign(config(), opts);
+  // An outputDir given in code (tests, scratch engines) moves the leaderboard folders with it.
+  if (opts.outputDir && !opts.leaderboardDir) cfg.leaderboardDir = path.join(cfg.outputDir, 'leaderboards');
+  if (opts.outputDir && !opts.leaderboardSourceDir) cfg.leaderboardSourceDir = cfg.outputDir;
   const logFile = path.join(cfg.outputDir, 'engine.log');
   fs.mkdirSync(cfg.outputDir, { recursive: true });
   const log = (msg) => {
@@ -55,6 +69,8 @@ function createServer(opts = {}) {
     fs.appendFileSync(logFile, line + '\n');
   };
   const store = createJobStore({ outputDir: cfg.outputDir, log, jobTimeoutMs: cfg.jobTimeoutMs });
+  const lbStore = createLeaderboardStore({ cfg, log, runner: opts.leaderboardRunner || null });
+  const lbDirFor = (id) => { const s = lbStore.get(id); return s ? s.dir : null; };
 
   // Deterministic, collision-free seed for an automation run: sha256("<scenario>|<run_key>[|k]")
   // -> 1..2^31-1; k counts up while that scenario+seed already exists (existing duplicate guard).
@@ -155,6 +171,7 @@ function createServer(opts = {}) {
       youtube_upload_enabled: cfg.youtubeUploadEnabled,
       youtube_visibility: cfg.youtubeVisibility,
       instagram_upload_enabled: cfg.instagramUploadEnabled === true && !!cfg.instagramUserId && !!cfg.instagramAccessToken,
+      leaderboard_enabled: cfg.leaderboardEnabled === true,
       time: new Date().toISOString(),
     };
   }
@@ -361,7 +378,7 @@ function createServer(opts = {}) {
       try { body = JSON.parse(await readBody(req)); } catch (e) { return send(res, 400, { error: `invalid JSON: ${e.message}` }); }
       ingestPending();
       const j = body && body.job_id ? store.get(String(body.job_id)) : null;
-      const r = uploads.appendRun(cfg.outputDir, j ? j.dir : null, body, VERSION);
+      const r = uploads.appendRun(cfg.outputDir, j ? j.dir : (body && body.job_id ? lbDirFor(String(body.job_id)) : null), body, VERSION);
       if (r.ok) log(`run ${r.body.run_key}: ${r.body.status}${r.body.stage ? ' at ' + r.body.stage : ''}${r.body.job_id ? ' (' + r.body.job_id + ')' : ''}${r.body.youtube_video_id ? ' video ' + r.body.youtube_video_id : ''}`);
       return send(res, r.status, r.ok ? { ok: true, run: Object.assign({}, r.body, { groq_plan: undefined }) } : r.body);
     }
@@ -369,6 +386,77 @@ function createServer(opts = {}) {
       ingestPending();
       const n = Math.min(200, Math.max(1, Number(url.searchParams.get('limit')) || 20));
       return send(res, 200, { runs: uploads.readRuns(cfg.outputDir, n).reverse().map((r) => Object.assign({}, r, { groq_plan: undefined })) });
+    }
+
+    // ---- weekly weapon leaderboard (rendering runs in a child process; see leaderboard_jobs.js)
+    if (m === 'GET' && p === '/leaderboard') return send(res, 200, { enabled: cfg.leaderboardEnabled === true, snapshots: lbStore.list(), stats: lbStore.stats() });
+    if (m === 'POST' && p === '/leaderboard/generate') {
+      const auth = authorized(req);
+      if (!auth.ok) return send(res, auth.status, { error: auth.error });
+      let body;
+      try { const t = await readBody(req); body = t ? JSON.parse(t) : {}; } catch (e) { return send(res, 400, { error: `invalid JSON: ${e.message}` }); }
+      body = body && typeof body === 'object' ? body : {};
+      if (body.run_key != null && (typeof body.run_key !== 'string' || !/^[\w.:#@-]{1,64}$/.test(body.run_key))) return send(res, 400, { error: 'run_key must be a short identifier' });
+      if (body.date != null && (typeof body.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(body.date))) return send(res, 422, { error: 'date must be YYYY-MM-DD' });
+      const sizes = { '1080x1920': { width: 1080, height: 1920 }, '720x1280': { width: 720, height: 1280 } };
+      if (body.render_size != null && !sizes[body.render_size]) return send(res, 422, { error: `render_size must be one of ${Object.keys(sizes).join(', ')}` });
+      const r = lbStore.generate({ runKey: body.run_key || null, date: body.date || null, render: Object.assign({ fps: 60 }, sizes[body.render_size || '1080x1920']) });
+      return send(res, r.status, r.body);
+    }
+    if (m === 'GET' && (mm = /^\/leaderboard\/(lb_\d{8})$/.exec(p))) {
+      const v = lbStore.view(mm[1]);
+      return v ? send(res, 200, v) : send(res, 404, { error: `unknown leaderboard ${mm[1]}` });
+    }
+    if (m === 'GET' && (mm = /^\/leaderboard\/(lb_\d{8})\/(video|thumbnail|slides\/(\d{1,2})(?:\.jpg)?)$/.exec(p))) {
+      const s = lbStore.get(mm[1]);
+      if (!s) return send(res, 404, { error: `unknown leaderboard ${mm[1]}` });
+      if (s.status !== 'complete') return send(res, 409, { error: `leaderboard is ${s.status}; files are only served for complete, QA-passed snapshots` });
+      if (mm[2] === 'video') return sendFile(res, path.join(s.dir, 'video.mp4'), 'video/mp4');
+      if (mm[2] === 'thumbnail') return sendFile(res, path.join(s.dir, 'thumbnail.png'), 'image/png');
+      return sendFile(res, path.join(s.dir, 'slides', `${Number(mm[3])}.jpg`), 'image/jpeg');
+    }
+    if ((mm = /^\/leaderboard\/(lb_\d{8})\/upload$/.exec(p)) && (m === 'GET' || m === 'POST')) {
+      const s = lbStore.get(mm[1]);
+      if (!s) return send(res, 404, { error: `unknown leaderboard ${mm[1]}` });
+      if (m === 'GET') return send(res, 200, uploads.readUpload(s.dir, s.id));
+      const auth = authorized(req);
+      if (!auth.ok) return send(res, auth.status, { error: auth.error });
+      if (s.status !== 'complete') return send(res, 409, { error: `leaderboard is ${s.status}; only complete, QA-passed snapshots can be uploaded` });
+      let body;
+      try { body = JSON.parse(await readBody(req)); } catch (e) { return send(res, 400, { error: `invalid JSON: ${e.message}` }); }
+      const r = uploads.updateUpload(s.dir, s.id, body);
+      if (r.ok) log(`${s.id} upload: ${r.body.status}${r.body.video_id ? ' ' + r.body.video_id : ''}${body.thumbnail ? ' thumbnail ' + body.thumbnail : ''}`);
+      return send(res, r.status, r.body);
+    }
+    if ((mm = /^\/leaderboard\/(lb_\d{8})\/instagram$/.exec(p)) && (m === 'GET' || m === 'POST')) {
+      const s = lbStore.get(mm[1]);
+      if (!s) return send(res, 404, { error: `unknown leaderboard ${mm[1]}` });
+      if (m === 'GET') return send(res, 200, uploads.readInstagram(s.dir, s.id));
+      // Manual reconciliation of the carousel record (same rules as the battle Reels).
+      const auth = authorized(req);
+      if (!auth.ok) return send(res, auth.status, { error: auth.error });
+      if (s.status !== 'complete') return send(res, 409, { error: `leaderboard is ${s.status}; only complete, QA-passed snapshots can be posted` });
+      let body;
+      try { body = JSON.parse(await readBody(req)); } catch (e) { return send(res, 400, { error: `invalid JSON: ${e.message}` }); }
+      if (body && body.status === 'uploading' && uploads.readUpload(s.dir, s.id).status !== 'uploaded') {
+        return send(res, 409, { error: 'the YouTube upload of this leaderboard is not recorded as uploaded; Instagram only follows a successful YouTube upload' });
+      }
+      const r = uploads.updateInstagram(s.dir, s.id, body);
+      if (r.ok) log(`${s.id} instagram: ${r.body.status}${r.body.media_id ? ' ' + r.body.media_id : ''}`);
+      return send(res, r.status, r.body);
+    }
+    if (m === 'POST' && (mm = /^\/leaderboard\/(lb_\d{8})\/instagram\/publish$/.exec(p))) {
+      const s = lbStore.get(mm[1]);
+      if (!s) return send(res, 404, { error: `unknown leaderboard ${mm[1]}` });
+      const auth = authorized(req);
+      if (!auth.ok) return send(res, auth.status, { error: auth.error });
+      if (s.status !== 'complete') return send(res, 409, { error: `leaderboard is ${s.status}; only complete, QA-passed snapshots can be posted` });
+      let body = {};
+      try { const t = await readBody(req); body = t ? JSON.parse(t) : {}; } catch (e) { return send(res, 400, { error: `invalid JSON: ${e.message}` }); }
+      const runKey = body && typeof body.run_key === 'string' && /^[\w.:#@-]{1,64}$/.test(body.run_key) ? body.run_key : null;
+      const out = await require('./leaderboard_instagram').publishCarousel(Object.assign({ dir: s.dir, id: s.id, cfg, runKey, log }, cfg.leaderboardInstagramTestOpts || {}));
+      log(`${s.id} instagram carousel: ${out.status}${out.media_id ? ' ' + out.media_id : ''}${out.reason ? ' (' + out.reason + ')' : ''}${out.error ? ' - ' + out.error : ''}`);
+      return send(res, 200, Object.assign({ id: s.id }, out));
     }
 
     // ---- publishing switches for the n8n workflow (from .env; token required).
@@ -387,6 +475,10 @@ function createServer(opts = {}) {
         instagram_configured: !!cfg.instagramUserId && !!cfg.instagramAccessToken,
         groq_configured: !!cfg.groqKey,
         groq_model: cfg.groqModel || 'openai/gpt-oss-20b',
+        // Weekly leaderboard: its own switch; the carousel also needs INSTAGRAM_UPLOAD_ENABLED
+        // and the GitHub Pages slide hosting (token never returned).
+        leaderboard_enabled: cfg.leaderboardEnabled === true,
+        leaderboard_pages_configured: !!cfg.pagesGithubToken && !!cfg.pagesGithubRepo && !!cfg.pagesBaseUrl,
       });
     }
     return send(res, 404, { error: `no route ${m} ${p}` });
