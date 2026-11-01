@@ -1,57 +1,80 @@
-# Weekly weapon leaderboard
+# Weekly weapon leaderboard (seasons)
 
-An extra weekly post: a YouTube Short (1080x1920, 60 fps, ~9 s) and an Instagram **carousel** of
+An extra weekly post: a YouTube Short (1080x1920, 60 fps, ~12 s) and an Instagram **carousel** of
 still JPEG slides (1080x1350), every **Sunday 18:00 IST**. The two daily battle slots (21:00 and
 23:00 IST) keep running unchanged. Off by default (`LEADERBOARD_ENABLED=false`).
+The leaderboard exists to win followers, not views: every post is built so that someone who has
+never seen the channel still gets action (the replay) and understands the table in one line.
+
+## Seasons and rounds (`service/season.js`)
+
+- **Season** = 4 weeks. Boundaries are Sunday 18:00 IST. Season 1 starts at
+  `LEADERBOARD_SEASON_START` (a Sunday, default `2026-11-01`). Weekly posts are "Season N · Week
+  1..4"; week 4 is the **finale**, after which every weapon is back to 0.
+- **Roster** = the matchups registered when the season is first used, frozen in
+  `<OUTPUT_DIR>/leaderboards/seasons/season_<n>.json`. A weapon added mid-season joins at the next
+  season (its battles are listed as skipped until then).
+- **Round** = every roster matchup published once (4 weapons → 6 battles, 3 per weapon).
+- **Only complete rounds count.** Each matchup contributes its first *k* published battles of the
+  season, where *k* = complete rounds. Every weapon therefore has the same number of battles and
+  has met every rival equally often. Later battles are **pending** ("NEXT ROUND: 4 OF 6 BATTLES
+  DONE") and count once the round completes; a deleted video holds its round back until that
+  matchup is fought again.
+- **Rotation** (`service/rotation.js`): the daily matchup pick first takes the roster matchup with
+  the **fewest battles published this season**, then the least recently completed, then a
+  run-key hash. Skipped uploads, deleted videos and QA renders are refilled automatically, so
+  rounds complete evenly. Before season 1 (or without counts) it is the old least-recent rule.
 
 ## What it counts
 
 - Only battles that were **published on YouTube**: job folders `<source>/YYYY-MM-DD/<job_id>/`
-  whose `upload.json` says `status: "uploaded"` with a video id. `<source>` is
+  whose `upload.json` says `status: "uploaded"` with a video id, uploaded inside the season and
+  before the snapshot's cut-off (that Sunday 18:00 IST). `<source>` is
   `LEADERBOARD_SOURCE_DIR` (default `OUTPUT_DIR`); it is only ever read.
 - Minus the exclude list: `service/leaderboard_exclude.json` (ships with `VEMin6GhPMY`, the
-  2026-10-23 Sword vs Bow that was deleted from the channel) plus `LEADERBOARD_EXCLUDE_VIDEO_IDS`
-  (comma-separated) in `.env`.
-- Minus mirror matches (same weapon on both sides) and uploads after the snapshot's cut-off.
-- A **weapon** is the fighter base type (sword, bow, hammer, shield, and any future fighter in
-  `data/objects.json` / `engine/objects/`). Abilities and arenas are ignored.
+  2026-10-23 Sword vs Bow that was deleted from the channel) plus `LEADERBOARD_EXCLUDE_VIDEO_IDS`.
+- Minus mirror matches (same weapon on both sides).
+- A **weapon** is the fighter base type. Abilities and arenas are ignored.
 
-Per weapon (from `result.json`, `events.json`): battles, wins, losses, draws, win %, KO wins,
-time wins, total damage dealt (`damage_by`, includes direct ability damage), average damage per
-battle, biggest single weapon hit (`HIT`/`CRITICAL_HIT` events by that attacker), crits, fastest
-KO win (fight clock, s), average HP left in wins.
+**Ranking:** points (win 1, draw ½), then **head-to-head** points among the tied weapons, then
+damage dealt minus damage taken, then KO wins, then name. A time-limit decision **with** a winner
+counts as a win/loss; only a time limit without a winner is a draw.
 
-**Ranking:** win % (wins / battles), then wins, then total damage, then name. A time-limit
-decision **with** a winner counts as a win/loss (the video showed "X WINS"); only a time limit
-without a winner is a draw. Weapons with few battles are still ranked (the record `W-L` is shown
-next to the win %).
+**Week-over-week:** arrows compare with the latest earlier snapshot **of the same season** whose
+YouTube upload is `uploaded`. Week 1 of every season shows no arrows.
 
-**Week-over-week:** compared with the latest earlier snapshot whose YouTube upload is
-`uploaded` (rank arrows, `+N W` this week, NEW). Week number = 1 + snapshots published before.
-Week 1 shows no arrows.
+**Champion + crown:** #1 of a finale whose YouTube upload is `uploaded` is the season champion.
+During the next season that weapon wears a pixel **crown** above its HP bar in every battle it
+fights (decided when the job is created, stored in `battle.json` as `presentation`, so re-renders
+look the same; the simulation never reads it). The **Hall of Champions** adds a crown + `×N`
+title count next to the weapon's name on later tables.
 
-## What it renders (same pipeline + style as the battles)
+## What it renders
 
 `video/leaderboard_draw.js` (browser painter) + `video/leaderboard_render.js` (Playwright canvas
-capture -> FFmpeg segment encoders -> concat -> AAC mux -> ffprobe validation):
+capture → FFmpeg → music → ffprobe validation):
 
-- Short: `WEAPON LEADERBOARD`, `WEEK N - X BATTLES`, the arena-style board with the fighters' own
-  pixel sprites (one pixel size for all, like in the battles), the 5x7 bitmap font and Anton.
-  Cold open `WHO IS #1?` where #1 will appear; rows reveal bottom-up (4th -> 1st, short slide +
-  fade, win % counts up), then three highlight lines. No glow, gradients, shadows or particles.
-- Sound: the user-approved procedural chiptune bed `video/music.js` through its existing
-  `renderMusic` API (a small synthetic event log only shapes the arrangement: layers rise at the
-  2nd and 1st place reveals, the short sting at the end), plus tiny square blips per reveal.
-  `music.js` and `audio.js` are not modified for this; battle soundtracks are unaffected.
-  Measured -20.2 LUFS integrated (a battle Short: -21.5).
-- Carousel: slide 1 = standings, then up to 9 highlight cards (biggest hit, biggest climb,
-  fastest KO, most damage, most crits, cleanest wins; at most 2 cards per weapon so the carousel
-  isn't one weapon over and over). JPEG only (Instagram rejects PNG).
+- **Replay intro (~2.6 s):** the real battle video around the season's biggest counted hit
+  (`lb.replay`, cut on frame boundaries, with its own sound) under a one-line pixel banner
+  ("SEASON 1 - BIGGEST HIT SO FAR"). Action on frame 0 for new viewers. Without a usable battle
+  video the Short is the table alone.
+- **Table:** `WEAPON LEADERBOARD`, `SEASON N - WEEK W OF 4`, and the plain explainer `EVERY WEAPON
+  FOUGHT EVERY WEAPON K TIMES`. Rows reveal bottom-up under the `WHO IS #1?` hook; each row shows
+  the W-L record (big), win %, avg damage and top hit. The next-round progress line sits under the
+  board, then three highlight lines.
+- **Finale:** hook `WHO WON THE SEASON?`, the crown drops onto #1, then `SWORD WINS SEASON 1`
+  and `SEASON 2 STARTS NOW - EVERY WEAPON BACK TO 0`.
+- **Carousel:** standings → (finale) champion card → **head-to-head grid** (row vs column W-L) →
+  highlight cards (max 10 slides, at most 2 cards per weapon). JPEG only.
+- **Watermark** `@PHYSICSBATTLELAB` (`LAYOUT.watermark`): dim pixel type inside the board, the
+  same handle that is burned into every battle video (arena top-right corner, under the fighters).
+- Sound: the procedural chiptune bed `video/music.js` + reveal blips (unchanged).
 
-Packaging (`service/leaderboard.js`): title `Weapon Leaderboard 🏆 Week N`, description/caption
-with the battle count and one comment prompt, hashtags `#leaderboard #satisfying #animation
-#physics #battle`, category 24, private by default (visibility from `YOUTUBE_VISIBILITY`). The
-same overclaim gate as the battles (`packaging.OVERCLAIMS`) must pass.
+Packaging (`service/leaderboard.js`): title `Weapon Leaderboard 🏆 Season N · Week W` /
+`Weapon Leaderboard 🏆 Season N Finale` (the champion is never in the title or description),
+the format line `4 weapons. Every weapon has fought every other weapon K times this season.`,
+one comment prompt, hashtags `#leaderboard #satisfying #animation #physics #battle`, category 24,
+private by default. The overclaim gate (`packaging.OVERCLAIMS`) must pass.
 
 ## Snapshot folder
 
@@ -61,7 +84,7 @@ same overclaim gate as the battles (`packaging.OVERCLAIMS`) must pass.
 |---|---|
 | `request.json` | inputs (source dir, exclude ids, cut-off, render size) |
 | `status.json` | queued / running / aggregating / rendering / slides / validating / complete / failed, attempts |
-| `leaderboard.json` | standings, highlights, counted battle ids, skipped battles, slide list |
+| `leaderboard.json` | season (n, week, rounds, champion...), standings, head-to-head, hall, highlights, replay pick, counted + pending battle ids, skipped battles, slide list |
 | `metadata.json` | title, description, tags, category 24, Instagram caption, packaging gate |
 | `video.mp4`, `thumbnail.png` | the Short (+ its last frame as the custom thumbnail) |
 | `slides/<n>.jpg` | carousel slides |
@@ -69,8 +92,8 @@ same overclaim gate as the battles (`packaging.OVERCLAIMS`) must pass.
 | `upload.json` | YouTube record (same rules as battle jobs, `service/uploads.js`) |
 | `instagram.json`, `pages.json` | Instagram record; hosted slide URLs + carousel child ids |
 
-**QA gate** (`service/leaderboard_qa.js`): >= 1 published battle, honest packaging, all files
-present, ffprobe-valid video (h264, size, 60 fps, exact frame count, 7-13 s, AAC, clean decode,
+**QA gate** (`service/leaderboard_qa.js`): a running season with >= 1 complete round, honest packaging,
+all files present, ffprobe-valid video (h264, size, 60 fps, exact frame count, 7-17 s, AAC, clean decode,
 non-blank), 1-10 slides that are JPEG and exactly 1080x1350, <= 8 MB each.
 
 ## Engine API (token = `ENGINE_API_KEY`, like the others)
@@ -131,7 +154,7 @@ The failure workflow now recognises `pbs-lb-...` run keys and says "Weapon Leade
 
 ## Go live (checklist)
 
-1. `.env` (live): `LEADERBOARD_ENABLED=true`; `PAGES_GITHUB_TOKEN=` a fine-grained token of the
+1. `.env` (live): `LEADERBOARD_ENABLED=true` (optional `LEADERBOARD_SEASON_START`, default 2026-11-01); `PAGES_GITHUB_TOKEN=` a fine-grained token of the
    **code0r-ops** account with *Contents: read & write* on `code0r-ops/code0r-ops.github.io` only;
    check `PAGES_GITHUB_REPO` / `PAGES_BASE_URL` / `PAGES_GITHUB_BRANCH`.
 2. Restart the engine between slots (it reads `.env` once; never while a battle slot renders).

@@ -59,6 +59,7 @@
     '/': ['....#', '....#', '...#.', '..#..', '.#...', '#....', '#....'],
     '~': ['.....', '.....', '.#...', '#.#.#', '...#.', '.....', '.....'],
     ' ': ['..', '..', '..', '..', '..', '..', '..'],
+    '@': ['.###.', '#...#', '#.###', '#.#.#', '#.###', '#....', '.####'],
   };
   const FONT_H = 7;
 
@@ -75,6 +76,8 @@
     wind: ['...aa..', '.....a.', 'aaaaa..', '.......', 'aaaaaa.', '......a', '....aa.'],
     anchor: ['...a...', '..awa..', '...a...', '.aaaaa.', '...a...', 'a..a..a', '.aaaaa.'],
     spiral: ['..aaaa.', '.a....a', 'a..aa.a', 'a.a.w.a', 'a.a..a.', '.a.aa..', '..a....'],
+    // Season champion's crown (battles + leaderboard), 7x5: a = gold, b = dark gold, w = jewel.
+    crown: ['a..a..a', 'aa.a.aa', 'aaaaaaa', 'abwbwba', 'aaaaaaa'],
   };
 
   /** Add a 1-pixel outline ('o') around every lit pixel (8-neighbourhood). */

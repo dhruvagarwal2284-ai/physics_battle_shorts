@@ -1,4 +1,4 @@
-// Weekly WEAPON LEADERBOARD: data aggregation, ranking, week-over-week change and packaging.
+// Weekly WEAPON LEADERBOARD: season standings, week-over-week change and packaging.
 //
 // Source data = battles that were actually published on YouTube: job folders
 //   <source>/YYYY-MM-DD/<job_id>/  whose upload.json says status "uploaded" (with a video id),
@@ -9,14 +9,17 @@
 // A "weapon" is a fighter base type (sword, bow, hammer, shield, ... any future fighter).
 // Abilities and arenas are ignored on purpose: the standings rank weapons, not loadouts.
 //
-// Ranking: win % (wins / battles), then wins, then total damage dealt, then name.
-// A time-limit decision with a winner counts as a win/loss (the video showed "X WINS");
-// only a time-limit decision without a winner is a draw. Weapons with few battles are
-// still ranked (their battle count is shown next to them).
+// Seasons (service/season.js): 4 weeks; the table counts COMPLETE ROUNDS only (each matchup
+// contributes its first k published battles of the season), so every weapon has fought the
+// same number of battles and met every rival equally often. Ranking: points (win 1, draw 1/2),
+// then head-to-head among the tied weapons, then damage dealt minus taken, then KO wins, then
+// name. A time-limit decision with a winner counts as a win/loss (the video showed "X WINS");
+// only a time-limit decision without a winner is a draw.
 'use strict';
 
 const fs = require('fs');
 const path = require('path');
+const Season = require('./season');
 
 const DMG = new Set(['HIT', 'CRITICAL_HIT']);
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -97,12 +100,13 @@ function collectBattles(sourceDir, { exclude = new Set(), until = null } = {}) {
       let events = tryJson(path.join(dir, 'events.json'));
       if (events && !Array.isArray(events)) events = Array.isArray(events.events) ? events.events : null;
       battles.push({
-        job_id: result.job_id || j, video_id: up.video_id, uploaded_at: uploadedAt, date: d,
+        job_id: result.job_id || j, video_id: up.video_id, uploaded_at: uploadedAt, date: d, folder: `${d}/${j}`,
+        fps: (battle && battle.render && Number(battle.render.fps)) || 60,
         scenario_id: result.scenario_id || null, arena: result.arena || null, fighters,
         winner: result.winner || null, decision: result.decision || null, duration: Number(result.duration) || null,
         hp: Object.fromEntries(fighters.map((f) => [f, Number(result[`${f}_hp`])])),
         damage_by: result.damage_by || {}, hits_by: result.hits_by || {},
-        events: events ? events.filter((e) => DMG.has(e.type)).map((e) => ({ type: e.type, attacker: e.attacker, target: e.target, amount: Number(e.amount) || 0 })) : null,
+        events: events ? events.filter((e) => DMG.has(e.type)).map((e) => ({ type: e.type, attacker: e.attacker, target: e.target, amount: Number(e.amount) || 0, frame: Number.isFinite(e.frame) ? e.frame : null })) : null,
       });
     }
   }
@@ -189,15 +193,11 @@ function listSnapshots(lbRoot) {
   });
 }
 
-/** The latest snapshot BEFORE `date` that was published on YouTube (the week-over-week base). */
-function previousPublished(lbRoot, date) {
-  const prev = listSnapshots(lbRoot).filter((s) => s.date < date && s.upload && s.upload.status === 'uploaded' && s.leaderboard);
+/** The latest snapshot BEFORE `date` of season `seasonN` that was published on YouTube (the arrows' base). */
+function previousPublished(lbRoot, date, seasonN = null) {
+  const prev = listSnapshots(lbRoot).filter((s) => s.date < date && s.upload && s.upload.status === 'uploaded' && s.leaderboard
+    && (seasonN == null || (s.leaderboard.season && s.leaderboard.season.n === seasonN)));
   return prev.length ? prev[prev.length - 1] : null;
-}
-
-/** Week number = 1 + snapshots published on YouTube before this date. */
-function weekNumber(lbRoot, date) {
-  return 1 + listSnapshots(lbRoot).filter((s) => s.date < date && s.upload && s.upload.status === 'uploaded').length;
 }
 
 /** Highlight cards (slides 2..n, and the three lines under the video table). */
@@ -225,36 +225,79 @@ function buildHighlights(rows) {
   return out.filter((h) => (per[h.weapon] = (per[h.weapon] || 0) + 1) <= 2);
 }
 
+/** The season's biggest weapon hit (counted battles) with its video frame: the Short opens on it. */
+function replayPick(counted) {
+  let best = null;
+  for (const b of counted) {
+    for (const e of b.events || []) {
+      if (!(e.amount > 0) || e.frame == null) continue;
+      if (!best || e.amount > best.amount) {
+        best = { folder: b.folder, job_id: b.job_id, date: b.date, fps: b.fps, frame: e.frame, t: +(e.frame / b.fps).toFixed(3),
+          attacker: e.attacker, target: e.target, amount: e.amount, crit: e.type === 'CRITICAL_HIT' };
+      }
+    }
+  }
+  return best;
+}
+
 /**
- * Build the leaderboard data for one snapshot date. Pure data, no rendering.
- * @param o.sourceDir   battle output folder (read only)
- * @param o.lbRoot      <OUTPUT_DIR>/leaderboards (previous snapshots)
- * @param o.date        YYYY-MM-DD (India date of the run)
- * @param o.exclude     Set of YouTube video ids to leave out
- * @param o.until       ISO time cut-off for uploads (default now)
+ * Build the leaderboard data for one snapshot date. Pure data, no rendering (the only write
+ * is the season roster, frozen on first use; see service/season.js).
+ * @param o.sourceDir    battle output folder (read only)
+ * @param o.lbRoot       <OUTPUT_DIR>/leaderboards (previous snapshots, season rosters)
+ * @param o.date         YYYY-MM-DD (the Sunday of the post, India date)
+ * @param o.exclude      Set of YouTube video ids to leave out
+ * @param o.until        ISO time cut-off for uploads (default now; never later than that Sunday 18:00 IST)
+ * @param o.seasonStart  season 1 start (YYYY-MM-DD, a Sunday)
+ * @param o.registered   matchups [{scenario_id, fighters}] for a new season's roster (default: the registry)
  */
-function buildLeaderboard({ sourceDir, lbRoot, date, exclude = new Set(), until = new Date().toISOString(), catalog = weaponCatalog() }) {
-  const { battles, skipped } = collectBattles(sourceDir, { exclude, until });
-  const rows = compareWithPrevious(rankWeapons(aggregate(battles, catalog)), (() => { const p = previousPublished(lbRoot, date); return p && p.leaderboard; })());
-  const prev = previousPublished(lbRoot, date);
-  const unranked = Object.values(catalog).filter((w) => !rows.some((r) => r.name === w.name)).map((w) => ({ weapon: w.name, displayName: w.displayName, color: w.color, battles: 0 }));
+function buildLeaderboard({ sourceDir, lbRoot, date, exclude = new Set(), until = new Date().toISOString(), catalog = weaponCatalog(), seasonStart = Season.DEFAULT_START, registered = null }) {
+  const clock = Season.seasonClock(seasonStart);
+  const snap = clock.forSnapshot(date, until);
+  const { battles, skipped } = collectBattles(sourceDir, { exclude, until: snap.cutoff });
+  const startMs = snap.start ? Date.parse(snap.start) : Infinity;
+  const inSeason = battles.filter((b) => Date.parse(b.uploaded_at || `${b.date}${Season.CUT}`) > startMs);
+  const roster = snap.n ? Season.seasonRoster({ lbRoot, n: snap.n, registered: registered || Season.registeredMatchups(), clock }) : [];
+  const R = Season.splitRounds(inSeason, roster);
+  for (const b of R.offRoster) skipped.push({ job_id: b.job_id, video_id: b.video_id, reason: "matchup not on this season's roster (joins next season)" });
+  const { rows, h2h } = Season.seasonStandings(R.counted, (list) => aggregate(list, catalog));
+  const prev = snap.n ? previousPublished(lbRoot, date, snap.n) : null;
+  compareWithPrevious(rows, prev && prev.leaderboard);
+  const titles = snap.n ? Season.hallOfChampions(lbRoot, snap.n) : {};
+  const defending = snap.n ? Season.defendingChampion(lbRoot, snap.n) : null;
+  const champion = snap.finale && R.rounds >= 1 && rows.length ? rows[0].name : null;
+  const rosterWeapons = [...new Set(roster.flatMap((m) => m.fighters))].sort();
+  const unranked = rosterWeapons.filter((w) => !rows.some((r) => r.name === w)).map((w) => { const i = weaponInfo(catalog, w); return { weapon: w, displayName: i.displayName, color: i.color, battles: 0 }; });
   const standings = rows.map((r) => ({
     rank: r.rank, weapon: r.name, displayName: r.displayName, color: r.color,
-    battles: r.battles, wins: r.wins, losses: r.losses, draws: r.draws, win_pct: r.win_pct,
-    ko_wins: r.ko_wins, time_wins: r.time_wins, damage: r.damage, avg_damage: r.avg_damage, hits: r.hits,
+    battles: r.battles, wins: r.wins, losses: r.losses, draws: r.draws, win_pct: r.win_pct, points: r.points,
+    ko_wins: r.ko_wins, time_wins: r.time_wins, damage: r.damage, damage_taken: r.damage_taken, diff: r.diff, avg_damage: r.avg_damage, hits: r.hits,
     best_hit: r.best_hit, best_hit_ref: r.best_hit_ref, crits: r.crits,
     fastest_ko: r.fastest_ko, fastest_ko_ref: r.fastest_ko_ref, avg_hp_left_in_wins: r.avg_hp_left_in_wins,
+    h2h_points: r.h2h_points != null ? r.h2h_points : null,
+    titles: titles[r.name] || 0, defending: r.name === defending, champion: r.name === champion,
     change: r.change, prev_rank: r.prev_rank, wins_this_week: r.wins_this_week, battles_this_week: r.battles_this_week,
   }));
+  const slim = (b) => ({ job_id: b.job_id, video_id: b.video_id, uploaded_at: b.uploaded_at, scenario_id: b.scenario_id, winner: b.winner, decision: b.decision, duration: b.duration });
   return {
-    id: snapshotId(date), date, week: weekNumber(lbRoot, date), generated_at: new Date().toISOString(), cutoff: until,
-    ranking_rule: 'win % (wins / battles), then wins, then total damage dealt, then name; time-limit decisions with a winner count as wins/losses, without a winner as draws',
-    total_battles: battles.length,
+    id: snapshotId(date), date, week: snap.week, generated_at: new Date().toISOString(), cutoff: snap.cutoff,
+    season: {
+      n: snap.n, week: snap.week, weeks: Season.WEEKS, finale: !!snap.finale, start: snap.start, end: snap.end, cutoff: snap.cutoff,
+      rounds: R.rounds, battles_per_weapon: standings.length ? standings[0].battles : 0, weapons: rosterWeapons.length,
+      next_round: R.nextRound, pending: R.pending.length, champion, defending_champion: defending,
+      roster: roster.map((m) => m.scenario_id),
+    },
+    ranking_rule: 'complete rounds only (every weapon fought every rival equally often); points (win 1, draw 1/2), then head-to-head among the tied weapons, then damage dealt minus taken, then KO wins, then name',
+    total_battles: R.counted.length,
     previous: prev ? { id: prev.id, date: prev.date, week: prev.leaderboard.week || null, total_battles: prev.leaderboard.total_battles || null } : null,
-    battles_this_week: prev && prev.leaderboard ? Math.max(0, battles.length - (prev.leaderboard.total_battles || 0)) : null,
+    battles_this_week: prev && prev.leaderboard ? Math.max(0, R.counted.length - (prev.leaderboard.total_battles || 0)) : null,
     standings, unranked,
+    h2h: { weapons: standings.map((s) => s.weapon), cells: h2h },
+    hall: titles,
     highlights: buildHighlights(rows),
-    battles: battles.map((b) => ({ job_id: b.job_id, video_id: b.video_id, uploaded_at: b.uploaded_at, scenario_id: b.scenario_id, winner: b.winner, decision: b.decision, duration: b.duration })),
+    replay: replayPick(R.counted),
+    battles: R.counted.map(slim),
+    pending: R.pending.map(slim),
     skipped,
   };
 }
@@ -262,23 +305,14 @@ function buildLeaderboard({ sourceDir, lbRoot, date, exclude = new Set(), until 
 // ------------------------------------------------------------------ packaging (honest, genre-native)
 const HASHTAGS = ['#leaderboard', '#satisfying', '#animation', '#physics', '#battle'];
 function buildLeaderboardPackaging(lb) {
-  const title = `Weapon Leaderboard 🏆 Week ${lb.week}`;
-  const n = lb.total_battles;
-  const description = [
-    title,
-    `Every weapon ranked by win rate across ${n} ${n === 1 ? 'battle' : 'battles'} on this channel.`,
-    'Which weapon climbs next week? Comment your pick 👇',
-    '',
-    HASHTAGS.join(' '),
-  ].join('\n');
-  const caption = [
-    title,
-    `Every weapon ranked by win rate across ${n} ${n === 1 ? 'battle' : 'battles'}. Swipe for the highlights ➡️`,
-    'Which weapon climbs next week? Comment your pick 👇',
-    '',
-    HASHTAGS.join(' '),
-  ].join('\n');
-  const tags = [...new Set(['weapon leaderboard', 'weapon tier list', 'who would win', 'weapon battle', 'satisfying', 'animation', 'shorts', ...lb.standings.map((s) => s.weapon)])];
+  const S = lb.season || { n: 0, week: lb.week, rounds: 0, weapons: 0 };
+  const title = S.finale ? `Weapon Leaderboard 🏆 Season ${S.n} Finale` : `Weapon Leaderboard 🏆 Season ${S.n} · Week ${S.week}`;
+  const times = S.rounds === 1 ? 'once' : `${S.rounds} times`;
+  const format = `${S.weapons || lb.standings.length} weapons. Every weapon has fought every other weapon ${times} this season.`;
+  const prompt = S.finale ? `Who takes Season ${S.n + 1}? Comment your pick 👇` : `Who wins Season ${S.n}? Comment your pick 👇`;
+  const description = [title, format, prompt, '', HASHTAGS.join(' ')].join('\n');
+  const caption = [title, `${format} Swipe for head-to-head ➡️`, prompt, '', HASHTAGS.join(' ')].join('\n');
+  const tags = [...new Set(['weapon leaderboard', 'weapon tier list', 'who would win', 'weapon battle', 'season', 'satisfying', 'animation', 'shorts', ...lb.standings.map((s) => s.weapon)])];
   return { title, description, tags, hashtags: HASHTAGS, instagram_caption: caption };
 }
 
@@ -297,7 +331,7 @@ function leaderboardPackagingProblems(pkg) {
 function buildLeaderboardMetadata(lb, { createdAt = new Date().toISOString() } = {}) {
   const pkg = buildLeaderboardPackaging(lb);
   return {
-    id: lb.id, kind: 'weapon_leaderboard', week: lb.week, date: lb.date,
+    id: lb.id, kind: 'weapon_leaderboard', week: lb.week, season: lb.season ? lb.season.n : null, finale: !!(lb.season && lb.season.finale), date: lb.date,
     title: pkg.title, description: pkg.description, tags: pkg.tags,
     category_id: '24', privacy_status: 'private', made_for_kids: false,
     instagram: { caption: pkg.instagram_caption, type: 'carousel' },
@@ -314,6 +348,6 @@ function dateForRunKey(runKey, now = Date.now()) {
 
 module.exports = {
   loadExclude, weaponCatalog, collectBattles, aggregate, rankWeapons, compareWithPrevious, buildHighlights,
-  listSnapshots, previousPublished, weekNumber, buildLeaderboard, buildLeaderboardPackaging, leaderboardPackagingProblems,
+  listSnapshots, previousPublished, replayPick, buildLeaderboard, buildLeaderboardPackaging, leaderboardPackagingProblems,
   buildLeaderboardMetadata, dateForRunKey, istDate, snapshotId, dateOfId, shortDate, RUN_KEY_RE, HASHTAGS,
 };

@@ -62,6 +62,8 @@ function config() {
     leaderboardDir: path.join(out, 'leaderboards'),
     leaderboardSourceDir: env.LEADERBOARD_SOURCE_DIR && env.LEADERBOARD_SOURCE_DIR.trim() ? path.resolve(ROOT, env.LEADERBOARD_SOURCE_DIR.trim()) : out,
     leaderboardExclude: require('./leaderboard').loadExclude({ extra: env.LEADERBOARD_EXCLUDE_VIDEO_IDS || '' }),
+    // Season 1 start (a Sunday; seasons are 4 weeks, boundaries Sunday 18:00 IST). See service/season.js.
+    leaderboardSeasonStart: /^\d{4}-\d{2}-\d{2}$/.test(String(env.LEADERBOARD_SEASON_START || '').trim()) ? String(env.LEADERBOARD_SEASON_START).trim() : require('./season').DEFAULT_START,
     // Public image hosting for the Instagram carousel (Instagram needs a public image_url):
     // the slides are committed to a GitHub Pages repo via the REST contents API. The token is
     // a secret (only in .env; never logged, recorded or returned).

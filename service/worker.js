@@ -34,6 +34,7 @@ async function main() {
   const { buildResult, buildMetadata, thumbnailTime } = require('./artifacts');
 
   const { scenario, defs, spec, effective } = registry.resolve(plan);
+  if (job.presentation) scenario.presentation = job.presentation; // crown etc.; presentation only
   const video = path.join(jobDir, 'video.mp4');
   // Overall progress weights per phase.
   const W = { simulating: [0, 5], rendering: [5, 88], encoding: [88, 92], validating: [92, 97] };

@@ -24,10 +24,12 @@ async function main() {
   const date = arg('--date', L.istDate());
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { console.error('ERROR: --date must be YYYY-MM-DD'); return 2; }
   if (cmd === 'stats') {
-    const lb = L.buildLeaderboard({ sourceDir: source, lbRoot: cfg.leaderboardDir, date, exclude: cfg.leaderboardExclude });
-    console.log(`Week ${lb.week} (${date}) - ${lb.total_battles} published battles from ${source}`);
+    const lb = L.buildLeaderboard({ sourceDir: source, lbRoot: cfg.leaderboardDir, date, exclude: cfg.leaderboardExclude, seasonStart: cfg.leaderboardSeasonStart });
+    const S = lb.season;
+    if (!S.n) { console.log(`${date}: season 1 has not started (starts ${cfg.leaderboardSeasonStart} 18:00 IST)`); return 0; }
+    console.log(`Season ${S.n} week ${S.week}/${S.weeks}${S.finale ? ' FINALE' : ''} (${date}) - ${S.rounds} complete rounds = ${lb.total_battles} battles counted, ${S.pending} pending; next round ${S.next_round.fought}/${S.next_round.of} fought`);
     for (const s of lb.standings) {
-      console.log(`${String(s.rank).padStart(2)}. ${s.displayName.padEnd(8)} ${String(s.win_pct).padStart(5)}%  ${s.wins}-${s.losses}${s.draws ? '-' + s.draws : ''}  KO ${s.ko_wins}  dmg ${s.damage} (avg ${s.avg_damage})  top hit ${s.best_hit}  crits ${s.crits}  fastest KO ${s.fastest_ko == null ? '-' : s.fastest_ko + ' s'}  avg HP left ${s.avg_hp_left_in_wins == null ? '-' : s.avg_hp_left_in_wins}${s.change ? '  ' + s.change : ''}`);
+      console.log(`${String(s.rank).padStart(2)}. ${s.displayName.padEnd(8)} ${s.wins}-${s.losses}${s.draws ? '-' + s.draws : ''} (${s.win_pct}%) diff ${s.diff >= 0 ? '+' : ''}${s.diff}  KO ${s.ko_wins}  dmg ${s.damage} (avg ${s.avg_damage})  top hit ${s.best_hit}  crits ${s.crits}  fastest KO ${s.fastest_ko == null ? '-' : s.fastest_ko + ' s'}  avg HP left ${s.avg_hp_left_in_wins == null ? '-' : s.avg_hp_left_in_wins}${s.change ? '  ' + s.change : ''}`);
     }
     for (const h of lb.highlights) console.log(`   ${h.label}: ${h.name} ${h.value} ${h.unit} (${h.detail})`);
     for (const s of lb.skipped) console.log(`   skipped ${s.job_id}: ${s.reason}`);
@@ -42,7 +44,7 @@ async function main() {
     const dir = path.join(path.resolve(out), date);
     fs.mkdirSync(dir, { recursive: true });
     const now = new Date().toISOString();
-    fs.writeFileSync(path.join(dir, 'request.json'), JSON.stringify({ id: L.snapshotId(date), date, run_key: null, created_at: now, until: now, source_dir: source, lb_root: cfg.leaderboardDir, exclude: [...cfg.leaderboardExclude], render: { width: Number(m[1]), height: Number(m[2]), fps: 60 } }, null, 2));
+    fs.writeFileSync(path.join(dir, 'request.json'), JSON.stringify({ id: L.snapshotId(date), date, run_key: null, created_at: now, until: now, source_dir: source, lb_root: cfg.leaderboardDir, exclude: [...cfg.leaderboardExclude], render: { width: Number(m[1]), height: Number(m[2]), fps: 60 }, season_start: cfg.leaderboardSeasonStart }, null, 2));
     const { buildSnapshot } = require('./leaderboard_worker');
     let last = -1;
     const r = await buildSnapshot(dir, { emit: (msg) => {

@@ -60,6 +60,10 @@
     const fx = st.fx;
     const [left, right] = st.combatants;
     const projObj = scenario.projectile ? objects[scenario.projectile] : null;
+    // Presentation-only extras set per job by the service (never read by the simulation):
+    // the defending season champion's crown.
+    const presentation = scenario.presentation || {};
+    const crownOn = presentation.crown && L.crown ? presentation.crown : null;
 
     const baked = new Map();
     const spriteOf = (obj) => {
@@ -714,6 +718,13 @@
       }
     }
 
+    /** Channel credit: dim pixel handle in the arena's top-right corner, under everything that moves. */
+    function drawWatermark() {
+      const W = L.watermark;
+      if (!W || !W.text) return;
+      pixText(W.text, A.x + A.w - W.pad, A.y + W.pad + (G.FONT_H + 2) * W.scale / 2, W.scale, TH.text, W.alpha, 'right');
+    }
+
     function drawHp(c) {
       const h = battle.hubWorld(c), hud = fx.hud[c.name];
       const r = c.obj.hub.r;
@@ -730,6 +741,14 @@
       ctx.fillStyle = TH.ink; ctx.fillRect(bx - 3, by - 3, bw + 6, bh + 6);
       ctx.fillStyle = '#3a3d45'; ctx.fillRect(bx, by, bw, bh);
       ctx.fillStyle = col; ctx.fillRect(bx, by, Math.round(bw * clamp01(hud.bar / c.maxHp)), bh);
+      // Defending season champion: a pixel crown above the bar (presentation only).
+      if (crownOn === c.name) {
+        const CR = L.crown, img = iconImg('crown', { color: CR.color, color2: CR.color2 });
+        const w = img.width * CR.scale, hh = img.height * CR.scale;
+        ctx.save(); ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(img, Math.round(h.x - w / 2), by - 3 - CR.gap - hh, w, hh);
+        ctx.restore();
+      }
     }
 
     function drawEffects() {
@@ -851,6 +870,7 @@
       ctx.save();
       ctx.beginPath(); ctx.rect(A.x, A.y, A.w, A.h); ctx.clip();
       if (sh > 0.05) ctx.translate(Math.round(Math.sin(st.frame * 2.3) * sh), Math.round(Math.cos(st.frame * 3.1) * sh));
+      drawWatermark();
       if (st.hazards) drawPads();
       drawProjectiles((p) => p.state === 'stuck' || p.state === 'loose');
       drawProjectiles((p) => p.state === 'embedded');

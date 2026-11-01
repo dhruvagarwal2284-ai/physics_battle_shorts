@@ -60,7 +60,7 @@ function createLeaderboardStore({ cfg, log = () => {}, runner = null, timeoutMs 
       error: s.error || null, stage: s.stage || null, render: s.render,
       dir: s.dir, video_abs_path: s.status === 'complete' ? path.join(s.dir, 'video.mp4') : null,
       files, slides, qa, metadata,
-      week: lb ? lb.week : null, total_battles: lb ? lb.total_battles : null,
+      week: lb ? lb.week : null, season: lb && lb.season ? lb.season.n : null, finale: !!(lb && lb.season && lb.season.finale), total_battles: lb ? lb.total_battles : null,
       standings: lb ? lb.standings.map((r) => ({ rank: r.rank, weapon: r.weapon, battles: r.battles, wins: r.wins, losses: r.losses, draws: r.draws, win_pct: r.win_pct, change: r.change })) : null,
       upload: uploads.readUpload(s.dir, s.id), instagram: uploads.readInstagram(s.dir, s.id),
     };
@@ -142,6 +142,7 @@ function createLeaderboardStore({ cfg, log = () => {}, runner = null, timeoutMs 
     fs.writeFileSync(path.join(dir, 'request.json'), JSON.stringify({
       id, date: d, run_key: runKey, created_at: now, until: now,
       source_dir: cfg.leaderboardSourceDir, lb_root: root, exclude: [...cfg.leaderboardExclude], render: rnd, workers,
+      season_start: cfg.leaderboardSeasonStart || undefined,
     }, null, 2) + '\n');
     s = Object.assign(s || { id, date: d, created_at: now, attempts: 0 }, { dir, run_key: runKey, status: 'queued', progress: 0, render: rnd, error: null, stage: null, qa: null, finished_at: null });
     s.attempts = (s.attempts || 0) + 1;

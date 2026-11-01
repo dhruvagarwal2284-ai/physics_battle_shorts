@@ -51,6 +51,7 @@ const { createJobStore, TERMINAL } = require('./jobs');
 const { planJsonSchema } = require('./schema');
 const uploads = require('./uploads');
 const { pickScenario } = require('./rotation');
+const season = require('./season');
 const { createLeaderboardStore } = require('./leaderboard_jobs');
 
 const VERSION = require('../package.json').version;
@@ -88,7 +89,19 @@ function createServer(opts = {}) {
   function chooseScenario(explicit, runKey) {
     if (explicit) return explicit;
     if (runKey == null) return 'sword_vs_bow';
-    return pickScenario({ runKey, scenarioIds: registry.listScenarios().map((x) => x.scenario_id), history: store.readHistory() });
+    return pickScenario({ runKey, scenarioIds: registry.listScenarios().map((x) => x.scenario_id), history: store.readHistory(), published: seasonPublished() });
+  }
+  // Season leaderboard (service/season.js): battles published per roster matchup this season
+  // (rotation fills the emptiest matchup first), and the per-job crown of the defending champion.
+  const clock = season.seasonClock(cfg.leaderboardSeasonStart || season.DEFAULT_START);
+  function seasonPublished() {
+    try {
+      const sc = season.seasonCounts({ sourceDir: cfg.leaderboardSourceDir, lbRoot: cfg.leaderboardDir, exclude: cfg.leaderboardExclude || new Set(), clock, registered: season.registeredMatchups() });
+      return sc ? sc.counts : null;
+    } catch (e) { log(`season counts unavailable (${e.message}); rotation falls back to least-recent`); return null; }
+  }
+  function jobPresentation(plan) {
+    try { return season.presentationFor({ lbRoot: cfg.leaderboardDir, clock, plan }); } catch (e) { log(`presentation unavailable: ${e.message}`); return null; }
   }
   // Recent completed plans of the same matchup (parameter names differ between matchups).
   const historyFor = (scenarioId) => store.recentCombos(200).last.filter((h) => h.scenario_id === scenarioId).slice(-8);
@@ -271,7 +284,7 @@ function createServer(opts = {}) {
         return send(res, 409, { error: `duplicate: ${v.plan.scenario_id} seed ${v.plan.seed} was already generated or is in progress`, existing_job_id: dup.job_id, existing_status: dup.status });
       }
       let job;
-      try { job = store.create({ plan: v.plan, render: v.render, source: v.source }); } catch (e) {
+      try { job = store.create({ plan: v.plan, render: v.render, source: v.source, presentation: jobPresentation(v.plan) }); } catch (e) {
         if (e.code === 'QUEUE_FULL') return send(res, 429, { error: e.message });
         throw e;
       }

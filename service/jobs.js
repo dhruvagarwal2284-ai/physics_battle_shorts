@@ -77,7 +77,7 @@ function createJobStore({ outputDir, log = () => {}, maxQueue = 20, jobTimeoutMs
   }
 
   // ---- public API ----
-  function create({ plan, render, source }) {
+  function create({ plan, render, source, presentation = null }) {
     const active = [...jobs.values()].filter((j) => !TERMINAL.has(j.status)).length;
     if (active >= maxQueue) { const e = new Error(`queue full (${active} active jobs)`); e.code = 'QUEUE_FULL'; throw e; }
     const job_id = newJobId(plan);
@@ -85,7 +85,10 @@ function createJobStore({ outputDir, log = () => {}, maxQueue = 20, jobTimeoutMs
     const dir = path.join(outputDir, created_at.slice(0, 10), job_id);
     fs.mkdirSync(path.join(dir, 'logs'), { recursive: true });
     const job = { job_id, status: 'queued', progress: 0, created_at, updated_at: created_at, dir, plan, render, source, plan_key: planKey(plan) };
-    fs.writeFileSync(path.join(dir, 'battle.json'), JSON.stringify({ job_id, created_at, source, plan, render, engine_version: require('../package.json').version }, null, 2) + '\n');
+    // `presentation` (e.g. the defending champion's crown) is decided once, here, so a later
+    // re-render of this job looks the same; the simulation never reads it.
+    const extra = presentation && (presentation.crown || presentation.season) ? { presentation } : {};
+    fs.writeFileSync(path.join(dir, 'battle.json'), JSON.stringify(Object.assign({ job_id, created_at, source, plan, render }, extra, { engine_version: require('../package.json').version }), null, 2) + '\n');
     fs.appendFileSync(path.join(dir, 'logs', 'job.log'), `[${created_at.replace('T', ' ').slice(0, 19)}] job created (source: ${source})\n`);
     jobs.set(job_id, job);
     queue.push(job_id);
