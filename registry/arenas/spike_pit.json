@@ -11,6 +11,7 @@
     "sword_vs_shield": {"sword_power": 0.9}
   },
   "arena": {
+    "backdrop": "dungeon",
     "mirror": "seeded",
     "obstacles": [
       { "type": "strip", "wall": "bottom", "from": 0, "to": 0.29, "depth": 72, "bevel": 64, "friction": 0.3 },

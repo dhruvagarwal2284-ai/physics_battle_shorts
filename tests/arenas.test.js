@@ -20,7 +20,11 @@ const { buildResult } = require('../service/artifacts');
 
 const ROOT = path.resolve(__dirname, '..');
 const NEW_ARENAS = ['spike_pit', 'bounce_pads', 'ice_rink', 'pendulum'];
-const OLD_ARENAS = ['center_block', 'open', 'twin_ledges', 'steep_ramps'];
+// Plain stone arenas, still bit-identical to the pre-arena engine. twin_ledges left this list
+// on purpose (2026-11-01): it now mirrors per battle (`mirror: "seeded"`) so the high ledge
+// isn't always on the left; its fixture rows are no longer expected to match.
+const OLD_ARENAS = ['center_block', 'open', 'steep_ramps'];
+const MIRRORED_PLAIN = ['twin_ledges'];
 const NONE = { fighter_a: [], fighter_b: [] };
 
 function resolved(plan) {
@@ -288,8 +292,10 @@ test('every matchup runs to a result in every new arena (scenario seed); hazards
 test('original arenas are bit-identical to the pre-arena engine (72 stored sha1 baselines)', () => {
   const fx = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'old_arenas_sha1.json'), 'utf8'));
   assert.equal(fx.combos.length, 72);
-  assert.deepEqual([...new Set(fx.combos.map((c) => c.arena))].sort(), [...OLD_ARENAS].sort());
-  for (const c of fx.combos) {
+  assert.deepEqual([...new Set(fx.combos.map((c) => c.arena))].sort(), [...OLD_ARENAS, ...MIRRORED_PLAIN].sort());
+  const kept = fx.combos.filter((c) => OLD_ARENAS.includes(c.arena));
+  assert.equal(kept.length, 54);
+  for (const c of kept) {
     const b = run({ scenario_id: c.scenario_id, seed: c.seed, arena: c.arena, abilities: c.abilities });
     const sm = b.summary();
     assert.equal(sm.hazards, undefined, 'no hazard state in an original arena');
@@ -301,7 +307,7 @@ test('original arenas are bit-identical to the pre-arena engine (72 stored sha1 
 
 // ---------------------------------------------------------------- registry / validator
 test('registry + validator accept the new arena ids for every scenario and reject unknown ones', () => {
-  for (const s of registry.listScenarios()) for (const arena of [...OLD_ARENAS, ...NEW_ARENAS]) {
+  for (const s of registry.listScenarios()) for (const arena of [...OLD_ARENAS, ...MIRRORED_PLAIN, ...NEW_ARENAS]) {
     assert.ok(registry.getScenario(s.scenario_id).arenas.includes(arena));
     const v = validatePlan({ scenario_id: s.scenario_id, seed: 3, arena });
     assert.ok(v.ok, `${s.scenario_id}/${arena}: ${JSON.stringify(v.errors)}`);
@@ -318,6 +324,28 @@ test('registry + validator accept the new arena ids for every scenario and rejec
     }
   }
   for (const id of OLD_ARENAS) assert.equal(Arena.usesFeatures(registry.load().arenas[id].arena), false, `${id} stays a plain stone arena`);
+  for (const id of MIRRORED_PLAIN) {
+    const a = registry.load().arenas[id];
+    assert.deepEqual(Arena.validateArena(a), [], id);
+    assert.equal(a.arena.mirror, 'seeded', `${id} mirrors per battle`);
+    assert.ok(a.arena.obstacles.every((o) => !o.hazard && !o.material && !o.spring), `${id}: stone only`);
+  }
+});
+
+test('twin_ledges: the high ledge lands on each side across battles (seeded mirror), from the hazard stream', () => {
+  const sides = { left: 0, right: 0 };
+  for (let seed = 1; seed <= 24; seed++) {
+    const b = mk({ scenario_id: 'sword_vs_bow', seed, arena: 'twin_ledges' });
+    const ledges = b.state.obstacles.filter((o) => o.type === 'ledge');
+    assert.equal(ledges.length, 2);
+    const yMin = (o) => Math.min(...o.pts.map((p) => p[1]));
+    const xMid = (o) => o.pts.reduce((s, p) => s + p[0], 0) / o.pts.length;
+    const high = ledges.reduce((h, o) => (yMin(o) < yMin(h) ? o : h));
+    const side = xMid(high) < LAYOUT.arena.x + LAYOUT.arena.w / 2 ? 'left' : 'right';
+    sides[side]++;
+    assert.equal(side === 'right', b.state.hazards.mirrored, `seed ${seed}: mirror flag matches the layout`);
+  }
+  assert.ok(sides.left >= 6 && sides.right >= 6, JSON.stringify(sides));
 });
 
 test('arena validator rejects bad hazard / pad / pendulum parameters', () => {

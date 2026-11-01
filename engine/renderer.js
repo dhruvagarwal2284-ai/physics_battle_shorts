@@ -1,17 +1,18 @@
 // Canvas 2D renderer. Flat, restrained, "small indie game" presentation:
 //   header  SWORD [sprite] VS [sprite] BOW
-//   board   flat charcoal arena, faint grid, thin border
+//   board   flat charcoal arena, faint grid, thin border (or a dark pixel backdrop
+//           when the arena sets `backdrop`, see engine/backdrops.js)
 //   fighters pixel sprites + a flat HP circle (number) and a thin HP bar
 //   bottom  Damage / Hits / Arrows as plain text
 // Pure drawing: reads body poses and fx/game state, never mutates them, so every
 // frame is a pure function of the battle state (parallel workers stay seamless).
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./shapes'), require('./glyphs'), require('./arena_art'));
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./shapes'), require('./glyphs'), require('./arena_art'), require('./backdrops'));
   else {
     const PBS = (root.PBS = root.PBS || {});
-    PBS.renderer = factory(PBS.shapes, PBS.glyphs, PBS.arenaArt);
+    PBS.renderer = factory(PBS.shapes, PBS.glyphs, PBS.arenaArt, PBS.backdrops);
   }
-})(typeof self !== 'undefined' ? self : this, function (S, G, ART) {
+})(typeof self !== 'undefined' ? self : this, function (S, G, ART, BD) {
   'use strict';
 
   const FONT = '"Anton", "Arial Narrow", Impact, sans-serif';
@@ -102,13 +103,18 @@
       const saved = ctx;
       c.setTransform(scale, 0, 0, scale, 0, 0);
       c.fillStyle = TH.bg; c.fillRect(0, 0, L.width, L.height);
-      // Board.
-      c.fillStyle = TH.arena; c.fillRect(A.x, A.y, A.w, A.h);
-      c.strokeStyle = TH.grid; c.lineWidth = 2;
-      c.beginPath();
-      for (let x = A.x + 54; x < A.x + A.w; x += 54) { c.moveTo(x, A.y); c.lineTo(x, A.y + A.h); }
-      for (let y = A.y + 54; y < A.y + A.h; y += 54) { c.moveTo(A.x, y); c.lineTo(A.x + A.w, y); }
-      c.stroke();
+      // Board: flat fill + faint grid, or the arena's pixel backdrop (presentation only;
+      // the simulation never reads `arena.backdrop`).
+      const backdrop = scenario.arena && scenario.arena.backdrop;
+      if (backdrop) BD.paint(c, backdrop, A, P);
+      else {
+        c.fillStyle = TH.arena; c.fillRect(A.x, A.y, A.w, A.h);
+        c.strokeStyle = TH.grid; c.lineWidth = 2;
+        c.beginPath();
+        for (let x = A.x + 54; x < A.x + A.w; x += 54) { c.moveTo(x, A.y); c.lineTo(x, A.y + A.h); }
+        for (let y = A.y + 54; y < A.y + A.h; y += 54) { c.moveTo(A.x, y); c.lineTo(A.x + A.w, y); }
+        c.stroke();
+      }
       // Arena features (ramps / ledge): flat, same line colour as the border.
       c.save();
       c.beginPath(); c.rect(A.x, A.y, A.w, A.h); c.clip();

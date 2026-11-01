@@ -9,6 +9,7 @@
     "sword_vs_shield": {"sword_power": 1.05}
   },
   "arena": {
+    "backdrop": "timber_hall",
     "mirror": "seeded",
     "obstacles": [
       { "type": "wedge", "corner": "bl", "w": 170, "h": 110 },

@@ -10,6 +10,7 @@
     "sword_vs_shield": {"sword_power": 0.85}
   },
   "arena": {
+    "backdrop": "ice_cave",
     "mirror": "seeded",
     "obstacles": [
       { "type": "strip", "wall": "bottom", "from": 0, "to": 1, "depth": 18, "material": "ice", "friction": 0.015, "restitution": 0.3 },

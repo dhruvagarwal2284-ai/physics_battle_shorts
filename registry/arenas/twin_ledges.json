@@ -1,7 +1,7 @@
 {
   "arena_id": "twin_ledges",
   "name": "Twin ledges",
-  "description": "Two corner ramps and two short tilted ledges at different heights: a high one on the left, a low one on the right. Fighters ricochet between the levels and fight over the high ground.",
+  "description": "Two corner ramps and two short tilted ledges at different heights: a high one on one side, a low one on the other (side picked per battle). Fighters ricochet between the levels and fight over the high ground.",
   "balance_by_scenario": {
     "shield_vs_bow": {
       "shield_power": 0.87
@@ -16,6 +16,7 @@
     }
   },
   "arena": {
+    "mirror": "seeded",
     "obstacles": [
       {
         "type": "wedge",

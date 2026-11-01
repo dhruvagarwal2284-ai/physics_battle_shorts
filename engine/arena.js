@@ -41,6 +41,8 @@
   const MATERIALS = ['stone', 'ice', 'pad', 'spikes'];
   const WALLS = ['bottom', 'top', 'left', 'right'];
   const NEW_KEYS = ['material', 'hazard', 'spring'];
+  // Presentation-only backdrop ids (painters in engine/backdrops.js; a test keeps both lists equal).
+  const BACKDROPS = ['castle_hall', 'dungeon', 'ice_cave', 'timber_hall'];
 
   const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
   const inR = (v, [lo, hi]) => isNum(v) && v >= lo && v <= hi;
@@ -63,6 +65,7 @@
     const A = def.arena;
     if (!A || !Array.isArray(A.obstacles)) { e('arena.obstacles must be an array'); return errs; }
     if (A.mirror != null && !['seeded', 'none'].includes(A.mirror)) e('arena.mirror must be "seeded" or "none"');
+    if (A.backdrop != null && !BACKDROPS.includes(A.backdrop)) e(`arena.backdrop must be one of ${BACKDROPS.join(', ')}`);
     if (A.obstacles.length > CAPS.obstacles_max) e(`at most ${CAPS.obstacles_max} obstacles`);
     if (A.obstacles.filter((o) => o && o.type === 'pendulum').length > CAPS.pendulums_max) e(`at most ${CAPS.pendulums_max} pendulum`);
     A.obstacles.forEach((o, i) => {
@@ -184,5 +187,5 @@
     return wall === 'bottom' ? { x: 0, y: -1 } : wall === 'top' ? { x: 0, y: 1 } : wall === 'left' ? { x: 1, y: 0 } : { x: -1, y: 0 };
   }
 
-  return { CAPS, TYPES, MATERIALS, WALLS, usesFeatures, validateArena, hazardDamage, padKick, mirrorObstacle, stripPoints, stripNormal };
+  return { CAPS, TYPES, MATERIALS, WALLS, BACKDROPS, usesFeatures, validateArena, hazardDamage, padKick, mirrorObstacle, stripPoints, stripNormal };
 });
