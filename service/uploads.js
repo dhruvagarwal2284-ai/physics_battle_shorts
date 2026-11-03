@@ -29,10 +29,22 @@ const THUMB = ['uploaded', 'failed', 'skipped'];
 const LOCALIZATIONS = ['set', 'failed', 'skipped'];
 const RUN_KEY_RE = /^[\w.:#@-]{1,64}$/;
 
+/**
+ * rename() that rides out Windows' transient locks: an antivirus / search indexer briefly holding
+ * the target makes rename fail with EPERM / EBUSY / EACCES. Retried up to ~2 s, then thrown.
+ */
+function renameRetry(from, to, tries = 10) {
+  for (let i = 1; ; i++) {
+    try { fs.renameSync(from, to); return; } catch (e) {
+      if (i >= tries || !['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25 * i); // sync sleep 25..225 ms
+    }
+  }
+}
 const writeJsonAtomic = (file, obj) => {
   const tmp = file + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n');
-  fs.renameSync(tmp, file);
+  renameRetry(tmp, file);
 };
 const short = (v, n) => (v == null ? null : String(v).slice(0, n));
 
@@ -265,4 +277,4 @@ function ingestPendingRuns(outputDir, pendingDir, jobDirFor, engineVersion, log 
   return count;
 }
 
-module.exports = { MAX_UPLOAD_ATTEMPTS, VISIBILITIES, readUpload, updateUpload, readInstagram, updateInstagram, appendRun, readRuns, normaliseRun, ingestPendingRuns };
+module.exports = { MAX_UPLOAD_ATTEMPTS, VISIBILITIES, renameRetry, readUpload, updateUpload, readInstagram, updateInstagram, appendRun, readRuns, normaliseRun, ingestPendingRuns };

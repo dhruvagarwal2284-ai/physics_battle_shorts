@@ -1,7 +1,7 @@
 # Instagram Reels cross-post
 
 Every Short that is uploaded to YouTube is also posted as an Instagram Reel, right after the
-YouTube upload succeeds, in the same 21:00 / 23:00 IST run. It is **off** until you finish the
+YouTube upload succeeds, in the same 00:00 / 16:00 IST run. It is **off** until you finish the
 setup below and set `INSTAGRAM_UPLOAD_ENABLED=true`.
 
 ## How it works

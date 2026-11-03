@@ -1,8 +1,8 @@
 # Weekly weapon leaderboard (seasons)
 
 An extra weekly post: a YouTube Short (1080x1920, 60 fps, ~12 s) and an Instagram **carousel** of
-still JPEG slides (1080x1350), every **Sunday 18:00 IST**. The two daily battle slots (21:00 and
-23:00 IST) keep running unchanged. Off by default (`LEADERBOARD_ENABLED=false`).
+still JPEG slides (1080x1350), every **Sunday 18:00 IST**. The two daily battle slots (00:00 and
+16:00 IST) keep running unchanged. Off by default (`LEADERBOARD_ENABLED=false`).
 The leaderboard exists to win followers, not views: every post is built so that someone who has
 never seen the channel still gets action (the replay) and understands the table in one line.
 

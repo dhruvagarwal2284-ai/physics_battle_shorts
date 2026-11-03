@@ -54,14 +54,14 @@ function run(js, { json = {}, nodes = {}, runIndex = 0, input = null, now } = {}
 const CTX = { run_key: 'pbs-2026-10-11-2100', run_date_ist: '2026-10-11', run_slot_ist: '21:00', engine_url: 'http://127.0.0.1:3810', execution_id: '4711', started_at: '2026-10-11T12:30:00.000Z', health_wait_seconds: 15, health_max_checks: 8, poll_seconds: 15, max_polls: 120, max_failed_jobs_per_run: 3 };
 
 // ================================================================= structure
-test('production workflow: manual + daily 21:00 and 23:00 triggers in Asia/Kolkata, failure workflow attached, imported inactive', () => {
+test('production workflow: manual + daily 00:00 and 16:00 triggers in Asia/Kolkata, failure workflow attached, imported inactive', () => {
   assert.equal(prod.active, false);
   assert.equal(prod.settings.timezone, 'Asia/Kolkata');
   assert.equal(prod.settings.errorWorkflow, errWf.id);
   const sched = prod.nodes.find((n) => n.type === 'n8n-nodes-base.scheduleTrigger');
   assert.deepEqual(sched.parameters.rule.interval, [
-    { field: 'days', daysInterval: 1, triggerAtHour: 21, triggerAtMinute: 0 },
-    { field: 'days', daysInterval: 1, triggerAtHour: 23, triggerAtMinute: 0 },
+    { field: 'days', daysInterval: 1, triggerAtHour: 0, triggerAtMinute: 0 },
+    { field: 'days', daysInterval: 1, triggerAtHour: 16, triggerAtMinute: 0 },
   ]);
   assert.ok(prod.nodes.find((n) => n.type === 'n8n-nodes-base.manualTrigger'));
   assert.equal(prod.nodes.indexOf(byName(prod, 'Manual trigger')), 0, 'manual trigger first (n8n CLI starts at the first starting node)');
@@ -76,7 +76,7 @@ test('production workflow: manual + daily 21:00 and 23:00 triggers in Asia/Kolka
 });
 
 test('production workflow: YouTube can only be reached after QA, the upload switch, the download and the recorded "uploading" state', () => {
-  for (const trigger of ['Manual trigger', 'Daily 21:00 + 23:00 IST']) {
+  for (const trigger of ['Manual trigger', 'Daily 00:00 + 16:00 IST']) {
     const ps = paths(prod, trigger, 'YouTube upload');
     assert.ok(ps.length > 0, 'YouTube is reachable');
     for (const p of ps) {
@@ -166,14 +166,14 @@ test('generated workflow files are up to date and contain no secrets', () => {
 test('run context: run key is India date + upload slot (stable within a slot, new key per slot)', () => {
   const ctx = (iso) => run(C.RUN_CONTEXT, { now: Date.parse(iso) })[0].json;
   const at = (iso) => ctx(iso).run_key;
-  assert.equal(at('2026-10-11T15:30:00Z'), 'pbs-2026-10-11-2100');      // 21:00 IST
-  assert.equal(at('2026-10-11T17:29:59Z'), 'pbs-2026-10-11-2100');      // 22:59:59 IST: a retry of the 21:00 slot
-  assert.equal(at('2026-10-11T17:30:00Z'), 'pbs-2026-10-11-2300');      // 23:00 IST
-  assert.equal(at('2026-10-11T18:29:59Z'), 'pbs-2026-10-11-2300');      // 23:59:59 IST
-  assert.equal(at('2026-10-11T18:30:00Z'), 'pbs-2026-10-12-2100');      // 00:00 IST next day -> that day's first slot
-  assert.equal(at('2026-10-11T04:30:00Z'), 'pbs-2026-10-11-2100');      // 10:00 IST manual run fills tonight's first slot
-  assert.deepEqual([ctx('2026-10-11T17:30:00Z').run_date_ist, ctx('2026-10-11T17:30:00Z').run_slot_ist], ['2026-10-11', '23:00']);
-  assert.notEqual(at('2026-10-11T15:30:00Z'), at('2026-10-11T17:30:00Z'), 'the two daily slots never share a run key (else the second upload is skipped)');
+  assert.equal(at('2026-10-10T18:30:00Z'), 'pbs-2026-10-11-0000');      // 00:00 IST (midnight slot, dated the new day)
+  assert.equal(at('2026-10-11T04:30:00Z'), 'pbs-2026-10-11-0000');      // 10:00 IST manual run = retry of the midnight slot
+  assert.equal(at('2026-10-11T10:29:59Z'), 'pbs-2026-10-11-0000');      // 15:59:59 IST
+  assert.equal(at('2026-10-11T10:30:00Z'), 'pbs-2026-10-11-1600');      // 16:00 IST
+  assert.equal(at('2026-10-11T18:29:59Z'), 'pbs-2026-10-11-1600');      // 23:59:59 IST: a retry of the 16:00 slot
+  assert.equal(at('2026-10-11T18:30:00Z'), 'pbs-2026-10-12-0000');      // 00:00 IST next day
+  assert.deepEqual([ctx('2026-10-11T10:30:00Z').run_date_ist, ctx('2026-10-11T10:30:00Z').run_slot_ist], ['2026-10-11', '16:00']);
+  assert.notEqual(at('2026-10-10T18:30:00Z'), at('2026-10-11T10:30:00Z'), 'the two daily slots never share a run key (else the second upload is skipped)');
   assert.equal(run(C.RUN_CONTEXT)[0].json.execution_id, '4711');
 });
 
@@ -364,7 +364,7 @@ test('production workflow: Instagram runs after the YouTube outcome is final, ca
   assert.ok(ig.parameters.options.timeout >= 300000 && ig.parameters.options.timeout <= 600000);
   for (const yt of ['YouTube upload', 'Mark uploading', 'Record uploaded']) assert.equal(reachable(prod, 'Post to Instagram').has(yt), false, `Instagram cannot lead back to ${yt}`);
   // every path from a trigger to Instagram passes the final YouTube record
-  for (const t of ['Manual trigger', 'Daily 21:00 + 23:00 IST']) for (const p of paths(prod, t, 'Post to Instagram')) assert.ok(p.includes('QA gate') && p.includes('Final upload record'));
+  for (const t of ['Manual trigger', 'Daily 00:00 + 16:00 IST']) for (const p of paths(prod, t, 'Post to Instagram')) assert.ok(p.includes('QA gate') && p.includes('Final upload record'));
   assert.doesNotMatch(JSON.stringify(prod), /graph\.facebook\.com|rupload|INSTAGRAM_ACCESS_TOKEN/, 'no Instagram endpoint or token in the workflow');
 });
 
@@ -394,7 +394,7 @@ test('failure workflow: scrubs secrets, keeps the run key, flags uncertain uploa
 
 test('failure workflow: a failure before the run context existed still gets a slot run key', () => {
   const ctx = run(C.FAILURE_CONTEXT, { json: { execution: { id: 1, lastNodeExecuted: 'Engine health', error: { message: 'boom' } } }, now: Date.parse('2026-10-11T17:31:00Z') })[0].json;
-  assert.equal(ctx.run_key, 'pbs-2026-10-11-2300');
+  assert.equal(ctx.run_key, 'pbs-2026-10-11-1600');
   assert.equal(ctx.uncertain_upload, false);
   const slotErr = run(C.FAILURE_CONTEXT, { json: { execution: { id: 2, lastNodeExecuted: 'Check plan', error: { message: '[pbs-2026-10-11-2100] Planner failed' } } }, now: Date.parse('2026-10-11T17:31:00Z') })[0].json;
   assert.equal(slotErr.run_key, 'pbs-2026-10-11-2100', 'slot run key taken from the error');
@@ -461,9 +461,12 @@ test('leaderboard workflow: manual + Sunday 18:00 Asia/Kolkata, failure workflow
   assert.equal(lbWf.nodes.indexOf(byName(lbWf, 'Manual trigger')), 0, 'manual trigger first');
   const sched = byName(lbWf, LB_SCHED);
   assert.deepEqual(sched.parameters.rule.interval, [{ field: 'weeks', weeksInterval: 1, triggerAtDay: [0], triggerAtHour: 18, triggerAtMinute: 0 }]);
-  // an EXTRA post: at least 2 h before the first daily battle slot, never on a slot
+  // an EXTRA post: at least 2 h away from every daily battle slot (before or after), never on a slot
   const mins = (s) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3, 5));
-  for (const s of gen.SCHEDULE.slots) assert.ok(mins(s) - mins(gen.LB_SCHEDULE.time) >= 120, `leaderboard clear of the ${s} slot`);
+  for (const s of gen.SCHEDULE.slots) {
+    const d = Math.abs(mins(s) - mins(gen.LB_SCHEDULE.time));
+    assert.ok(Math.min(d, 1440 - d) >= 120, `leaderboard clear of the ${s} slot`);
+  }
   assert.equal(new Set(lbWf.nodes.map((n) => n.name)).size, lbWf.nodes.length, 'unique node names');
   for (const [from, c] of Object.entries(lbWf.connections)) for (const o of c.main) for (const l of o) assert.ok(byName(lbWf, l.node), `${from} -> ${l.node}`);
   assert.notEqual(lbWf.id, prod.id);

@@ -10,7 +10,7 @@ It also runs as a local **content-generation service** that n8n and Groq can dri
 fighters, arenas and parameter ranges. The engine alone runs the physics, decides the
 winner, renders, encodes and runs QA, with no LLM involved.
 See **[docs/SERVICE.md](docs/SERVICE.md)** for the API, Groq, n8n workflows and the output audit trail,
-and **§8 Operations** there for the twice-daily 21:00 + 23:00 IST automation (start/stop, disabling uploads,
+and **§8 Operations** there for the twice-daily 00:00 + 16:00 IST automation (start/stop, disabling uploads,
 the schedule switch, recovery, OAuth renewal).
 
 The output is 1080x1920, 60 fps, H.264 with an AAC soundtrack. Each video runs

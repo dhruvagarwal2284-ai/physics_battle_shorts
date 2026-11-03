@@ -69,7 +69,7 @@ Save the file. **Don't paste the token in chat**, a commit or a screenshot. `.en
 
 ### Step 3: restart the engine
 The engine reads `.env` only when it starts. Don't restart it while a battle is rendering
-(20:55–21:30, 22:55–23:30) or during the Sunday leaderboard (17:55–18:30).
+(23:55–00:30 and 15:55–16:30) or during the Sunday leaderboard (17:55–18:30).
 Either tell me "token added" and I'll restart and check it, or run this in git-bash:
 ```
 netstat -ano | grep "127.0.0.1:3810 .*LISTENING"     # last number = PID
@@ -82,7 +82,7 @@ npm run pages:check
 ```
 You want four `PASS` lines and `OK: the Sunday carousel can be hosted.` The check:
 - confirms the token works and can see the repo,
-- writes one small test file (`leaderboard/_check/pages-check.txt`) into the website repo,
+- writes one small test file (`leaderboard/pages-check/check.txt`) into the website repo,
 - waits until the website serves it (usually 30–90 s).
 
 It never posts anything to Instagram or YouTube. If you only want to test the token without writing,

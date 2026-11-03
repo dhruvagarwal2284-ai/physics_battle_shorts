@@ -20,7 +20,7 @@ function mock({ repo = 200, put = 201, servedAfter = 1, existing = false } = {})
       return res(put, put < 300 ? { content: {} } : { message: 'Resource not accessible by personal access token' });
     }
     if (url === 'https://api.github.test/repos/code0r-ops/code0r-ops.github.io') return res(repo, repo === 200 ? { default_branch: 'main' } : { message: 'x' });
-    if (url.startsWith('https://code0r-ops.github.io/leaderboard/_check/pages-check.txt?v=')) { gets++; return gets >= servedAfter && committed ? res(200, null, committed) : res(404, null, 'nope'); }
+    if (url.startsWith('https://code0r-ops.github.io/leaderboard/pages-check/check.txt?v=')) { gets++; return gets >= servedAfter && committed ? res(200, null, committed) : res(404, null, 'nope'); }
     throw new Error('unexpected ' + url);
   };
   return { fetchImpl, calls };
@@ -33,7 +33,7 @@ test('pages check: token + repo + write + public URL all pass', async () => {
   assert.equal(r.ok, true, r.lines.join('\n'));
   assert.equal(r.lines.filter((l) => l.startsWith('PASS')).length, 4);
   const put = m.calls.find((c) => c.m === 'PUT');
-  assert.match(put.url, /contents\/leaderboard\/_check\/pages-check\.txt$/, 'writes only the check file, in the slides folder');
+  assert.match(put.url, /contents\/leaderboard\/pages-check\/check\.txt$/, 'writes only the check file, in the slides folder (no _dir: Jekyll skips those)');
   assert.equal(put.body.sha, undefined);
   assert.ok(!r.lines.join('\n').includes(TOKEN), 'token never printed');
 });

@@ -50,7 +50,7 @@ const PRODUCTION_ID = 'pbsProdDaily0001';
 const ERROR_WF_ID = 'pbsProdFailAlert1';
 const OPS_WF_ID = 'pbsOpsYtCheck001';
 // Upload slots, India time (HH:MM, ascending). One Short per slot; each slot has its own run key.
-const SCHEDULE = { slots: ['21:00', '23:00'], timezone: 'Asia/Kolkata' };
+const SCHEDULE = { slots: ['00:00', '16:00'], timezone: 'Asia/Kolkata' };
 const SLOT_LABEL = SCHEDULE.slots.join(' + ') + ' IST';
 
 let x = 0;
@@ -290,7 +290,8 @@ const P = {};
 
 // Shared by the production and failure workflows: the slot a moment in time belongs to =
 // the latest slot of that India date that has started; before the first slot, the first
-// slot of the day (so a manual run in the morning fills tonight's first slot).
+// slot of the day. With a 00:00 slot every moment is inside a started slot: a manual run in the
+// morning is a retry of last midnight's slot (it reuses that job; it never uploads a second Short).
 const SLOT_JS = `const IST_OFFSET_MS = 330 * 60 * 1000;
 const SLOTS = ${JSON.stringify(SCHEDULE.slots)};
 const istNow = new Date(Date.now() + IST_OFFSET_MS).toISOString();

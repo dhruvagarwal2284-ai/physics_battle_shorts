@@ -30,7 +30,7 @@ function createLeaderboardStore({ cfg, log = () => {}, runner = null, timeoutMs 
     s.updated_at = new Date().toISOString();
     const f = statusFile(s.dir), tmp = f + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(Object.assign({}, s, { dir: undefined }), null, 2) + '\n');
-    fs.renameSync(tmp, f);
+    require('./uploads').renameRetry(tmp, f); // Windows AV/indexer locks: retried briefly
   };
   // load existing snapshots; anything that was in flight cannot be resumed
   try {

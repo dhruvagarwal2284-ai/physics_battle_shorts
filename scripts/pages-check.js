@@ -4,7 +4,7 @@
 //   npm run pages:check                 token + repo + a real write test + public URL
 //   npm run pages:check -- --no-write   token + repo only (writes nothing)
 //
-// The write test commits ONE small text file, leaderboard/_check/pages-check.txt, to
+// The write test commits ONE small text file, leaderboard/pages-check/check.txt, to
 // PAGES_GITHUB_REPO (the same folder the slides go to) and waits until GitHub Pages serves it.
 // It never posts anything to Instagram or YouTube. The token is never printed.
 // Exit 0 = every check passed, 2 = something to fix (the message says what).
@@ -28,7 +28,8 @@ async function pagesCheck({ cfg, fetchImpl = globalThis.fetch, write = true, sle
   ok(`token accepted; repo visible (default branch ${repo.data.default_branch})`);
   if (!write) { lines.push('SKIP  write test (--no-write)'); return { ok: true, lines }; }
 
-  const path = 'leaderboard/_check/pages-check.txt';
+  // No leading underscore in the folder name: Jekyll (the default Pages build) skips `_dirs`.
+  const path = 'leaderboard/pages-check/check.txt';
   const body = Buffer.from(`carousel hosting check ${now().toISOString()}\n`);
   const api = `${cfg.githubApiBase}/repos/${cfg.pagesGithubRepo}/contents/${path}`;
   const ref = cfg.pagesGithubBranch ? `?ref=${encodeURIComponent(cfg.pagesGithubBranch)}` : '';
