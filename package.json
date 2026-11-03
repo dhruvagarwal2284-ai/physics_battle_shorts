@@ -19,7 +19,8 @@
     "instagram:connect": "node scripts/instagram-cli.js connect",
     "instagram:check": "node scripts/instagram-cli.js check",
     "leaderboard:stats": "node service/leaderboard_cli.js stats",
-    "leaderboard:preview": "node service/leaderboard_cli.js preview"
+    "leaderboard:preview": "node service/leaderboard_cli.js preview",
+    "pages:check": "node scripts/pages-check.js"
   },
   "license": "UNLICENSED",
   "type": "commonjs",
