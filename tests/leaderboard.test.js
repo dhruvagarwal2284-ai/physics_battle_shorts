@@ -206,7 +206,7 @@ test('finale: #1 is the champion; once published it wears the crown next season 
   assert.deepEqual(Season.hallOfChampions(root, 1), {}, 'a season never counts its own title');
   const clock = Season.seasonClock('2026-11-01');
   const p = Season.presentationFor({ lbRoot: root, clock, plan: { fighters: ['sword', 'bow'] }, nowIso: '2026-12-02T10:00:00.000Z' });
-  assert.deepEqual(p, { season: 2, crown: 'sword' });
+  assert.deepEqual(p, { season: 2, crown: 'sword', backdrop: 'season_opening' }, 'opening week of season 2');
   assert.equal(Season.presentationFor({ lbRoot: root, clock, plan: { fighters: ['hammer', 'bow'] }, nowIso: '2026-12-02T10:00:00.000Z' }).crown, null);
   assert.equal(Season.presentationFor({ lbRoot: root, clock, plan: { fighters: ['sword', 'bow'] }, nowIso: '2026-12-30T10:00:00.000Z' }).crown, null, 'only during the next season');
   // season 2 table shows the title and the defending flag

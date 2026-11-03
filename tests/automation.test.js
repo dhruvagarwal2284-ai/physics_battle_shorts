@@ -129,6 +129,21 @@ test('upload: thumbnail-only updates are allowed only after the upload and are v
   } finally { rm(d); }
 });
 
+test('upload: localization-only updates are allowed only after the upload and never touch it', () => {
+  const d = jobDir();
+  try {
+    assert.equal(uploads.updateUpload(d, 'j', { localizations: 'set' }).status, 409);
+    uploads.updateUpload(d, 'j', { status: 'uploading', visibility: 'public' });
+    uploads.updateUpload(d, 'j', { status: 'uploaded', video_id: 'VID_123456' });
+    assert.equal(uploads.updateUpload(d, 'j', { localizations: 'maybe' }).status, 422);
+    let r = uploads.updateUpload(d, 'j', { localizations: 'set', languages: ['es', 'pt', 'bad lang'], localizations_error: null });
+    assert.equal(r.status, 200);
+    assert.deepEqual([r.body.localizations, r.body.localization_languages, r.body.localizations_error], ['set', ['es', 'pt'], null]);
+    r = uploads.updateUpload(d, 'j', { localizations: 'failed', languages: ['es'], localizations_error: 'HTTP 400' });
+    assert.deepEqual([r.body.localizations, r.body.localizations_error, r.body.status, r.body.video_id], ['failed', 'HTTP 400', 'uploaded', 'VID_123456']);
+  } finally { rm(d); }
+});
+
 test('upload: malformed transitions are rejected with 422', () => {
   const d = jobDir();
   try {

@@ -171,6 +171,30 @@ test('groq planner: garbage output, invalid output and a missing key fail cleanl
   await assert.rejects(generateBattlePlan({ seed: 1, groq: { apiKey: '' } }), /GROQ_API_KEY is not set/);
 });
 
+test('groq planner: arenas of the latest uploads are not offered; channel arena counts steer the choice', async () => {
+  const { withoutArenas } = require('../integrations/groq/planner');
+  const spec = registry.getScenario('sword_vs_bow');
+  assert.deepEqual(withoutArenas(spec, ['center_block', 'open']).arenas, spec.arenas.filter((a) => !['center_block', 'open'].includes(a)));
+  assert.equal(withoutArenas(spec, spec.arenas), spec, 'never leaves an empty choice');
+  assert.equal(withoutArenas(spec, []), spec);
+  // allowed: the mock answers center_block, which is fine when only bounce_pads is avoided
+  let m = await startMockGroq({ mode: 'good' });
+  try {
+    const r = await generateBattlePlan({ seed: 5, avoidArenas: ['bounce_pads'], arenaUsage: { center_block: 6, bounce_pads: 4 }, groq: { apiKey: 'gsk_test', baseUrl: m.url, model: 'openai/gpt-oss-20b' } });
+    assert.equal(r.plan.arena, 'center_block');
+    const b = m.requests[0].body;
+    assert.ok(!b.response_format.json_schema.schema.properties.arena.enum.includes('bounce_pads'), 'avoided arena not in the enum');
+    assert.match(b.messages[1].content, /Arenas already published on the channel.*ice_rink: 0.*center_block: 6/);
+    assert.doesNotMatch(b.messages[0].content, /- bounce_pads:/, 'avoided arena not described as a choice');
+  } finally { m.server.close(); }
+  // not allowed: the mock keeps answering center_block (the latest upload's arena) -> rejected every time
+  m = await startMockGroq({ mode: 'good' });
+  try {
+    await assert.rejects(generateBattlePlan({ seed: 5, avoidArenas: ['center_block'], groq: { apiKey: 'gsk_test', baseUrl: m.url, model: 'openai/gpt-oss-20b' } }), /did not produce a valid plan/);
+    assert.match(m.requests[1].body.messages.slice(-1)[0].content, /used by the latest upload/);
+  } finally { m.server.close(); }
+});
+
 test('planner request for n8n uses the same prompt + schema', () => {
   const r = buildPlannerRequest({ model: 'openai/gpt-oss-20b', history: [{ arena: 'open', parameters: { sword_power: 9 }, winner: 'bow' }] });
   assert.equal(r.response_format.json_schema.strict, true);

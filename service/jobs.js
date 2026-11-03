@@ -87,7 +87,7 @@ function createJobStore({ outputDir, log = () => {}, maxQueue = 20, jobTimeoutMs
     const job = { job_id, status: 'queued', progress: 0, created_at, updated_at: created_at, dir, plan, render, source, plan_key: planKey(plan) };
     // `presentation` (e.g. the defending champion's crown) is decided once, here, so a later
     // re-render of this job looks the same; the simulation never reads it.
-    const extra = presentation && (presentation.crown || presentation.season) ? { presentation } : {};
+    const extra = presentation && (presentation.crown || presentation.season || presentation.backdrop) ? { presentation } : {};
     fs.writeFileSync(path.join(dir, 'battle.json'), JSON.stringify(Object.assign({ job_id, created_at, source, plan, render }, extra, { engine_version: require('../package.json').version }), null, 2) + '\n');
     fs.appendFileSync(path.join(dir, 'logs', 'job.log'), `[${created_at.replace('T', ' ').slice(0, 19)}] job created (source: ${source})\n`);
     jobs.set(job_id, job);

@@ -105,6 +105,17 @@ function createServer(opts = {}) {
   }
   // Recent completed plans of the same matchup (parameter names differ between matchups).
   const historyFor = (scenarioId) => store.recentCombos(200).last.filter((h) => h.scenario_id === scenarioId).slice(-8);
+  // Channel-wide arena variety: the arenas of the latest AVOID_LAST published uploads are taken
+  // out of the planner's choices, and the per-arena counts steer it toward unused arenas.
+  const AVOID_LAST = 2;
+  function arenaVariety() {
+    try {
+      const pub = require('./packaging').publishedHistory(store.outputDir).filter((h) => h.arena);
+      const arenaUsage = {};
+      for (const h of pub) arenaUsage[h.arena] = (arenaUsage[h.arena] || 0) + 1;
+      return { avoidArenas: [...new Set(pub.slice(-AVOID_LAST).map((h) => h.arena))], arenaUsage };
+    } catch (e) { log(`arena history unavailable (${e.message})`); return { avoidArenas: [], arenaUsage: null }; }
+  }
 
   const rel = (p) => path.relative(cfg.root, p).split(path.sep).join('/');
   function jobView(j) {
@@ -260,8 +271,9 @@ function createServer(opts = {}) {
       const { generateBattlePlan } = require('../integrations/groq/planner');
       const note = typeof body.note === 'string' ? body.note.slice(0, 300) : undefined;
       try {
-        const r = await (opts.planner || generateBattlePlan)({ scenarioId, seed: s.seed, history: historyFor(scenarioId), note, maxAttempts: 3 });
-        log(`planner ${body.run_key}: ${scenarioId}${body.scenario_id ? '' : ' (rotation)'}, seed ${s.seed} (${s.basis}), ${r.attempts.length} attempt(s), model ${r.model}`);
+        const variety = arenaVariety();
+        const r = await (opts.planner || generateBattlePlan)({ scenarioId, seed: s.seed, history: historyFor(scenarioId), note, maxAttempts: 3, avoidArenas: variety.avoidArenas, arenaUsage: variety.arenaUsage });
+        log(`planner ${body.run_key}: ${scenarioId}${body.scenario_id ? '' : ' (rotation)'}, seed ${s.seed} (${s.basis}), arena ${r.plan.arena} (avoid ${variety.avoidArenas.join('+') || '-'}), ${r.attempts.length} attempt(s), model ${r.model}`);
         return send(res, 200, { scenario_id: scenarioId, run_key: body.run_key, seed: s.seed, seed_basis: s.basis, plan: r.plan, groq_raw: r.raw, attempts: r.attempts, model: r.model });
       } catch (e) {
         const scrub = (t) => String(t || '').replace(/gsk_[A-Za-z0-9]+/g, '[REDACTED]').slice(0, 600);

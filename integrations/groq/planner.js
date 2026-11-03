@@ -55,8 +55,11 @@ function systemPrompt(spec) {
   ].join('\n');
 }
 
-function userPrompt({ history, note }) {
+function userPrompt({ history, note, arenaUsage }) {
   const lines = ['Choose the configuration for the next battle video.'];
+  if (arenaUsage && Object.keys(arenaUsage).length) {
+    lines.push(`Arenas already published on the channel (any matchup), as "arena: videos": ${Object.entries(arenaUsage).map(([a, n]) => `${a}: ${n}`).join(', ')}. Viewers notice repeats: prefer an arena with few videos.`);
+  }
   if (history && history.length) {
     lines.push('Recent battles (avoid repeating the same combination; the outcome is shown only so you can keep variety, not to pick a winner):');
     for (const h of history.slice(-8)) lines.push(`- arena ${h.arena}, params ${JSON.stringify(h.parameters)}${h.abilities ? `, abilities ${JSON.stringify(h.abilities)}` : ''}${h.winner ? `, winner ${h.winner}` : ''}`);
@@ -71,17 +74,22 @@ function userPrompt({ history, note }) {
  * @param {number} [o.seed]            supplied by n8n / the app; generated if omitted
  * @param {object[]} [o.history]       recent plans ({arena, parameters, winner}) for variety
  * @param {string} [o.note]            optional operator hint (e.g. "fast and aggressive")
+ * @param {string[]} [o.avoidArenas]   arenas of the channel's latest uploads: removed from the
+ *                                     choices (schema enum + validator check) so two uploads in a
+ *                                     row never share an arena; ignored if nothing would be left
+ * @param {object} [o.arenaUsage]      {arena: published videos} for the prompt (prefer fresh ones)
  * @param {number} [o.maxAttempts=3]   retries on invalid output / transient API errors
  * @returns {Promise<{plan, raw, attempts, model, usage}>}
  */
 async function generateBattlePlan(o = {}) {
-  const spec = registry.getScenario(o.scenarioId || 'sword_vs_bow');
-  if (!spec) throw new Error(`unknown scenario ${o.scenarioId}`);
+  const full = registry.getScenario(o.scenarioId || 'sword_vs_bow');
+  if (!full) throw new Error(`unknown scenario ${o.scenarioId}`);
+  const spec = withoutArenas(full, o.avoidArenas);
   const seed = o.seed != null ? o.seed : randomSeed();
   const schema = planJsonSchema(spec, { forLlm: true });
   const messages = [
     { role: 'system', content: systemPrompt(spec) },
-    { role: 'user', content: userPrompt(o) },
+    { role: 'user', content: userPrompt({ history: o.history, note: o.note, arenaUsage: usageFor(spec, o.arenaUsage) }) },
   ];
   const maxAttempts = o.maxAttempts || 3;
   const attempts = [];
@@ -105,6 +113,11 @@ async function generateBattlePlan(o = {}) {
     }
     // The model never supplies the seed; the application does.
     const v = validatePlan(Object.assign({}, raw, { scenario_id: spec.scenario_id, seed }), { fillSeed: false });
+    // Best-effort (non-strict) output can ignore the enum: the arena rule is checked here too.
+    if (v.ok && !spec.arenas.includes(v.plan.arena)) {
+      v.ok = false;
+      v.errors = [{ path: 'arena', message: `"${v.plan.arena}" was used by the latest upload; choose one of ${spec.arenas.join(', ')}` }];
+    }
     if (v.ok) {
       attempts.push({ attempt: i, ok: true });
       return { plan: v.plan, raw, attempts, model: r.model, usage: r.usage, strict: r.strict };
@@ -116,6 +129,18 @@ async function generateBattlePlan(o = {}) {
   const err = new Error(`Groq did not produce a valid plan after ${maxAttempts} attempts: ${attempts.map((a) => a.error).filter(Boolean).join(' | ')}`);
   err.attempts = attempts;
   throw err;
+}
+
+/** The scenario with the arenas to avoid removed (unchanged when that would leave none). */
+function withoutArenas(spec, avoid) {
+  const drop = new Set(Array.isArray(avoid) ? avoid : []);
+  const left = spec.arenas.filter((a) => !drop.has(a));
+  return left.length && left.length < spec.arenas.length ? Object.assign({}, spec, { arenas: left }) : spec;
+}
+/** Channel-wide arena counts restricted to the arenas this plan may use (0 for unused ones). */
+function usageFor(spec, usage) {
+  if (!usage) return null;
+  return Object.fromEntries(spec.arenas.map((a) => [a, usage[a] || 0]).sort((x, y) => x[1] - y[1] || x[0].localeCompare(y[0])));
 }
 
 /**
@@ -136,4 +161,4 @@ function buildPlannerRequest({ scenarioId = 'sword_vs_bow', history, note, model
   });
 }
 
-module.exports = { generateBattlePlan, buildPlannerRequest, systemPrompt, userPrompt };
+module.exports = { generateBattlePlan, buildPlannerRequest, systemPrompt, userPrompt, withoutArenas };

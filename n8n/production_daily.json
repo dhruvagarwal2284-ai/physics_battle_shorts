@@ -530,7 +530,7 @@
         300
       ],
       "parameters": {
-        "jsCode": "// Only a complete job whose QA passed and whose deliverables all exist may continue.\nconst ctx = $('Run context').first().json;\nconst jobId = $('Job ref').first().json.job_id;\nconst r = $json;\nif (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not fetch the result of ' + jobId + ': ' + JSON.stringify(r.error || r.body).slice(0, 300));\nconst b = r.body || {};\nif (b.status !== 'complete') throw new Error('[' + ctx.run_key + '] Job ' + jobId + ' did not complete (' + b.status + '): ' + b.error + (b.qa && b.qa.failed ? ' | QA: ' + b.qa.failed.join('; ') : ''));\nif (!b.qa || b.qa.passed !== true) throw new Error('[' + ctx.run_key + '] QA did not pass for ' + jobId + ': ' + JSON.stringify(b.qa && b.qa.failed));\nconst REQUIRED = ['video.mp4', 'thumbnail.png', 'metadata.json', 'result.json', 'qa.json', 'battle.json', 'events.json'];\nconst missing = REQUIRED.filter((f) => !(b.files && b.files[f] === true));\nif (missing.length) throw new Error('[' + ctx.run_key + '] Missing deliverables for ' + jobId + ': ' + missing.join(', '));\nif (!b.result || !b.metadata || !b.metadata.title) throw new Error('[' + ctx.run_key + '] Result/metadata missing for ' + jobId);\nreturn [{ json: {\n  job_id: b.job_id, job_dir: b.job_dir, seed: b.result.seed, scenario_id: b.result.scenario_id, arena: b.result.arena,\n  winner: b.result.winner || null, decision: b.result.decision || null, duration: b.result.duration,\n  title: b.metadata.title, description: b.metadata.description || '', tags: Array.isArray(b.metadata.tags) ? b.metadata.tags : [],\n  category_id: /^\\d{1,3}$/.test(String(b.metadata.category_id)) ? String(b.metadata.category_id) : '24',\n  qa_checks: b.qa.checks.length,\n} }];"
+        "jsCode": "// Only a complete job whose QA passed and whose deliverables all exist may continue.\nconst ctx = $('Run context').first().json;\nconst jobId = $('Job ref').first().json.job_id;\nconst r = $json;\nif (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not fetch the result of ' + jobId + ': ' + JSON.stringify(r.error || r.body).slice(0, 300));\nconst b = r.body || {};\nif (b.status !== 'complete') throw new Error('[' + ctx.run_key + '] Job ' + jobId + ' did not complete (' + b.status + '): ' + b.error + (b.qa && b.qa.failed ? ' | QA: ' + b.qa.failed.join('; ') : ''));\nif (!b.qa || b.qa.passed !== true) throw new Error('[' + ctx.run_key + '] QA did not pass for ' + jobId + ': ' + JSON.stringify(b.qa && b.qa.failed));\nconst REQUIRED = ['video.mp4', 'thumbnail.png', 'metadata.json', 'result.json', 'qa.json', 'battle.json', 'events.json'];\nconst missing = REQUIRED.filter((f) => !(b.files && b.files[f] === true));\nif (missing.length) throw new Error('[' + ctx.run_key + '] Missing deliverables for ' + jobId + ': ' + missing.join(', '));\nif (!b.result || !b.metadata || !b.metadata.title) throw new Error('[' + ctx.run_key + '] Result/metadata missing for ' + jobId);\nreturn [{ json: {\n  job_id: b.job_id, job_dir: b.job_dir, seed: b.result.seed, scenario_id: b.result.scenario_id, arena: b.result.arena,\n  winner: b.result.winner || null, decision: b.result.decision || null, duration: b.result.duration,\n  title: b.metadata.title, description: b.metadata.description || '', tags: Array.isArray(b.metadata.tags) ? b.metadata.tags : [],\n  category_id: /^\\d{1,3}$/.test(String(b.metadata.category_id)) ? String(b.metadata.category_id) : '24',\n  default_language: /^[a-z]{2}$/.test(String(b.metadata.default_language)) ? b.metadata.default_language : 'en',\n  localizations: (b.metadata.localizations && typeof b.metadata.localizations === 'object') ? b.metadata.localizations : {},\n  qa_checks: b.qa.checks.length,\n} }];"
       }
     },
     {
@@ -969,12 +969,110 @@
       }
     },
     {
+      "id": "pbs-localization-body",
+      "name": "Localization body",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        9240,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const job = $('QA gate').first().json;\nconst id = $('Check recorded upload').first().json.video_id;\nconst loc = job.localizations || {};\nreturn [{ json: { skip: Object.keys(loc).length === 0, languages: Object.keys(loc), body: {\n  id,\n  snippet: { title: job.title, description: job.description, tags: job.tags, categoryId: job.category_id, defaultLanguage: job.default_language || 'en', defaultAudioLanguage: job.default_language || 'en' },\n  localizations: loc,\n} } }];"
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "pbs-set-localizations",
+      "name": "Set localizations",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        9460,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "method": "PUT",
+        "url": "={{ $json.skip ? 'https://www.googleapis.com/youtube/v3/videos?part=id' : 'https://www.googleapis.com/youtube/v3/videos?part=snippet,localizations' }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "youTubeOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      },
+      "credentials": {
+        "youTubeOAuth2Api": {
+          "id": "pbsYouTubeOAuth001",
+          "name": "YouTube account"
+        }
+      }
+    },
+    {
+      "id": "pbs-localization-outcome",
+      "name": "Localization outcome",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        9680,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const prep = $('Localization body').first().json;\nif (prep.skip) return [{ json: { localizations: 'skipped', languages: [], localizations_error: null } }];\nconst r = $json || {};\nconst ok = !r.error && r.statusCode === 200;\nlet err = null;\nif (!ok) err = String(r.error ? (r.error.message || r.error) : ('HTTP ' + r.statusCode + ': ' + JSON.stringify(r.body && r.body.error ? r.body.error.message || r.body.error : r.body))).slice(0, 300);\nreturn [{ json: { localizations: ok ? 'set' : 'failed', languages: prep.languages, localizations_error: err } }];"
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "pbs-record-localizations",
+      "name": "Record localizations",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        9900,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "method": "POST",
+        "url": "={{ $('Run context').first().json.engine_url }}/jobs/{{ $('Job ref').first().json.job_id }}/upload",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ localizations: $json.localizations, languages: $json.languages, localizations_error: $json.localizations_error }) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "pbsEngineApiKey01",
+          "name": "Physics Engine API"
+        }
+      }
+    },
+    {
       "id": "pbs-classify-upload-error",
       "name": "Classify upload error",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        9240,
+        10120,
         300
       ],
       "parameters": {
@@ -987,7 +1085,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        9460,
+        10340,
         300
       ],
       "parameters": {
@@ -1021,7 +1119,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        9680,
+        10560,
         300
       ],
       "onError": "continueRegularOutput",
@@ -1056,7 +1154,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        9900,
+        10780,
         300
       ],
       "parameters": {
@@ -1069,7 +1167,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        10120,
+        11000,
         300
       ],
       "parameters": {
@@ -1082,7 +1180,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        10340,
+        11220,
         300
       ],
       "onError": "continueRegularOutput",
@@ -1105,7 +1203,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        10560,
+        11440,
         300
       ],
       "onError": "continueRegularOutput",
@@ -1140,7 +1238,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        10780,
+        11660,
         300
       ],
       "parameters": {
@@ -1154,7 +1252,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        11000,
+        11880,
         300
       ],
       "parameters": {
@@ -1167,7 +1265,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        11220,
+        12100,
         300
       ],
       "onError": "continueRegularOutput",
@@ -1202,7 +1300,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        11440,
+        12320,
         300
       ],
       "parameters": {
@@ -1215,7 +1313,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        11660,
+        12540,
         300
       ],
       "parameters": {
@@ -1249,7 +1347,7 @@
       "type": "n8n-nodes-base.telegram",
       "typeVersion": 1.2,
       "position": [
-        11880,
+        12760,
         300
       ],
       "credentials": {
@@ -1779,6 +1877,50 @@
       ]
     },
     "Record thumbnail": {
+      "main": [
+        [
+          {
+            "node": "Localization body",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Localization body": {
+      "main": [
+        [
+          {
+            "node": "Set localizations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set localizations": {
+      "main": [
+        [
+          {
+            "node": "Localization outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Localization outcome": {
+      "main": [
+        [
+          {
+            "node": "Record localizations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record localizations": {
       "main": [
         [
           {

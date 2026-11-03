@@ -25,6 +25,8 @@ const SEASON_MS = WEEKS * WEEK;
 const CUT = 'T12:30:00.000Z'; // Sunday 18:00 IST
 const DEFAULT_START = '2026-11-01';
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const OPENING_MS = WEEK;                     // opening week: the season's first 7 days
+const OPENING_BACKDROP = 'season_opening';
 
 /** Season calendar anchored at `start` (YYYY-MM-DD, a Sunday). */
 function seasonClock(start = DEFAULT_START) {
@@ -199,9 +201,13 @@ function seasonCounts({ sourceDir, lbRoot, exclude = new Set(), clock, registere
  * Per-job presentation extras (stored in battle.json): the season the battle counts for (drawn
  * as the "S<n>" tag under the stats) and the defending champion's crown. `season` is null when
  * the matchup is not on that season's frozen roster (it will not count in the table).
+ * During a season's opening week (its first 7 days) every battle also gets the
+ * `season_opening` backdrop (engine/backdrops.js), overriding the arena's own one.
  */
 function presentationFor({ lbRoot, clock, plan, fighters, nowIso = new Date().toISOString() }) {
-  const n = clock.seasonAt(Date.parse(nowIso));
+  const nowMs = Date.parse(nowIso);
+  const n = clock.seasonAt(nowMs);
+  const opening = n > 0 && nowMs <= clock.startOf(n) + OPENING_MS;
   const champ = n ? defendingChampion(lbRoot, n) : null;
   const fs2 = fighters || (plan && plan.fighters) || [];
   let onRoster = true;
@@ -211,10 +217,13 @@ function presentationFor({ lbRoot, clock, plan, fighters, nowIso = new Date().to
       if (Array.isArray(r) && r.length) onRoster = r.some((m) => pairKey(m.fighters) === pairKey(fs2));
     } catch (_) { /* roster not frozen yet: every registered matchup joins it */ }
   }
-  return { season: n && onRoster ? n : null, crown: champ && fs2.includes(champ) ? champ : null };
+  const out = { season: n && onRoster ? n : null, crown: champ && fs2.includes(champ) ? champ : null };
+  if (opening) out.backdrop = OPENING_BACKDROP;
+  return out;
 }
 
 module.exports = {
   seasonClock, seasonRoster, registeredMatchups, splitRounds, seasonStandings, publishedFinales, hallOfChampions,
   defendingChampion, seasonCounts, presentationFor, pairKey, rosterFile, WEEKS, CUT, DEFAULT_START,
+  OPENING_MS, OPENING_BACKDROP,
 };

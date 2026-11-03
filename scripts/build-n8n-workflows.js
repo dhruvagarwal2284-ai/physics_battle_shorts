@@ -411,6 +411,8 @@ return [{ json: {
   winner: b.result.winner || null, decision: b.result.decision || null, duration: b.result.duration,
   title: b.metadata.title, description: b.metadata.description || '', tags: Array.isArray(b.metadata.tags) ? b.metadata.tags : [],
   category_id: /^\\d{1,3}$/.test(String(b.metadata.category_id)) ? String(b.metadata.category_id) : '24',
+  default_language: /^[a-z]{2}$/.test(String(b.metadata.default_language)) ? b.metadata.default_language : 'en',
+  localizations: (b.metadata.localizations && typeof b.metadata.localizations === 'object') ? b.metadata.localizations : {},
   qa_checks: b.qa.checks.length,
 } }];`;
 
@@ -496,6 +498,26 @@ const ok = !r.error && r.statusCode === 200;
 let err = null;
 if (!ok) err = String(r.error ? (r.error.message || r.error) : ('HTTP ' + r.statusCode + ': ' + JSON.stringify(r.body && r.body.error ? r.body.error.message || r.body.error : r.body))).slice(0, 300);
 return [{ json: { thumbnail: ok ? 'uploaded' : 'failed', thumbnail_error: err } }];`;
+
+// Per-language titles/descriptions + the metadata language, set right after the upload with one
+// videos.update (part=snippet,localizations). The snippet is resent exactly as uploaded (title,
+// description, tags, category from the QA gate), because a snippet update replaces all of it.
+// Best effort, like the thumbnail: recorded, never fails the run.
+P.LOCALIZATION_BODY = `const job = $('QA gate').first().json;
+const id = $('Check recorded upload').first().json.video_id;
+const loc = job.localizations || {};
+return [{ json: { skip: Object.keys(loc).length === 0, languages: Object.keys(loc), body: {
+  id,
+  snippet: { title: job.title, description: job.description, tags: job.tags, categoryId: job.category_id, defaultLanguage: job.default_language || 'en', defaultAudioLanguage: job.default_language || 'en' },
+  localizations: loc,
+} } }];`;
+P.LOCALIZATION_OUTCOME = `const prep = $('Localization body').first().json;
+if (prep.skip) return [{ json: { localizations: 'skipped', languages: [], localizations_error: null } }];
+const r = $json || {};
+const ok = !r.error && r.statusCode === 200;
+let err = null;
+if (!ok) err = String(r.error ? (r.error.message || r.error) : ('HTTP ' + r.statusCode + ': ' + JSON.stringify(r.body && r.body.error ? r.body.error.message || r.body.error : r.body))).slice(0, 300);
+return [{ json: { localizations: ok ? 'set' : 'failed', languages: prep.languages, localizations_error: err } }];`;
 
 P.INSTAGRAM_OUTCOME = `// The engine posts the Reel (POST /jobs/:id/instagram/publish) and always answers 200 with
 // the outcome. Nothing here may throw: YouTube is already done, so an Instagram problem is
@@ -698,6 +720,16 @@ function buildProductionWorkflow() {
   }, { credentials: CRED_YOUTUBE }));
   add(code('Thumbnail outcome', P.THUMB_OUTCOME));
   add(http('Record thumbnail', jsonPost(E(`/jobs/${JOB}/upload`), '={{ JSON.stringify({ thumbnail: $json.thumbnail, thumbnail_error: $json.thumbnail_error }) }}'), { credentials: CRED_ENGINE }));
+  add(code('Localization body', P.LOCALIZATION_BODY));
+  add(http('Set localizations', {
+    method: 'PUT',
+    url: "={{ $json.skip ? 'https://www.googleapis.com/youtube/v3/videos?part=id' : 'https://www.googleapis.com/youtube/v3/videos?part=snippet,localizations' }}",
+    authentication: 'predefinedCredentialType', nodeCredentialType: 'youTubeOAuth2Api',
+    sendBody: true, specifyBody: 'json', jsonBody: '={{ JSON.stringify($json.body) }}',
+    options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 },
+  }, { credentials: CRED_YOUTUBE }));
+  add(code('Localization outcome', P.LOCALIZATION_OUTCOME));
+  add(http('Record localizations', jsonPost(E(`/jobs/${JOB}/upload`), '={{ JSON.stringify({ localizations: $json.localizations, languages: $json.languages, localizations_error: $json.localizations_error }) }}'), { credentials: CRED_ENGINE }));
   add(code('Classify upload error', P.CLASSIFY_UPLOAD_ERROR));
   add(ifTrue('Definite failure?', '={{ $json.definite }}'));
   add(http('Record upload failed', jsonPost(E(`/jobs/${JOB}/upload`), "={{ JSON.stringify({ status: 'failed', error: $json.message, run_key: $('Run context').first().json.run_key }) }}"), { credentials: CRED_ENGINE }));
@@ -769,7 +801,11 @@ function buildProductionWorkflow() {
   link('Download thumbnail', 'Set thumbnail');
   link('Set thumbnail', 'Thumbnail outcome');
   link('Thumbnail outcome', 'Record thumbnail');
-  link('Record thumbnail', 'Final upload record');
+  link('Record thumbnail', 'Localization body');
+  link('Localization body', 'Set localizations');
+  link('Set localizations', 'Localization outcome');
+  link('Localization outcome', 'Record localizations');
+  link('Record localizations', 'Final upload record');
   link('Classify upload error', 'Definite failure?');
   link('Definite failure?', 'Record upload failed', 0);
   link('Definite failure?', 'Stop: upload uncertain', 1);
@@ -783,7 +819,7 @@ function buildProductionWorkflow() {
   link('Telegram configured?', 'Telegram success', 0);
 
   // Best-effort thumbnail nodes must not stop the run either (nor may the Instagram step).
-  for (const n of nodes) if (['Download thumbnail', 'Set thumbnail', 'Record thumbnail', 'Post to Instagram', 'Instagram outcome'].includes(n.name)) n.onError = 'continueRegularOutput';
+  for (const n of nodes) if (['Download thumbnail', 'Set thumbnail', 'Record thumbnail', 'Localization body', 'Set localizations', 'Localization outcome', 'Record localizations', 'Post to Instagram', 'Instagram outcome'].includes(n.name)) n.onError = 'continueRegularOutput';
   return {
     id: PRODUCTION_ID, name: 'PBS production — Shorts ' + SLOT_LABEL + SUFFIX, nodes, connections, active: false,
     settings: { executionOrder: 'v1', saveManualExecutions: true, saveDataErrorExecution: 'all', saveDataSuccessExecution: 'all', saveExecutionProgress: true,

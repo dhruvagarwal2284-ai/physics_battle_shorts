@@ -22,6 +22,8 @@ function Save-PreviousLog([string]$f) { if ((Test-Path $f) -and (Get-Item $f).Le
 $node = (Get-Command node -ErrorAction SilentlyContinue).Source
 if (-not $node) { Write-Log 'node was not found on PATH; cannot start the engine'; exit 1 }
 Write-Log ("supervisor started (pid {0})" -f $PID)
+# IPv4 first (Groq, Instagram, GitHub calls): this PC's IPv6 route is broken, see start-n8n.ps1.
+if (-not ($env:NODE_OPTIONS -match 'dns-result-order')) { $env:NODE_OPTIONS = ("{0} --dns-result-order=ipv4first" -f $env:NODE_OPTIONS).Trim() }
 $restarts = 0
 $watching = $false
 while ($true) {

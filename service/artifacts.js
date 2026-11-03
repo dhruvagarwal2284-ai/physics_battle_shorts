@@ -87,13 +87,14 @@ function buildMetadata({ plan, spec, result, jobId, createdAt, events, startPowe
   let description = `${m.description || `${spec.name} battle simulation.`}\n\nSeed ${plan.seed} · arena: ${plan.arena}`;
   let tags = m.tags || [];
   let instagramCaption = `${title}\nWho wins? Comment your pick before the fight ends 👇`;
+  let localizations = {};
   let packaging = null;
   if (Array.isArray(events)) {
     const { buildPackaging, packagingProblems } = require('./packaging');
     const pkg = buildPackaging({ plan, spec, startPower, round, publishedTitles, abilityName, arenaName });
     const problems = packagingProblems(pkg, pkg.facts, { winner: result.winner });
     packaging = { hashtags: pkg.hashtags, facts: pkg.facts, problems };
-    if (!problems.length) ({ title, description, tags, instagram_caption: instagramCaption } = pkg);
+    if (!problems.length) ({ title, description, tags, instagram_caption: instagramCaption, localizations } = pkg);
   }
   return {
     job_id: jobId,
@@ -101,6 +102,10 @@ function buildMetadata({ plan, spec, result, jobId, createdAt, events, startPowe
     description,
     tags,
     category_id: '24', // Entertainment (it is a game-style battle, not a science video)
+    // Text language of the metadata, and per-language titles/descriptions (set on YouTube right
+    // after the upload by the production workflow; see docs/SEO.md).
+    default_language: 'en',
+    localizations,
     privacy_status: 'private', // uploads always start private; publishing is a manual decision
     made_for_kids: false,
     // Instagram Reel: caption + the cover frame (same pre-fight frame as the thumbnail).

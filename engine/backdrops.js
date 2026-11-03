@@ -165,7 +165,116 @@
     g.rect(2, 5, 1, g.gh - 5, BEAMD); g.rect(g.gw - 3, 5, 1, g.gh - 5, BEAMD);
   }
 
-  const PAINTERS = { castle_hall: castleHall, dungeon, ice_cave: iceCave, timber_hall: timberHall };
+  // ---------------------------------------------------------------- season opening
+  // Opening week of a season (service/season.js sets presentation.backdrop, overriding the
+  // arena's own backdrop): a tournament ground on opening day. The great gate is RAISED
+  // (portcullis pulled up, teeth showing), two tall tournament banners hang beside it,
+  // a string of pennants runs under the ceiling, and tiered stands with a packed crowd
+  // fill the lower wall. Same rules as the others: grey tones only, mirrored.
+  function seasonOpening(g) {
+    const R = rng(97);
+    const MORTAR = '#1a1b20', BASE = '#212328', ALT = '#1f2126', HI = '#25272d';
+    const cx = g.gw >> 1;
+    // Big ashlar blocks (taller than the castle bricks: an outdoor stone wall).
+    g.rect(0, 0, g.gw, g.gh, BASE);
+    const bw = 12, bh = 6;
+    for (let row = 0; row <= Math.floor(g.gh / bh); row++) {
+      const y0 = row * bh, off = row % 2 ? bw / 2 : 0;
+      for (let x = 0; x < g.gw; x++) g.put(x, y0, MORTAR);
+      for (let bx = -off; bx < g.gw; bx += bw) {
+        g.rect(bx, y0 + 1, 1, bh - 1, MORTAR);
+        g.rect(bx + 1, y0 + 1, bw - 1, bh - 1, R.next() < 0.3 ? ALT : BASE);
+        for (let x = bx + 1; x < bx + bw; x++) g.put(x, y0 + 1, HI);
+      }
+    }
+    g.symmetrize();
+
+    // Tiered stands with the crowd (lower ~45% of the wall), dimmer than the gate area so
+    // the fighters, who spend most time low, stay on top.
+    const SEAT = '#1c1d22', LEDGE = '#26282e', LEDGED = '#18191d';
+    const HEAD = ['#2a2b30', '#26272c', '#2c2d32'], BODY = ['#222328', '#202126'];
+    const standTop = 64, tierH = 7;
+    for (let y0 = standTop; y0 < g.gh; y0 += tierH) {
+      g.rect(0, y0, g.gw, tierH, SEAT);
+      g.rect(0, y0, g.gw, 1, LEDGE);
+      g.rect(0, y0 + 1, g.gw, 1, LEDGED);
+      // One row of spectators per tier: 2x2 heads over 3x2 shoulders, uneven spacing.
+      for (let x = 1 + R.int(0, 2); x <= cx;) {
+        if (R.next() < 0.88) {
+          const hy = y0 + 2 + R.int(0, 1);
+          g.rect(x - 1, hy + 2, 4, tierH - 2 - (hy - y0), R.pick(BODY));
+          g.rect(x, hy, 2, 2, R.pick(HEAD));
+        }
+        x += R.int(4, 5);
+      }
+    }
+    g.symmetrize();
+
+    // The great gate, raised: dark passage, a light floor strip, voussoir frame, keystone.
+    const VOID = '#121317', FLOOR = '#1b1c21', FRAME = '#2b2d33', FRAMED = '#1d1e23', KEY = '#32343a';
+    const gw2 = 13, top = 18, bottom = 58; // half-width, arch top, sill
+    const inArch = (x, y, r) => { const dx = x - cx, dy = y - (top + r); return Math.abs(dx) <= r && (dy >= 0 || dx * dx + dy * dy <= r * r); };
+    for (let y = top - 2; y <= bottom; y++) for (let x = cx - gw2 - 2; x <= cx + gw2 + 2; x++) {
+      if (inArch(x, y, gw2 + 2)) g.put(x, y, ((Math.abs(x - cx) + y) % 4 === 0) ? FRAMED : FRAME);
+    }
+    for (let y = top; y <= bottom; y++) for (let x = cx - gw2; x <= cx + gw2; x++) if (inArch(x, y, gw2)) g.put(x, y, VOID);
+    g.rect(cx - gw2, bottom - 2, gw2 * 2 + 1, 3, FLOOR);
+    g.rect(cx - 1, top - 3, 3, 4, KEY);
+    // Portcullis pulled up into the arch: bars + one cross rail, teeth hanging below.
+    const BAR = '#2a2c31', BARD = '#1e1f24';
+    const portBottom = top + 14;
+    for (let x = cx - gw2 + 1; x <= cx + gw2 - 1; x += 3) {
+      for (let y = top; y <= portBottom; y++) if (inArch(x, y, gw2)) g.put(x, y, BAR);
+      g.put(x, portBottom + 1, BAR); g.put(x, portBottom + 2, BARD); // tooth
+    }
+    for (let x = cx - gw2; x <= cx + gw2; x++) { if (inArch(x, top + 6, gw2)) g.put(x, top + 6, BAR); g.put(x, portBottom, BAR); }
+    // Wide threshold step in front of the gate.
+    g.rect(cx - gw2 - 4, bottom + 1, (gw2 + 4) * 2 + 1, 1, LEDGE);
+    g.rect(cx - gw2 - 4, bottom + 2, (gw2 + 4) * 2 + 1, 1, LEDGED);
+
+    // Pennant string under the ceiling: two sagging lines meeting over the gate, small
+    // alternating triangle flags. Kept below the corner labels (season tag / watermark).
+    const ROPE = '#26282e', FLAG = ['#2d2f35', '#25272c'];
+    const ropeY = (x) => 5 + Math.round(5 * Math.sin(Math.PI * x / cx));
+    for (let x = 0; x <= cx; x++) g.mput(x, ropeY(x), ROPE);
+    let f = 0;
+    for (let x = 2; x + 4 <= cx - 1; x += 7, f++) { // 5-wide triangles hanging point-down
+      const col = FLAG[f % 2];
+      for (let k = 0; k < 5; k++) {
+        const y = ropeY(x + 2) + 1 + k, half = Math.floor((4 - k) / 2);
+        for (let xx = x + 2 - half; xx <= x + 2 + half; xx++) g.mput(xx, y, col);
+      }
+    }
+
+    // Two tournament banners on poles beside the gate (mirrored), swallowtail ends, with a
+    // stacked-chevron device. Slightly lighter than the wall: the brightest tones here.
+    const POLE = '#2d2f35', CLOTH = '#2a2c32', CLOTHD = '#24262c', TRIM = '#1b1c21', MARK = '#35373d';
+    const bx0 = 9, bwid = 11, btop = 17, blen = 40;
+    const wall = g.c.map((row) => row.slice()); // the wall before the banners (for the cut-out)
+    for (let x = bx0 - 2; x <= bx0 + bwid + 1; x++) g.mput(x, btop - 1, POLE); // cross pole
+    g.mput(bx0 - 2, btop - 2, POLE); g.mput(bx0 + bwid + 1, btop - 2, POLE);
+    for (let y = btop; y < btop + blen; y++) {
+      for (let x = bx0; x < bx0 + bwid; x++) {
+        const edge = x === bx0 || x === bx0 + bwid - 1;
+        g.mput(x, y, edge ? TRIM : (x < bx0 + (bwid >> 1) ? CLOTH : CLOTHD));
+      }
+    }
+    // Swallowtail: cut a V into the bottom 5 rows (wall shows through), trimmed edges.
+    const mid = bx0 + (bwid >> 1);
+    for (let k = 0; k < 5; k++) {
+      const y = btop + blen - 5 + k;
+      for (let x = mid - k; x <= mid + k; x++) g.mput(x, y, wall[y][x]);
+      g.mput(mid - k - 1, y, TRIM); g.mput(mid + k + 1, y, TRIM);
+    }
+    // Device: three stacked chevrons, plus a band near the top.
+    for (let x = bx0 + 1; x < bx0 + bwid - 1; x++) { g.mput(x, btop + 3, MARK); }
+    for (let c = 0; c < 3; c++) {
+      const y0 = btop + 10 + c * 6;
+      for (let k = 0; k <= 4; k++) { g.mput(mid - k, y0 + 4 - k, MARK); g.mput(mid + k, y0 + 4 - k, MARK); }
+    }
+  }
+
+  const PAINTERS = { castle_hall: castleHall, dungeon, ice_cave: iceCave, timber_hall: timberHall, season_opening: seasonOpening };
   const IDS = Object.keys(PAINTERS);
   const cache = new Map();
 

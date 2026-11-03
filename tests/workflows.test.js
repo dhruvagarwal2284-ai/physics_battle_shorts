@@ -286,6 +286,40 @@ test('thumbnail outcome is recorded either way and never throws', () => {
   assert.equal(run(C.THUMB_OUTCOME, { json: { error: { message: 'No binary data' } } })[0].json.thumbnail, 'failed');
 });
 
+test('localizations: one videos.update after the thumbnail, snippet resent exactly as uploaded, best effort', () => {
+  const E = edges(prod);
+  assert.deepEqual(E['Record thumbnail'], [{ to: 'Localization body', out: 0 }]);
+  assert.deepEqual(E['Localization body'], [{ to: 'Set localizations', out: 0 }]);
+  assert.deepEqual(E['Set localizations'], [{ to: 'Localization outcome', out: 0 }]);
+  assert.deepEqual(E['Localization outcome'], [{ to: 'Record localizations', out: 0 }]);
+  assert.deepEqual(E['Record localizations'], [{ to: 'Final upload record', out: 0 }]);
+  for (const n of ['Localization body', 'Set localizations', 'Localization outcome', 'Record localizations']) assert.equal(byName(prod, n).onError, 'continueRegularOutput', n);
+  const put = byName(prod, 'Set localizations');
+  assert.equal(put.parameters.method, 'PUT');
+  assert.equal(put.parameters.nodeCredentialType, 'youTubeOAuth2Api');
+  assert.match(put.parameters.url, /part=snippet,localizations/);
+  // it only runs after the video id is recorded, and it is not on any path to the upload node
+  assert.ok(paths(prod, 'Record uploaded', 'Set localizations').length > 0);
+  assert.equal(reachable(prod, 'Set localizations').has('YouTube upload'), false);
+  // body: the QA gate's text, the recorded video id, the localizations
+  const qa = { title: 'Sword ⚔️ VS 🏹 Bow', description: 'd', tags: ['sword vs bow'], category_id: '24', default_language: 'en', localizations: { es: { title: 'Espada ⚔️ VS 🏹 Arco', description: 'x' } } };
+  const b = run(C.LOCALIZATION_BODY, { nodes: { 'QA gate': qa, 'Check recorded upload': { video_id: 'VID_123456' } } })[0].json;
+  assert.deepEqual(b.body, { id: 'VID_123456', snippet: { title: qa.title, description: 'd', tags: ['sword vs bow'], categoryId: '24', defaultLanguage: 'en', defaultAudioLanguage: 'en' }, localizations: qa.localizations });
+  assert.equal(b.skip, false); assert.deepEqual(b.languages, ['es']);
+  assert.equal(run(C.LOCALIZATION_BODY, { nodes: { 'QA gate': Object.assign({}, qa, { localizations: {} }), 'Check recorded upload': { video_id: 'VID_123456' } } })[0].json.skip, true);
+  // outcome: set / failed / skipped, never throws
+  const prep = { 'Localization body': { skip: false, languages: ['es', 'pt'] } };
+  assert.deepEqual(run(C.LOCALIZATION_OUTCOME, { json: { statusCode: 200, body: {} }, nodes: prep })[0].json, { localizations: 'set', languages: ['es', 'pt'], localizations_error: null });
+  const f = run(C.LOCALIZATION_OUTCOME, { json: { statusCode: 400, body: { error: { message: 'Invalid localization' } } }, nodes: prep })[0].json;
+  assert.equal(f.localizations, 'failed'); assert.match(f.localizations_error, /Invalid localization/);
+  assert.equal(run(C.LOCALIZATION_OUTCOME, { json: { statusCode: 400 }, nodes: { 'Localization body': { skip: true, languages: [] } } })[0].json.localizations, 'skipped');
+  // the QA gate passes the metadata's localizations through
+  const files = Object.fromEntries(['video.mp4', 'thumbnail.png', 'metadata.json', 'result.json', 'qa.json', 'battle.json', 'events.json'].map((x) => [x, true]));
+  const good = { job_id: 'j', status: 'complete', files, qa: { passed: true, checks: [1] }, result: { seed: 5 }, metadata: { title: 'T', tags: [], default_language: 'en', localizations: qa.localizations } };
+  const g = run(C.QA_GATE, { json: { statusCode: 200, body: good }, nodes: { 'Run context': CTX, 'Job ref': { job_id: 'j' } } })[0].json;
+  assert.deepEqual([g.default_language, g.localizations], ['en', qa.localizations]);
+});
+
 test('run summary: success record carries job, seed, video id, visibility and thumbnail; reused jobs have no planner data', () => {
   const base = { 'Run context': CTX, 'QA gate': { job_id: 'j', scenario_id: 'sword_vs_bow', seed: 5, winner: 'bow', decision: 'ko', duration: 40 }, 'Job ref': { job_id: 'j', reused: true } };
   const summary = (final, nodes = base) => run(C.RUN_SUMMARY, { nodes: Object.assign({ 'Final upload record': { statusCode: 200, body: final } }, nodes) })[0].json;
@@ -407,6 +441,7 @@ test('Windows startup tasks: supervisors run in a headless console and stop-serv
     assert.doesNotMatch(s, /exit 0/, `${f}: a supervisor keeps watching instead of exiting when the port is busy`);
     assert.match(s, /Start-Sleep -Seconds 30/);
     assert.match(s, /\$restarts -gt \$MaxRestarts/, `${f}: bounded restarts`);
+    assert.match(s, /--dns-result-order=ipv4first/, `${f}: IPv4 first (the IPv6 route to Google times out on this PC)`);
   }
   const stop = W('stop-services.ps1');
   assert.ok(stop.indexOf('start-engine') > 0 && stop.indexOf('start-engine') < stop.indexOf('Get-NetTCPConnection'), 'supervisors are stopped before the listeners');

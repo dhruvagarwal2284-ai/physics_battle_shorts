@@ -109,9 +109,11 @@
       const saved = ctx;
       c.setTransform(scale, 0, 0, scale, 0, 0);
       c.fillStyle = TH.bg; c.fillRect(0, 0, L.width, L.height);
-      // Board: flat fill + faint grid, or the arena's pixel backdrop (presentation only;
-      // the simulation never reads `arena.backdrop`).
-      const backdrop = scenario.arena && scenario.arena.backdrop;
+      // Board: flat fill + faint grid, or a pixel backdrop (presentation only; the simulation
+      // never reads it). A per-job `presentation.backdrop` (the season-opening week, set by
+      // service/season.js) overrides the arena's own one.
+      const backdrop = (presentation.backdrop && BD.IDS.includes(presentation.backdrop))
+        ? presentation.backdrop : (scenario.arena && scenario.arena.backdrop);
       if (backdrop) BD.paint(c, backdrop, A, P);
       else {
         c.fillStyle = TH.arena; c.fillRect(A.x, A.y, A.w, A.h);

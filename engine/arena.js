@@ -42,7 +42,7 @@
   const WALLS = ['bottom', 'top', 'left', 'right'];
   const NEW_KEYS = ['material', 'hazard', 'spring'];
   // Presentation-only backdrop ids (painters in engine/backdrops.js; a test keeps both lists equal).
-  const BACKDROPS = ['castle_hall', 'dungeon', 'ice_cave', 'timber_hall'];
+  const BACKDROPS = ['castle_hall', 'dungeon', 'ice_cave', 'timber_hall', 'season_opening'];
 
   const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
   const inR = (v, [lo, hi]) => isNum(v) && v >= lo && v <= hi;

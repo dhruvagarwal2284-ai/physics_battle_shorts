@@ -26,6 +26,7 @@ const MAX_UPLOAD_ATTEMPTS = 3;
 const STATUSES = ['uploading', 'uploaded', 'failed', 'skipped'];
 const VISIBILITIES = ['private', 'unlisted', 'public'];
 const THUMB = ['uploaded', 'failed', 'skipped'];
+const LOCALIZATIONS = ['set', 'failed', 'skipped'];
 const RUN_KEY_RE = /^[\w.:#@-]{1,64}$/;
 
 const writeJsonAtomic = (file, obj) => {
@@ -56,6 +57,15 @@ function updateUpload(dir, jobId, body) {
   const now = new Date().toISOString();
   const b = body || {};
   if (cur.status === 'unreadable') return { ok: false, status: 409, body: { error: `${cur.error}; check the channel, then fix or remove the file by hand`, upload: cur } };
+  // Localization-only update (after a successful upload): did the per-language titles land?
+  if (b.status === undefined && b.thumbnail === undefined && b.localizations !== undefined) {
+    if (!LOCALIZATIONS.includes(b.localizations)) return { ok: false, status: 422, body: { error: `localizations must be one of ${LOCALIZATIONS.join(', ')}` } };
+    if (cur.status !== 'uploaded') return { ok: false, status: 409, body: { error: 'localizations can only be recorded after the video is uploaded', upload: cur } };
+    const langs = Array.isArray(b.languages) ? b.languages.filter((l) => /^[a-z]{2}(-[A-Z]{2})?$/.test(l)).slice(0, 30) : [];
+    const next = Object.assign({}, cur, { localizations: b.localizations, localization_languages: langs, localizations_error: b.localizations === 'failed' ? short(b.localizations_error, 300) : null, localizations_at: now, updated_at: now });
+    writeJsonAtomic(path.join(dir, 'upload.json'), next);
+    return { ok: true, status: 200, body: next };
+  }
   // Thumbnail-only update (after a successful upload).
   if (b.status === undefined && b.thumbnail !== undefined) {
     if (!THUMB.includes(b.thumbnail)) return { ok: false, status: 422, body: { error: `thumbnail must be one of ${THUMB.join(', ')}` } };

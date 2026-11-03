@@ -65,13 +65,56 @@ test('packaging: ability loadout names the fighters; repeats on the channel get 
   for (const t of [buildTitle(f), buildTitle(bare, ['Sword ⚔️ VS 🏹 Bow', 'Sword ⚔️ VS 🏹 Bow | Twin ledges'])]) assert.ok(t.length <= TITLE_MAX);
 });
 
-test('packaging: description = genre-native title line + comment prompt + 5 hashtags, nothing else', () => {
+test('packaging: description = title line + comment prompt + one search line + 5 genre hashtags', () => {
   const s = setup({ scenario_id: 'hammer_vs_bow', seed: 11, arena: 'center_block', abilities: { fighter_a: ['whirlwind'], fighter_b: ['arcane_volley'] } });
   const pkg = pkgFor(s);
-  assert.equal(pkg.description, `${pkg.title}\nWho wins? Comment your pick before the fight ends 👇\n\n#hammervsbow #satisfying #animation #physics #battle`);
-  assert.deepEqual(pkg.hashtags, ['#hammervsbow', '#satisfying', '#animation', '#physics', '#battle']);
+  assert.equal(pkg.description, `${pkg.title}\nWho wins? Comment your pick before the fight ends 👇\n\nHammer vs Bow: a fantasy weapon battle animation. A new matchup every day in the weapon tournament, subscribe and pick your side.\n\n#hammervsbow #satisfying #animation #fantasy #physics`);
+  assert.deepEqual(pkg.hashtags, ['#hammervsbow', '#satisfying', '#animation', '#fantasy', '#physics']);
+  assert.match(pkg.description.split('\n')[3], /^Hammer vs Bow\b/, 'the searched phrase in plain words near the top');
   assert.doesNotMatch(pkg.description, /how it's made|game AI|simulation|seed/i);
+  assert.equal(pkg.instagram_caption, pkg.description);
+  assert.equal((pkg.instagram_caption.match(/#\w+/g) || []).length, 5, 'Instagram cap');
+});
+
+test('packaging: tags = matchup both ways + genre words + loadout, within YouTube\'s 500 characters', () => {
+  for (const id of Object.keys(registry.load().scenarios)) {
+    const s = setup({ scenario_id: id, seed: 3, arena: 'open', abilities: { fighter_a: [], fighter_b: [] } });
+    const pkg = pkgFor(s);
+    const [a, b] = s.spec.fighters;
+    for (const t of [`${a} vs ${b}`, `${b} vs ${a}`, 'who would win', 'weapon battle', a, b]) assert.ok(pkg.tags.includes(t), `${id}: tag ${t}`);
+    assert.ok(pkg.tags.join(',').length <= 500);
+    assert.equal(new Set(pkg.tags).size, pkg.tags.length, 'no duplicates');
+  }
+  const s = setup({ scenario_id: 'sword_vs_bow', seed: 3, arena: 'open', abilities: { fighter_a: ['flame_slash', 'lunge'], fighter_b: ['arcane_volley', 'piercing_arrow'] } });
+  const pkg = pkgFor(s);
+  assert.ok(pkg.tags.includes('flame slash sword') && pkg.tags.includes('arcane volley bow'), pkg.tags.join(','));
   assert.ok(pkg.tags.join(',').length <= 500);
+});
+
+test('packaging: localized titles/descriptions for every language, weapon names only, same for any result', () => {
+  const s = setup({ scenario_id: 'sword_vs_bow', seed: 3, arena: 'open', abilities: { fighter_a: ['lunge'], fighter_b: [] } });
+  const pkg = pkgFor(s);
+  assert.equal(pkg.default_language, 'en');
+  assert.deepEqual(pkg.localizations.es, { title: 'Espada ⚔️ VS 🏹 Arco', description: 'Espada ⚔️ VS 🏹 Arco\n¿Quién gana? Comenta tu elección antes de que termine la pelea 👇\n\n#swordvsbow #satisfying #animation #fantasy #physics' });
+  assert.equal(pkg.localizations.de.title, 'Schwert ⚔️ VS 🏹 Bogen');
+  for (const id of Object.keys(registry.load().scenarios)) {
+    const p = pkgFor(setup({ scenario_id: id, seed: 4, arena: 'open' }));
+    const langs = Object.keys(p.localizations);
+    assert.ok(langs.length >= 10, `${id}: ${langs}`);
+    for (const [lang, l] of Object.entries(p.localizations)) {
+      assert.match(l.title, / VS /, `${id}/${lang}`);
+      assert.ok(l.title.length <= TITLE_MAX && !/\d/.test(l.title));
+      assert.ok(l.description.startsWith(l.title + '\n'));
+    }
+    assert.deepEqual(packagingProblems(p, p.facts, { winner: s.spec.fighters[0] }), []);
+  }
+  // a weapon with no translation simply gets no localization
+  const f = preFightFacts({ plan: { scenario_id: 'x', seed: 1, arena: 'open', abilities: {} }, spec: { fighters: ['sword', 'flail'] } });
+  assert.deepEqual(require('../service/packaging').buildLocalizations(f, ['#a']), {});
+  // metadata carries them; a different result never changes them
+  const m1 = meta(s, { winner: 'sword', decision: 'ko' }), m2 = meta(s, { winner: 'bow', decision: 'time' }, { events: [{ type: 'HIT', amount: 9 }] });
+  assert.deepEqual(m1.localizations, pkg.localizations);
+  assert.deepEqual([m1.localizations, m1.tags, m1.default_language], [m2.localizations, m2.tags, m2.default_language]);
 });
 
 test('packaging gate: catches spoilers, overclaims, stray numbers and winner reveals', () => {

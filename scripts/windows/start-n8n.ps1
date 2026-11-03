@@ -25,6 +25,9 @@ function Save-PreviousLog([string]$f) { if ((Test-Path $f) -and (Get-Item $f).Le
 $n8n = (Get-Command n8n.cmd -ErrorAction SilentlyContinue).Source
 if (-not $n8n) { Write-Log 'n8n.cmd was not found on PATH (npm global folder); cannot start n8n'; exit 1 }
 Write-Log ("supervisor started (pid {0})" -f $PID)
+# IPv4 first: this PC's IPv6 route to Google is broken (connects to googleapis.com over IPv6 time
+# out), which made n8n's YouTube HTTP requests fail while curl over IPv4 worked.
+if (-not ($env:NODE_OPTIONS -match 'dns-result-order')) { $env:NODE_OPTIONS = ("{0} --dns-result-order=ipv4first" -f $env:NODE_OPTIONS).Trim() }
 $restarts = 0
 $watching = $false
 while ($true) {

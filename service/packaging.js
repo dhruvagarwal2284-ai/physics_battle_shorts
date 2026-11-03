@@ -70,18 +70,77 @@ function buildPackaging(o) {
   // Description = what the genre's top channels use (Earclacks, Medieval Spheres: title line +
   // hashtags, nothing else). Shorts are watched in the feed, not chosen from the description;
   // the only job here is search terms + one comment prompt (comments weigh more than likes).
-  const hashtags = [`#${f.a}vs${f.b}`, '#satisfying', '#animation', '#physics', '#battle'];
+  // Search line (SEO, docs/SEO.md): the exact searched phrase "<a> vs <b>" in plain words
+  // (the title has emoji between the names), the genre words viewers use, and why to follow.
+  // Hashtags: the genre set of the biggest channel (#satisfying #animation #fantasy #physics,
+  // all five also used by Earclacks / genre search results) plus the matchup; the first three
+  // show above the title. 5 = Instagram's cap (the caption is the same text).
+  const hashtags = [`#${f.a}vs${f.b}`, '#satisfying', '#animation', '#fantasy', '#physics'];
   const description = [
     title,
     'Who wins? Comment your pick before the fight ends 👇',
     '',
+    searchLine(f),
+    '',
     hashtags.join(' '),
   ].join('\n');
-  const tags = [...new Set([`${f.a} vs ${f.b}`, `${f.b} vs ${f.a}`, 'who would win', 'weapon battle', 'satisfying', 'animation', f.a, f.b, 'shorts'])];
-  // Instagram: same text (it has no title field; the first line plays that role). 5 hashtags
-  // = Instagram's per-post cap.
+  const tags = buildTags(f);
+  // Instagram: same text (it has no title field; the first line plays that role).
   const instagramCaption = description;
-  return { title, description, tags, hashtags, instagram_caption: instagramCaption, facts: f };
+  return { title, description, tags, hashtags, instagram_caption: instagramCaption, localizations: buildLocalizations(f, hashtags), default_language: 'en', facts: f };
+}
+
+/** One plain sentence with the searched phrase; pre-fight facts only. */
+function searchLine(f) {
+  return `${f.A} vs ${f.B}: a fantasy weapon battle animation. A new matchup every day in the weapon tournament, subscribe and pick your side.`;
+}
+
+/**
+ * Tags barely rank anything any more, but they help a new channel get classified: the
+ * matchup both ways (+ the phrases YouTube autocomplete shows people typing), the genre
+ * words of the top channels (satisfying, simulation, rpg, fantasy) and the loadout names.
+ * Max 500 characters (YouTube's limit), so the list is cut from the end.
+ */
+function buildTags(f) {
+  const kit = [...f.kitA.map((k) => `${k} ${f.a}`), ...f.kitB.map((k) => `${k} ${f.b}`)].map((t) => t.toLowerCase());
+  const all = [...new Set([
+    `${f.a} vs ${f.b}`, `${f.b} vs ${f.a}`, `${f.a} vs ${f.b} animation`, `${f.a} vs ${f.b} who would win`,
+    'who would win', 'weapon battle', 'weapon vs weapon', 'weapon tournament', 'weapon ball battle', 'fantasy battle',
+    'medieval weapons', 'satisfying', 'simulation', 'animation', 'pixel art', 'rpg', 'fantasy',
+    f.a, f.b, ...kit, 'shorts',
+  ])];
+  const out = [];
+  for (const t of all) if ([...out, t].join(',').length <= 500) out.push(t);
+  return out;
+}
+
+// Localized titles/descriptions (YouTube `localizations`): viewers whose YouTube language is one
+// of these see the matchup in their language. Plain weapon names only (no ability names, which
+// would need careful per-language wording); the comment prompt is translated, hashtags stay
+// English so every upload feeds the same hashtag pages. A weapon without a translation here
+// means no localization for that video in that language.
+const L10N = {
+  es: { sword: 'Espada', bow: 'Arco', hammer: 'Martillo', shield: 'Escudo', prompt: '¿Quién gana? Comenta tu elección antes de que termine la pelea 👇' },
+  pt: { sword: 'Espada', bow: 'Arco', hammer: 'Martelo', shield: 'Escudo', prompt: 'Quem vence? Comente seu palpite antes da luta acabar 👇' },
+  fr: { sword: 'Épée', bow: 'Arc', hammer: 'Marteau', shield: 'Bouclier', prompt: 'Qui gagne ? Donne ton pronostic en commentaire avant la fin du combat 👇' },
+  de: { sword: 'Schwert', bow: 'Bogen', hammer: 'Hammer', shield: 'Schild', prompt: 'Wer gewinnt? Schreib deinen Tipp in die Kommentare, bevor der Kampf endet 👇' },
+  it: { sword: 'Spada', bow: 'Arco', hammer: 'Martello', shield: 'Scudo', prompt: 'Chi vince? Scrivi il tuo pronostico prima che finisca lo scontro 👇' },
+  ru: { sword: 'Меч', bow: 'Лук', hammer: 'Молот', shield: 'Щит', prompt: 'Кто победит? Напиши свой выбор в комментариях до конца боя 👇' },
+  id: { sword: 'Pedang', bow: 'Busur', hammer: 'Palu', shield: 'Perisai', prompt: 'Siapa yang menang? Tulis pilihanmu di komentar sebelum pertarungan selesai 👇' },
+  tr: { sword: 'Kılıç', bow: 'Yay', hammer: 'Çekiç', shield: 'Kalkan', prompt: 'Kim kazanır? Dövüş bitmeden tahminini yorumlara yaz 👇' },
+  hi: { sword: 'तलवार', bow: 'धनुष', hammer: 'हथौड़ा', shield: 'ढाल', prompt: 'कौन जीतेगा? लड़ाई खत्म होने से पहले कमेंट में अपना जवाब लिखें 👇' },
+  ja: { sword: '剣', bow: '弓', hammer: 'ハンマー', shield: '盾', prompt: 'どっちが勝つ？決着の前にコメントで予想してね 👇' },
+  ko: { sword: '검', bow: '활', hammer: '망치', shield: '방패', prompt: '누가 이길까? 싸움이 끝나기 전에 댓글로 예상해 줘 👇' },
+};
+
+function buildLocalizations(f, hashtags) {
+  const out = {};
+  for (const [lang, d] of Object.entries(L10N)) {
+    if (!d[f.a] || !d[f.b]) continue;
+    const title = `${d[f.a]} ${f.emojiA} VS ${f.emojiB} ${d[f.b]}`.replace(/\s+/g, ' ').trim();
+    out[lang] = { title, description: [title, d.prompt, '', hashtags.join(' ')].join('\n') };
+  }
+  return out;
 }
 
 /**
@@ -91,8 +150,15 @@ function buildPackaging(o) {
 function packagingProblems(pkg, facts, outcome = {}) {
   const p = [];
   const title = pkg.title;
-  const text = `${title}\n${pkg.description}\n${(pkg.tags || []).join(',')}\n${pkg.instagram_caption || ''}`;
+  const loc = Object.values(pkg.localizations || {});
+  const text = `${title}\n${pkg.description}\n${(pkg.tags || []).join(',')}\n${pkg.instagram_caption || ''}\n${loc.map((l) => `${l.title}\n${l.description}`).join('\n')}`;
   if (OUTCOME_WORDS.test(title)) p.push('title describes how the fight goes or ends');
+  if ((pkg.tags || []).join(',').length > 500) p.push('tags over 500 characters');
+  if (pkg.description && pkg.description.length > 5000) p.push('description over 5000 characters');
+  for (const [lang, l] of Object.entries(pkg.localizations || {})) {
+    if (!l.title || l.title.length > TITLE_MAX) p.push(`${lang} title missing or over ${TITLE_MAX} chars`);
+    if (/\d/.test(l.title || '')) p.push(`${lang} title has a number`);
+  }
   if (OVERCLAIMS.test(text)) p.push('claims more than the engine does (real physics / unscripted)');
   if (title.length > TITLE_MAX) p.push(`title over ${TITLE_MAX} chars`);
   if (pkg.instagram_caption != null && pkg.instagram_caption.length > 2200) p.push('Instagram caption over 2200 chars');
@@ -121,11 +187,11 @@ function publishedHistory(outputDir) {
         const bj = JSON.parse(fs.readFileSync(path.join(jd, 'battle.json'), 'utf8'));
         let meta = {};
         try { meta = JSON.parse(fs.readFileSync(path.join(jd, 'metadata.json'), 'utf8')); } catch (_) { /* older job */ }
-        out.push({ job_id: j, scenario_id: (bj.plan || bj).scenario_id, title: meta.title || null, uploaded_at: up.uploaded_at || up.updated_at || '' });
+        out.push({ job_id: j, scenario_id: (bj.plan || bj).scenario_id, arena: (bj.plan || bj).arena || null, title: meta.title || null, uploaded_at: up.uploaded_at || up.updated_at || '' });
       } catch (_) { /* not uploaded / incomplete */ }
     }
   }
   return out.sort((a, b) => String(a.uploaded_at).localeCompare(String(b.uploaded_at)));
 }
 
-module.exports = { preFightFacts, buildTitle, buildPackaging, packagingProblems, publishedHistory, OUTCOME_WORDS, OVERCLAIMS, EMOJI, TITLE_MAX };
+module.exports = { preFightFacts, buildTitle, buildPackaging, buildTags, buildLocalizations, packagingProblems, publishedHistory, OUTCOME_WORDS, OVERCLAIMS, EMOJI, TITLE_MAX, L10N };

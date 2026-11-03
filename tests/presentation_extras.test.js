@@ -18,6 +18,7 @@ const registry = require('../service/registry');
 const { validatePlan } = require('../service/validate');
 const { captureStills } = require('../video/capture');
 const ff = require('../video/ffmpeg');
+const BD = require('../engine/backdrops');
 
 const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 
@@ -103,4 +104,47 @@ test('presentationFor: season only for matchups on the frozen roster', () => {
   assert.equal(Season.presentationFor({ lbRoot: root, clock, plan: { fighters: ['bow', 'sword'] }, nowIso: now }).season, 1);
   assert.equal(Season.presentationFor({ lbRoot: root, clock, plan: { fighters: ['hammer', 'bow'] }, nowIso: now }).season, null, 'not on the roster: no tag');
   assert.equal(Season.presentationFor({ lbRoot: root, clock, plan: { fighters: ['sword', 'bow'] }, nowIso: '2026-10-30T10:00:00.000Z' }).season, null, 'pre-season: no tag');
+});
+
+test('presentationFor: the season_opening backdrop only during each season\'s first 7 days', () => {
+  const Season = require('../service/season');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pbs-opening-'));
+  const clock = Season.seasonClock('2026-11-01');
+  const at = (iso) => Season.presentationFor({ lbRoot: root, clock, plan: { fighters: ['sword', 'bow'] }, nowIso: iso }).backdrop;
+  assert.equal(at('2026-11-01T12:00:00.000Z'), undefined, 'pre-season (before Sunday 18:00 IST)');
+  assert.equal(at('2026-11-01T12:31:00.000Z'), 'season_opening', 'season 1 just started');
+  assert.equal(at('2026-11-02T15:30:00.000Z'), 'season_opening', 'day 2, 21:00 IST slot');
+  assert.equal(at('2026-11-08T12:30:00.000Z'), 'season_opening', 'last instant of the opening week');
+  assert.equal(at('2026-11-08T12:31:00.000Z'), undefined, 'week 2: arenas keep their own backdrops');
+  assert.equal(at('2026-11-29T12:31:00.000Z'), 'season_opening', 'season 2 opening');
+  assert.equal(at('2026-12-06T12:31:00.000Z'), undefined);
+  // not on the frozen roster: no season tag, but the opening backdrop still marks the week
+  fs.mkdirSync(path.join(root, 'seasons'), { recursive: true });
+  fs.writeFileSync(Season.rosterFile(root, 1), JSON.stringify({ season: 1, roster: [{ scenario_id: 'sword_vs_bow', fighters: ['sword', 'bow'] }] }));
+  const p = Season.presentationFor({ lbRoot: root, clock, plan: { fighters: ['hammer', 'bow'] }, nowIso: '2026-11-02T15:30:00.000Z' });
+  assert.deepEqual(p, { season: null, crown: null, backdrop: 'season_opening' });
+  assert.ok(BD.IDS.includes(Season.OPENING_BACKDROP));
+});
+
+test('presentation.backdrop overrides the arena backdrop inside the arena only; sim unchanged', { timeout: 180000 }, async () => {
+  const A = LAYOUT.arena;
+  const v = validatePlan({ scenario_id: 'sword_vs_bow', seed: 4, arena: 'center_block', duration: 55, abilities: { fighter_a: [], fighter_b: [] } });
+  const make = (presentation) => { const r = registry.resolve(v.plan); if (presentation) r.scenario.presentation = presentation; return r; };
+  const hash = (r) => { const b = runHeadless({ Matter, scenario: r.scenario, defs: r.defs, objects, layout: LAYOUT, seed: 4, fps: 60 }); return crypto.createHash('sha1').update(JSON.stringify([b.summary(), b.state.events])).digest('hex'); };
+  const opening = make({ season: 1, crown: null, backdrop: 'season_opening' }), plain = make({ season: 1, crown: null });
+  const bogus = make({ season: 1, crown: null, backdrop: 'lava_cave' });
+  assert.equal(plain.scenario.arena.backdrop, 'castle_hall');
+  assert.equal(hash(opening), hash(plain), 'presentation never changes the simulation');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pbs-opening-'));
+  const shot = async (r, name) => { const d = path.join(dir, name); fs.mkdirSync(d); return (await captureStills({ scenario: r.scenario, defs: r.defs, seed: 4, fps: 60, width: 1080, height: 1920 }, [0], d))[0]; };
+  const a = rgb(await shot(opening, 'a')), b = rgb(await shot(plain, 'b')), c = rgb(await shot(bogus, 'c'));
+  let diffIn = 0, diffOut = 0;
+  for (let y = 0; y < 1920; y++) for (let x = 0; x < 1080; x++) {
+    const i = (y * 1080 + x) * 3;
+    if (a[i] === b[i] && a[i + 1] === b[i + 1] && a[i + 2] === b[i + 2]) continue;
+    if (x >= A.x && x < A.x + A.w && y >= A.y && y < A.y + A.h) diffIn++; else diffOut++;
+  }
+  assert.ok(diffIn > A.w * A.h * 0.2, `opening backdrop painted (${diffIn} px differ)`);
+  assert.equal(diffOut, 0, 'nothing outside the arena changes');
+  assert.ok(Buffer.compare(b, c) === 0, 'an unknown presentation backdrop falls back to the arena one');
 });
