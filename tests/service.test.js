@@ -161,6 +161,26 @@ test('groq planner: structured request, app seed, retries and fallbacks', async 
   }
 });
 
+test('groq planner: a network outage (DNS/no route) is waited out without using up attempts', async () => {
+  // a closed port = ECONNREFUSED, the same NETWORK class as ENOTFOUND
+  const net = require('net');
+  const free = await new Promise((ok) => { const s = net.createServer().listen(0, () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const waits = [];
+  await assert.rejects(generateBattlePlan({ seed: 1, networkWaitsMs: [5, 6, 7], sleep: async (ms) => { waits.push(ms); }, groq: { apiKey: 'gsk_test', baseUrl: `http://127.0.0.1:${free}/openai/v1` } }), /Groq request failed/);
+  assert.deepEqual(waits, [5, 6, 7, 1500, 3000], 'outage waits first, then the normal retry pauses');
+  // the outage ends: the mock answers after the first failure
+  const m = await startMockGroq({ mode: 'good' });
+  let calls = 0;
+  const realFetch = global.fetch;
+  global.fetch = async (url, o) => { calls++; if (calls === 1) { const e = new TypeError('fetch failed'); e.cause = { code: 'ENOTFOUND' }; throw e; } return realFetch(url, o); };
+  try {
+    const r = await generateBattlePlan({ seed: 9, networkWaitsMs: [1], sleep: async () => {}, groq: { apiKey: 'gsk_test', baseUrl: m.url, model: 'openai/gpt-oss-20b' } });
+    assert.equal(r.plan.seed, 9);
+    assert.equal(r.attempts.filter((a) => a.ok).length, 1);
+    assert.match(r.attempts[0].error, /ENOTFOUND/);
+  } finally { global.fetch = realFetch; m.server.close(); }
+});
+
 test('groq planner: garbage output, invalid output and a missing key fail cleanly', async () => {
   for (const mode of ['garbage', 'invalid-always']) {
     const m = await startMockGroq({ mode });

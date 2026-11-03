@@ -93,16 +93,27 @@ async function generateBattlePlan(o = {}) {
   ];
   const maxAttempts = o.maxAttempts || 3;
   const attempts = [];
+  // Network outages (DNS ENOTFOUND, no route) at slot time are common on this PC and last longer
+  // than the normal retry pause: wait them out without using up an attempt. ~3.5 min in total,
+  // inside the workflow's 300 s timeout for /planner/plan.
+  const netWaits = (o.networkWaitsMs || [15000, 30000, 45000, 60000, 60000]).slice();
+  const sleep = o.sleep || ((ms) => new Promise((ok) => setTimeout(ok, ms)));
   let strict; // auto (by model) on the first attempt
   for (let i = 1; i <= maxAttempts; i++) {
     let r;
     try {
       r = await chatJson({ messages, schema, schemaName: `${spec.scenario_id}_plan`, strict }, o.groq || {});
     } catch (e) {
+      if (e instanceof GroqError && e.code === 'NETWORK' && netWaits.length) {
+        attempts.push({ attempt: i, error: e.message, network_wait_ms: netWaits[0] });
+        await sleep(netWaits.shift());
+        i--; // not counted: nothing reached Groq
+        continue;
+      }
       attempts.push({ attempt: i, error: e.message });
       // A 400 in strict mode can be a schema-feature mismatch on this model: fall back to best-effort mode.
       if (e instanceof GroqError && e.status === 400 && strict !== false && /schema|response_format|json/i.test(e.message)) { strict = false; continue; }
-      if (e instanceof GroqError && e.retryable && i < maxAttempts) { await new Promise((ok) => setTimeout(ok, 1500 * i)); continue; }
+      if (e instanceof GroqError && e.retryable && i < maxAttempts) { await sleep(1500 * i); continue; }
       throw Object.assign(e, { attempts });
     }
     let raw;
