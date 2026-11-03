@@ -33,9 +33,10 @@
     // Cold-open hook (no countdown): one line of pixel type over the upper arena for the
     // first seconds, fully visible on frame 0 (that frame is also the thumbnail / Reel cover).
     hook: { text: 'WHO WINS?', y: 0.1, scale: 12, until: 1.6, fade: 0.35 },
-    // Channel credit, burned into every frame (battles + leaderboard): small dim pixel type
+    // Channel credit, burned into every frame (battles + leaderboard): small dim pixel type. It is the
+    // Instagram handle (@azattlelab; also the YouTube channel name "AZattle Lab"), where most views come from.
     // inside the arena's top-right corner, under the fighters, so a crop to the action keeps it.
-    watermark: { text: '@PHYSICSBATTLELAB', scale: 3, alpha: 0.5, pad: 16 },
+    watermark: { text: '@AZATTLELAB', scale: 3, alpha: 0.5, pad: 16 },
     // The defending season champion wears a pixel crown above its HP bar (presentation only;
     // set per job from the published season finale, see service/season.js).
     crown: { scale: 7, color: '#f5cf57', color2: '#b8862b', gap: 6 },

@@ -78,7 +78,7 @@ function buildPackaging(o) {
   const hashtags = [`#${f.a}vs${f.b}`, '#satisfying', '#animation', '#fantasy', '#physics'];
   const description = [
     title,
-    'Who wins? Comment your pick before the fight ends 👇',
+    votePrompt(f),
     '',
     searchLine(f),
     '',
@@ -88,6 +88,14 @@ function buildPackaging(o) {
   // Instagram: same text (it has no title field; the first line plays that role).
   const instagramCaption = description;
   return { title, description, tags, hashtags, instagram_caption: instagramCaption, localizations: buildLocalizations(f, hashtags), default_language: 'en', facts: f };
+}
+
+/**
+ * Comment prompt as a one-tap emoji vote (0 comments on the first 11 Reels with the open
+ * "Comment your pick" prompt): typing one emoji is far less effort than writing a sentence.
+ */
+function votePrompt(f) {
+  return `${f.A} ${f.emojiA} or ${f.B} ${f.emojiB}? Vote with an emoji before the fight ends 👇`.replace(/\s+/g, ' ');
 }
 
 /** One plain sentence with the searched phrase; pre-fight facts only. */

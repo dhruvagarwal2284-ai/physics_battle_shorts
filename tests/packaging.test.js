@@ -68,7 +68,7 @@ test('packaging: ability loadout names the fighters; repeats on the channel get 
 test('packaging: description = title line + comment prompt + one search line + 5 genre hashtags', () => {
   const s = setup({ scenario_id: 'hammer_vs_bow', seed: 11, arena: 'center_block', abilities: { fighter_a: ['whirlwind'], fighter_b: ['arcane_volley'] } });
   const pkg = pkgFor(s);
-  assert.equal(pkg.description, `${pkg.title}\nWho wins? Comment your pick before the fight ends 👇\n\nHammer vs Bow: a fantasy weapon battle animation. A new matchup every day in the weapon tournament, subscribe and pick your side.\n\n#hammervsbow #satisfying #animation #fantasy #physics`);
+  assert.equal(pkg.description, `${pkg.title}\nHammer 🔨 or Bow 🏹? Vote with an emoji before the fight ends 👇\n\nHammer vs Bow: a fantasy weapon battle animation. A new matchup every day in the weapon tournament, subscribe and pick your side.\n\n#hammervsbow #satisfying #animation #fantasy #physics`);
   assert.deepEqual(pkg.hashtags, ['#hammervsbow', '#satisfying', '#animation', '#fantasy', '#physics']);
   assert.match(pkg.description.split('\n')[3], /^Hammer vs Bow\b/, 'the searched phrase in plain words near the top');
   assert.doesNotMatch(pkg.description, /how it's made|game AI|simulation|seed/i);

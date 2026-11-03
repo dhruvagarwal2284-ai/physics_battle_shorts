@@ -66,7 +66,7 @@ capture → FFmpeg → music → ffprobe validation):
   and `SEASON 2 STARTS NOW - EVERY WEAPON BACK TO 0`.
 - **Carousel:** standings → (finale) champion card → **head-to-head grid** (row vs column W-L) →
   highlight cards (max 10 slides, at most 2 cards per weapon). JPEG only.
-- **Watermark** `@PHYSICSBATTLELAB` (`LAYOUT.watermark`): dim pixel type inside the board, the
+- **Watermark** `@AZATTLELAB` (`LAYOUT.watermark`): dim pixel type inside the board, the
   same handle that is burned into every battle video (arena top-right corner, under the fighters).
 - Sound: the procedural chiptune bed `video/music.js` + reveal blips (unchanged).
 
