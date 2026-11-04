@@ -1,7 +1,8 @@
 {
   "_comment": "YouTube video ids left out of the weekly weapon leaderboard (e.g. deleted from the channel). Extra ids can also be given in .env as LEADERBOARD_EXCLUDE_VIDEO_IDS=id1,id2.",
-  "video_ids": ["VEMin6GhPMY"],
+  "video_ids": ["VEMin6GhPMY", "YpEaDyv-_sI"],
   "notes": {
-    "VEMin6GhPMY": "2026-10-23 Sword vs Bow, deleted from the channel"
+    "VEMin6GhPMY": "2026-10-23 Sword vs Bow, deleted from the channel",
+    "YpEaDyv-_sI": "2026-11-04 16:00 Hammer vs Bow, ended on time; deleted and re-made as battle_20261104_1992535761_2 (fought to KO)"
   }
 }

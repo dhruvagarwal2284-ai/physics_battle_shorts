@@ -42,8 +42,48 @@
       }
     },
     {
-      "id": "pbs-run-context",
-      "name": "Run context",
+      "id": "pbs-prod-retry",
+      "name": "Retry passes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        600
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 0,
+              "triggerAtMinute": 20
+            },
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 0,
+              "triggerAtMinute": 45
+            },
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 16,
+              "triggerAtMinute": 20
+            },
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 16,
+              "triggerAtMinute": 45
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "pbs-retry-pass",
+      "name": "Retry pass",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
@@ -51,7 +91,20 @@
         300
       ],
       "parameters": {
-        "jsCode": "// Stable run key = India date + upload slot (UTC+05:30, no DST), e.g. pbs-2026-10-28-2100.\n// Every retry inside the same slot finds the same job and can never upload a second video\n// for that slot; the next slot gets a new key and a new battle.\nconst IST_OFFSET_MS = 330 * 60 * 1000;\nconst SLOTS = [\"00:00\",\"16:00\"];\nconst istNow = new Date(Date.now() + IST_OFFSET_MS).toISOString();\nconst day = istNow.slice(0, 10);\nlet slot = SLOTS[0];\nfor (const s of SLOTS) if (istNow.slice(11, 16) >= s) slot = s;\nconst slotKey = 'pbs-' + day + '-' + slot.replace(':', '');\nreturn [{ json: {\n  run_key: slotKey,\n  run_date_ist: day,\n  run_slot_ist: slot,\n  engine_url: 'http://127.0.0.1:3810',\n  execution_id: String($execution.id),\n  started_at: new Date().toISOString(),\n  // Bounded waits (workflow wiring, not engine configuration):\n  health_wait_seconds: 15, health_max_checks: 8,   // the engine gets up to ~2 min to become healthy\n  poll_seconds: 15, max_polls: 120,                // one job gets up to 30 min\n  max_failed_jobs_per_run: 3,                      // after 3 failed jobs in one slot, stop and alert\n} }];"
+        "jsCode": "return [{ json: { retry: true } }];"
+      }
+    },
+    {
+      "id": "pbs-run-context",
+      "name": "Run context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Stable run key = India date + upload slot (UTC+05:30, no DST), e.g. pbs-2026-10-28-2100.\n// Every retry inside the same slot finds the same job and can never upload a second video\n// for that slot; the next slot gets a new key and a new battle.\nconst IST_OFFSET_MS = 330 * 60 * 1000;\nconst SLOTS = [\"00:00\",\"16:00\"];\nconst istNow = new Date(Date.now() + IST_OFFSET_MS).toISOString();\nconst day = istNow.slice(0, 10);\nlet slot = SLOTS[0];\nfor (const s of SLOTS) if (istNow.slice(11, 16) >= s) slot = s;\nconst slotKey = 'pbs-' + day + '-' + slot.replace(':', '');\nconst slotStartMs = Date.parse(day + 'T' + slot + ':00.000Z') - IST_OFFSET_MS;\nreturn [{ json: {\n  run_key: slotKey,\n  run_date_ist: day,\n  run_slot_ist: slot,\n  retry: !!($json && $json.retry === true),             // started by a retry pass, not the slot itself\n  minutes_since_slot: Math.floor((Date.now() - slotStartMs) / 60000),\n  engine_url: 'http://127.0.0.1:3810',\n  execution_id: String($execution.id),\n  started_at: new Date().toISOString(),\n  // Bounded waits (workflow wiring, not engine configuration):\n  health_wait_seconds: 15, health_max_checks: 8,   // the engine gets up to ~2 min to become healthy\n  poll_seconds: 15, max_polls: 120,                // one job gets up to 30 min\n  max_failed_jobs_per_run: 3,                      // after 3 failed jobs in one slot, stop and alert\n} }];"
       }
     },
     {
@@ -60,7 +113,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        440,
+        660,
         300
       ],
       "onError": "continueRegularOutput",
@@ -83,7 +136,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        660,
+        880,
         300
       ],
       "parameters": {
@@ -96,7 +149,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        880,
+        1100,
         300
       ],
       "parameters": {
@@ -130,7 +183,7 @@
       "type": "n8n-nodes-base.wait",
       "typeVersion": 1.1,
       "position": [
-        1100,
+        1320,
         300
       ],
       "webhookId": "0f6b2a1e-5c3d-4e7f-9a8b-7c6d5e4f3a21",
@@ -146,7 +199,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1320,
+        1540,
         300
       ],
       "onError": "continueRegularOutput",
@@ -177,7 +230,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1540,
+        1760,
         300
       ],
       "parameters": {
@@ -190,7 +243,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1760,
+        1980,
         300
       ],
       "onError": "continueRegularOutput",
@@ -208,16 +261,86 @@
       }
     },
     {
+      "id": "pbs-slot-runs",
+      "name": "Slot runs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "url": "={{ $('Run context').first().json.engine_url }}/runs?limit=50"
+      }
+    },
+    {
+      "id": "pbs-retry-gate",
+      "name": "Retry gate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2420,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const ctx = $('Run context').first().json;\nif (!ctx.retry) return [{ json: { go: true, why: 'scheduled slot or manual run' } }];\nconst r = $json;\nif (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Retry pass could not read /runs: ' + JSON.stringify(r.error || r.body).slice(0, 300));\nconst runs = (Array.isArray(r.body && r.body.runs) ? r.body.runs : []).filter((x) => x && x.run_key === ctx.run_key);   // newest first\nconst last = runs[0];\nif (!last) {\n  // A job but no run record = the slot's own run is still working (slow upload): leave it alone.\n  const fj = $('Find run jobs').first().json;\n  const jobs = Array.isArray(fj.body && fj.body.jobs) ? fj.body.jobs : [];\n  if (jobs.some((j) => j.status !== 'failed')) return [{ json: { go: false, why: 'the slot is still in progress (job ' + jobs[0].job_id + ', no run record yet)' } }];\n  if (ctx.minutes_since_slot >= 40) return [{ json: { go: true, why: 'no run record ' + ctx.minutes_since_slot + ' min after the slot (the slot never ran)' } }];\n  return [{ json: { go: false, why: 'no run record yet; the slot may still be starting' } }];\n}\nif (last.status === 'failed') {\n  if (last.uncertain_upload) return [{ json: { go: false, why: 'uncertain upload: needs a human (not retried)' } }];\n  return [{ json: { go: true, why: 'slot failed at ' + (last.stage || '?') + ': ' + String(last.error || '').slice(0, 120) } }];\n}\nif (['failed', 'error'].includes(last.instagram_status)) return [{ json: { go: true, why: 'Instagram ' + last.instagram_status + ': ' + String(last.instagram_error || '').slice(0, 120) } }];\nreturn [{ json: { go: false, why: 'slot already done (YouTube ' + last.upload_status + ', Instagram ' + (last.instagram_status || '-') + ')' } }];"
+      }
+    },
+    {
+      "id": "pbs-run-this-pass-",
+      "name": "Run this pass?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2640,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.go }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
       "id": "pbs-decide-job",
       "name": "Decide job",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1980,
+        2860,
         300
       ],
       "parameters": {
-        "jsCode": "// Resume, never duplicate: a run key that already has a live (queued/running/complete) job\n// reuses it. Only when every earlier job of this run failed is a new one generated (bounded).\nconst ctx = $('Run context').first().json;\nconst r = $json;\nif (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not list the jobs of this run: ' + JSON.stringify(r.error || r.body).slice(0, 300));\nconst jobs = Array.isArray(r.body && r.body.jobs) ? r.body.jobs : [];   // newest first\nconst live = jobs.find((j) => j.status !== 'failed');\nif (live) return [{ json: { action: 'reuse', job_id: live.job_id, seed: live.seed, status: live.status, reused: true } }];\nconst failed = jobs.filter((j) => j.status === 'failed').length;\nif (failed >= ctx.max_failed_jobs_per_run) throw new Error('[' + ctx.run_key + '] already has ' + failed + ' failed jobs; not generating another one automatically (see docs/SERVICE.md \"Recover a failed job\")');\nreturn [{ json: { action: 'generate', failed_jobs: failed, reused: false } }];"
+        "jsCode": "// Resume, never duplicate: a run key that already has a live (queued/running/complete) job\n// reuses it. Only when every earlier job of this run failed is a new one generated (bounded).\nconst ctx = $('Run context').first().json;\nconst r = $('Find run jobs').first().json;\nif (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not list the jobs of this run: ' + JSON.stringify(r.error || r.body).slice(0, 300));\nconst jobs = Array.isArray(r.body && r.body.jobs) ? r.body.jobs : [];   // newest first\nconst live = jobs.find((j) => j.status !== 'failed');\nif (live) return [{ json: { action: 'reuse', job_id: live.job_id, seed: live.seed, status: live.status, reused: true } }];\nconst failed = jobs.filter((j) => j.status === 'failed').length;\nif (failed >= ctx.max_failed_jobs_per_run) throw new Error('[' + ctx.run_key + '] already has ' + failed + ' failed jobs; not generating another one automatically (see docs/SERVICE.md \"Recover a failed job\")');\nreturn [{ json: { action: 'generate', failed_jobs: failed, reused: false } }];"
       }
     },
     {
@@ -226,7 +349,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        2200,
+        3080,
         300
       ],
       "parameters": {
@@ -260,7 +383,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        2420,
+        3300,
         300
       ],
       "onError": "continueRegularOutput",
@@ -295,7 +418,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        2640,
+        3520,
         300
       ],
       "parameters": {
@@ -308,7 +431,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        2860,
+        3740,
         300
       ],
       "onError": "continueRegularOutput",
@@ -343,7 +466,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        3080,
+        3960,
         300
       ],
       "parameters": {
@@ -356,7 +479,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        3300,
+        4180,
         300
       ],
       "onError": "continueRegularOutput",
@@ -391,7 +514,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        3520,
+        4400,
         300
       ],
       "parameters": {
@@ -404,7 +527,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        3740,
+        4620,
         300
       ],
       "parameters": {
@@ -417,7 +540,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        3960,
+        4840,
         300
       ],
       "onError": "continueRegularOutput",
@@ -440,7 +563,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        4180,
+        5060,
         300
       ],
       "parameters": {
@@ -453,7 +576,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        4400,
+        5280,
         300
       ],
       "parameters": {
@@ -487,7 +610,7 @@
       "type": "n8n-nodes-base.wait",
       "typeVersion": 1.1,
       "position": [
-        4620,
+        5500,
         300
       ],
       "webhookId": "3e2d1c0b-9a8f-4e7d-8c6b-5a4f3e2d1c0b",
@@ -503,7 +626,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        4840,
+        5720,
         300
       ],
       "onError": "continueRegularOutput",
@@ -526,7 +649,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        5060,
+        5940,
         300
       ],
       "parameters": {
@@ -539,7 +662,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        5280,
+        6160,
         300
       ],
       "onError": "continueRegularOutput",
@@ -562,7 +685,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        5500,
+        6380,
         300
       ],
       "parameters": {
@@ -575,7 +698,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        5720,
+        6600,
         300
       ],
       "parameters": {
@@ -609,7 +732,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        5940,
+        6820,
         300
       ],
       "parameters": {
@@ -643,7 +766,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        6160,
+        7040,
         300
       ],
       "onError": "continueRegularOutput",
@@ -678,7 +801,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        6380,
+        7260,
         300
       ],
       "parameters": {
@@ -691,7 +814,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        6600,
+        7480,
         300
       ],
       "onError": "stopWorkflow",
@@ -714,7 +837,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        6820,
+        7700,
         300
       ],
       "parameters": {
@@ -727,7 +850,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        7040,
+        7920,
         300
       ],
       "onError": "continueRegularOutput",
@@ -762,7 +885,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        7260,
+        8140,
         300
       ],
       "parameters": {
@@ -775,7 +898,7 @@
       "type": "n8n-nodes-base.youTube",
       "typeVersion": 1,
       "position": [
-        7480,
+        8360,
         300
       ],
       "credentials": {
@@ -807,7 +930,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        7700,
+        8580,
         300
       ],
       "parameters": {
@@ -820,7 +943,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        7920,
+        8800,
         300
       ],
       "onError": "continueRegularOutput",
@@ -855,7 +978,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        8140,
+        9020,
         300
       ],
       "parameters": {
@@ -868,7 +991,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        8360,
+        9240,
         300
       ],
       "onError": "continueRegularOutput",
@@ -891,7 +1014,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        8580,
+        9460,
         300
       ],
       "onError": "continueRegularOutput",
@@ -926,7 +1049,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        8800,
+        9680,
         300
       ],
       "parameters": {
@@ -939,7 +1062,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        9020,
+        9900,
         300
       ],
       "onError": "continueRegularOutput",
@@ -974,7 +1097,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        9240,
+        10120,
         300
       ],
       "parameters": {
@@ -988,7 +1111,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        9460,
+        10340,
         300
       ],
       "onError": "continueRegularOutput",
@@ -1023,7 +1146,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        9680,
+        10560,
         300
       ],
       "parameters": {
@@ -1037,7 +1160,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        9900,
+        10780,
         300
       ],
       "onError": "continueRegularOutput",
@@ -1072,7 +1195,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        10120,
+        11000,
         300
       ],
       "parameters": {
@@ -1085,7 +1208,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        10340,
+        11220,
         300
       ],
       "parameters": {
@@ -1119,7 +1242,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        10560,
+        11440,
         300
       ],
       "onError": "continueRegularOutput",
@@ -1154,7 +1277,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        10780,
+        11660,
         300
       ],
       "parameters": {
@@ -1167,7 +1290,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        11000,
+        11880,
         300
       ],
       "parameters": {
@@ -1180,7 +1303,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        11220,
+        12100,
         300
       ],
       "onError": "continueRegularOutput",
@@ -1203,7 +1326,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        11440,
+        12320,
         300
       ],
       "onError": "continueRegularOutput",
@@ -1215,7 +1338,7 @@
               "neverError": true
             }
           },
-          "timeout": 600000
+          "timeout": 2400000
         },
         "method": "POST",
         "url": "={{ $('Run context').first().json.engine_url }}/jobs/{{ $('Job ref').first().json.job_id }}/instagram/publish",
@@ -1238,7 +1361,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        11660,
+        12540,
         300
       ],
       "parameters": {
@@ -1252,11 +1375,11 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        11880,
+        12760,
         300
       ],
       "parameters": {
-        "jsCode": "const ctx = $('Run context').first().json;\nconst job = $('QA gate').first().json;\nconst ref = $('Job ref').first().json;\nconst r = $('Final upload record').first().json;\nif (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not read the final upload record of ' + job.job_id);\nconst u = r.body || {};\nlet ig = { status: 'not_attempted', error: 'Instagram step did not run' };\ntry { ig = $('Instagram outcome').first().json.instagram; } catch (e) { /* keep default */ }\nlet planner = {};\ntry { planner = $('Check plan').first().json; } catch (e) { planner = {}; }   // not executed when the job was reused\nlet note;\nif (u.status === 'uploaded') note = (u.uploaded_at && u.uploaded_at >= ctx.started_at) ? 'uploaded' : 'already uploaded earlier (not uploaded again)';\nelse if (u.status === 'skipped') note = 'skipped (YOUTUBE_UPLOAD_ENABLED is false)';\nelse throw new Error('[' + ctx.run_key + '] Unexpected final upload state \"' + u.status + '\" for ' + job.job_id);\nconst record = {\n  run_key: ctx.run_key, status: 'success', stage: 'done', job_id: job.job_id, job_reused: ref.reused,\n  scenario_id: job.scenario_id, seed: job.seed, winner: job.winner,\n  upload_status: u.status, youtube_video_id: u.video_id || null, visibility: u.visibility || null, thumbnail: u.thumbnail || null,\n  instagram_status: ig.status, instagram_media_id: ig.media_id || null, instagram_error: ig.error || null,\n  execution_id: ctx.execution_id, workflow: $workflow.name, recorded_via: 'n8n',\n  groq_model: planner.groq_model || null, groq_attempts: planner.groq_attempts == null ? null : planner.groq_attempts, groq_plan: planner.groq_plan || null,\n};\nconst IG = {\n  uploaded: () => 'Instagram: posted' + (ig.permalink ? ' · ' + ig.permalink : ''),\n  already_uploaded: () => 'Instagram: already posted earlier' + (ig.permalink ? ' · ' + ig.permalink : ''),\n  not_attempted: () => 'Instagram: not posted (' + (ig.error || 'off') + ')',\n  failed: () => '⚠️ Instagram FAILED: ' + ig.error + ' (YouTube unaffected; a rerun of this slot tries again, max 3)',\n  uncertain: () => '⚠️ INSTAGRAM UNCERTAIN: ' + ig.error,\n};\nconst lines = [\n  '✅ Physics Battle Short — ' + ctx.run_date_ist + (ctx.run_slot_ist ? ' ' + ctx.run_slot_ist + ' IST' : ''),\n  job.job_id + ' (' + (ref.reused ? 'existing job reused' : 'new battle') + ') · seed ' + job.seed,\n  'Result: ' + (job.winner ? job.winner + ' wins' : 'draw') + ' (' + job.decision + ', ' + job.duration + ' s) · QA passed',\n  'Upload: ' + note + (u.video_id ? ' · ' + u.visibility + ' · ' + u.url : ''),\n];\nif (u.video_id) lines.push('Thumbnail: ' + (u.thumbnail || 'not set') + (u.thumbnail === 'failed' && u.thumbnail_error ? ' (' + String(u.thumbnail_error).slice(0, 120) + ')' : ''));\nlines.push((IG[ig.status] || (() => '⚠️ Instagram step: ' + ig.status + (ig.error ? ' - ' + ig.error : '')))());\nlines.push('n8n execution ' + ctx.execution_id);\nreturn [{ json: { record, message: lines.join('\\n') } }];"
+        "jsCode": "const ctx = $('Run context').first().json;\nconst job = $('QA gate').first().json;\nconst ref = $('Job ref').first().json;\nconst r = $('Final upload record').first().json;\nif (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not read the final upload record of ' + job.job_id);\nconst u = r.body || {};\nlet ig = { status: 'not_attempted', error: 'Instagram step did not run' };\ntry { ig = $('Instagram outcome').first().json.instagram; } catch (e) { /* keep default */ }\nlet planner = {};\ntry { planner = $('Check plan').first().json; } catch (e) { planner = {}; }   // not executed when the job was reused\nlet note;\nif (u.status === 'uploaded') note = (u.uploaded_at && u.uploaded_at >= ctx.started_at) ? 'uploaded' : 'already uploaded earlier (not uploaded again)';\nelse if (u.status === 'skipped') note = 'skipped (YOUTUBE_UPLOAD_ENABLED is false)';\nelse throw new Error('[' + ctx.run_key + '] Unexpected final upload state \"' + u.status + '\" for ' + job.job_id);\nconst record = {\n  run_key: ctx.run_key, status: 'success', stage: 'done', job_id: job.job_id, job_reused: ref.reused,\n  scenario_id: job.scenario_id, seed: job.seed, winner: job.winner,\n  upload_status: u.status, youtube_video_id: u.video_id || null, visibility: u.visibility || null, thumbnail: u.thumbnail || null,\n  instagram_status: ig.status, instagram_media_id: ig.media_id || null, instagram_error: ig.error || null,\n  execution_id: ctx.execution_id, workflow: $workflow.name, recorded_via: 'n8n',\n  groq_model: planner.groq_model || null, groq_attempts: planner.groq_attempts == null ? null : planner.groq_attempts, groq_plan: planner.groq_plan || null,\n};\nconst IG = {\n  uploaded: () => 'Instagram: posted' + (ig.permalink ? ' · ' + ig.permalink : ''),\n  already_uploaded: () => 'Instagram: already posted earlier' + (ig.permalink ? ' · ' + ig.permalink : ''),\n  not_attempted: () => 'Instagram: not posted (' + (ig.error || 'off') + ')',\n  failed: () => '⚠️ Instagram FAILED: ' + ig.error + ' (YouTube unaffected; a rerun of this slot tries again, max 3)',\n  uncertain: () => '⚠️ INSTAGRAM UNCERTAIN: ' + ig.error,\n};\nconst lines = [\n  (ctx.retry ? '🔁 Retry pass — ' : '✅ Physics Battle Short — ') + ctx.run_date_ist + (ctx.run_slot_ist ? ' ' + ctx.run_slot_ist + ' IST' : ''),\n  job.job_id + ' (' + (ref.reused ? 'existing job reused' : 'new battle') + ') · seed ' + job.seed,\n  'Result: ' + (job.winner ? job.winner + ' wins' : 'draw') + ' (' + job.decision + ', ' + job.duration + ' s) · QA passed',\n  'Upload: ' + note + (u.video_id ? ' · ' + u.visibility + ' · ' + u.url : ''),\n];\nif (u.video_id) lines.push('Thumbnail: ' + (u.thumbnail || 'not set') + (u.thumbnail === 'failed' && u.thumbnail_error ? ' (' + String(u.thumbnail_error).slice(0, 120) + ')' : ''));\nlines.push((IG[ig.status] || (() => '⚠️ Instagram step: ' + ig.status + (ig.error ? ' - ' + ig.error : '')))());\nlines.push('n8n execution ' + ctx.execution_id);\nreturn [{ json: { record, message: lines.join('\\n') } }];"
       }
     },
     {
@@ -1265,7 +1388,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        12100,
+        12980,
         300
       ],
       "onError": "continueRegularOutput",
@@ -1300,7 +1423,7 @@
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        12320,
+        13200,
         300
       ],
       "parameters": {
@@ -1313,7 +1436,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        12540,
+        13420,
         300
       ],
       "parameters": {
@@ -1347,7 +1470,7 @@
       "type": "n8n-nodes-base.telegram",
       "typeVersion": 1.2,
       "position": [
-        12760,
+        13640,
         300
       ],
       "credentials": {
@@ -1384,6 +1507,28 @@
       ]
     },
     "Daily 00:00 + 16:00 IST": {
+      "main": [
+        [
+          {
+            "node": "Run context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retry passes": {
+      "main": [
+        [
+          {
+            "node": "Retry pass",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retry pass": {
       "main": [
         [
           {
@@ -1479,6 +1624,39 @@
       ]
     },
     "Find run jobs": {
+      "main": [
+        [
+          {
+            "node": "Slot runs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slot runs": {
+      "main": [
+        [
+          {
+            "node": "Retry gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retry gate": {
+      "main": [
+        [
+          {
+            "node": "Run this pass?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run this pass?": {
       "main": [
         [
           {

@@ -1,0 +1,2068 @@
+{
+  "id": "pbsProdDaily0001",
+  "name": "PBS production — Shorts 00:00 + 16:00 IST",
+  "nodes": [
+    {
+      "id": "pbs-prod-manual",
+      "name": "Manual trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "pbs-prod-schedule",
+      "name": "Daily 00:00 + 16:00 IST",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        400
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 0,
+              "triggerAtMinute": 0
+            },
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 16,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "pbs-run-context",
+      "name": "Run context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Stable run key = India date + upload slot (UTC+05:30, no DST), e.g. pbs-2026-10-28-2100.\n// Every retry inside the same slot finds the same job and can never upload a second video\n// for that slot; the next slot gets a new key and a new battle.\nconst IST_OFFSET_MS = 330 * 60 * 1000;\nconst SLOTS = [\"00:00\",\"16:00\"];\nconst istNow = new Date(Date.now() + IST_OFFSET_MS).toISOString();\nconst day = istNow.slice(0, 10);\nlet slot = SLOTS[0];\nfor (const s of SLOTS) if (istNow.slice(11, 16) >= s) slot = s;\nconst slotKey = 'pbs-' + day + '-' + slot.replace(':', '');\nreturn [{ json: {\n  run_key: slotKey,\n  run_date_ist: day,\n  run_slot_ist: slot,\n  engine_url: 'http://127.0.0.1:3810',\n  execution_id: String($execution.id),\n  started_at: new Date().toISOString(),\n  // Bounded waits (workflow wiring, not engine configuration):\n  health_wait_seconds: 15, health_max_checks: 8,   // the engine gets up to ~2 min to become healthy\n  poll_seconds: 15, max_polls: 120,                // one job gets up to 30 min\n  max_failed_jobs_per_run: 3,                      // after 3 failed jobs in one slot, stop and alert\n} }];"
+      }
+    },
+    {
+      "id": "pbs-engine-health",
+      "name": "Engine health",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 30000
+        },
+        "url": "={{ $('Run context').first().json.engine_url }}/health"
+      }
+    },
+    {
+      "id": "pbs-health-check",
+      "name": "Health check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const ctx = $('Run context').first().json;\nconst r = $json;\nconst checks = $runIndex + 1;\nconst ok = !r.error && r.statusCode === 200 && r.body && r.body.status === 'ok';\nif (ok) return [{ json: { healthy: true, checks, engine_version: r.body.version } }];\nconst why = r.error ? (r.error.message || JSON.stringify(r.error)) : ('HTTP ' + r.statusCode + ' ' + JSON.stringify(r.body).slice(0, 300));\nif (checks >= ctx.health_max_checks) throw new Error('[' + ctx.run_key + '] Engine not healthy after ' + checks + ' checks (~' + (checks * ctx.health_wait_seconds) + ' s) at ' + ctx.engine_url + ': ' + why);\nreturn [{ json: { healthy: false, checks, why } }];"
+      }
+    },
+    {
+      "id": "pbs-engine-healthy-",
+      "name": "Engine healthy?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.healthy }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "pbs-wait-for-engine",
+      "name": "Wait for engine",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        300
+      ],
+      "webhookId": "0f6b2a1e-5c3d-4e7f-9a8b-7c6d5e4f3a21",
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": "={{ $('Run context').first().json.health_wait_seconds }}",
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "pbs-get-automation-config",
+      "name": "Get automation config",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1320,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "url": "={{ $('Run context').first().json.engine_url }}/automation/config",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "pbsEngineApiKey01",
+          "name": "Physics Engine API"
+        }
+      }
+    },
+    {
+      "id": "pbs-check-config",
+      "name": "Check config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const ctx = $('Run context').first().json;\nconst r = $json;\nif (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not read /automation/config (' + (r.statusCode || 'no response') + '): ' + JSON.stringify(r.error || r.body).slice(0, 300));\nconst c = r.body || {};\nif (typeof c.youtube_upload_enabled !== 'boolean') throw new Error('[' + ctx.run_key + '] /automation/config has no boolean youtube_upload_enabled');\nif (!['private', 'unlisted', 'public'].includes(c.youtube_visibility)) throw new Error('[' + ctx.run_key + '] /automation/config has an invalid youtube_visibility: ' + c.youtube_visibility);\nreturn [{ json: {\n  youtube_upload_enabled: c.youtube_upload_enabled,\n  youtube_visibility: c.youtube_visibility,\n  telegram_chat_id: c.telegram_configured && c.telegram_chat_id ? String(c.telegram_chat_id) : '',\n  engine_version: c.engine_version || null,\n} }];"
+      }
+    },
+    {
+      "id": "pbs-find-run-jobs",
+      "name": "Find run jobs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "url": "={{ $('Run context').first().json.engine_url }}/jobs?source={{ $('Run context').first().json.run_key }}&limit=50"
+      }
+    },
+    {
+      "id": "pbs-decide-job",
+      "name": "Decide job",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Resume, never duplicate: a run key that already has a live (queued/running/complete) job\n// reuses it. Only when every earlier job of this run failed is a new one generated (bounded).\nconst ctx = $('Run context').first().json;\nconst r = $json;\nif (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not list the jobs of this run: ' + JSON.stringify(r.error || r.body).slice(0, 300));\nconst jobs = Array.isArray(r.body && r.body.jobs) ? r.body.jobs : [];   // newest first\nconst live = jobs.find((j) => j.status !== 'failed');\nif (live) return [{ json: { action: 'reuse', job_id: live.job_id, seed: live.seed, status: live.status, reused: true } }];\nconst failed = jobs.filter((j) => j.status === 'failed').length;\nif (failed >= ctx.max_failed_jobs_per_run) throw new Error('[' + ctx.run_key + '] already has ' + failed + ' failed jobs; not generating another one automatically (see docs/SERVICE.md \"Recover a failed job\")');\nreturn [{ json: { action: 'generate', failed_jobs: failed, reused: false } }];"
+      }
+    },
+    {
+      "id": "pbs-need-new-job-",
+      "name": "Need new job?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2200,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.action === 'generate' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "pbs-plan-battle",
+      "name": "Plan battle",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2420,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 300000
+        },
+        "method": "POST",
+        "url": "={{ $('Run context').first().json.engine_url }}/planner/plan",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ run_key: $('Run context').first().json.run_key }) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "pbsEngineApiKey01",
+          "name": "Physics Engine API"
+        }
+      }
+    },
+    {
+      "id": "pbs-check-plan",
+      "name": "Check plan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const ctx = $('Run context').first().json;\nconst r = $json;\nif (r.error) throw new Error('[' + ctx.run_key + '] Engine unreachable while planning: ' + (r.error.message || JSON.stringify(r.error)));\nif (r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Planner failed (HTTP ' + r.statusCode + '): ' + String(r.body && r.body.error ? r.body.error : JSON.stringify(r.body)).slice(0, 500));\nconst b = r.body || {};\nif (!b.plan || !Number.isInteger(b.seed) || b.plan.seed !== b.seed) throw new Error('[' + ctx.run_key + '] Planner returned no plan, or a seed that does not match the run key');\nreturn [{ json: {\n  request: { scenario: b.plan, source: ctx.run_key },\n  seed: b.seed, seed_basis: b.seed_basis || null,\n  groq_model: b.model || null, groq_attempts: Array.isArray(b.attempts) ? b.attempts.length : null, groq_plan: b.groq_raw || null,\n} }];"
+      }
+    },
+    {
+      "id": "pbs-validate-plan",
+      "name": "Validate plan",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2860,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "method": "POST",
+        "url": "={{ $('Run context').first().json.engine_url }}/validate",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.request) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "pbsEngineApiKey01",
+          "name": "Physics Engine API"
+        }
+      }
+    },
+    {
+      "id": "pbs-check-validation",
+      "name": "Check validation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3080,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const ctx = $('Run context').first().json;\nconst r = $json;\nif (r.error) throw new Error('[' + ctx.run_key + '] Engine unreachable during validation: ' + (r.error.message || ''));\nif (r.statusCode === 422) throw new Error('[' + ctx.run_key + '] Plan rejected by the engine validator: ' + ((r.body && r.body.details) || []).map((d) => d.path + ': ' + d.message).join('; '));\nif (r.statusCode !== 200 || !r.body || r.body.valid !== true) throw new Error('[' + ctx.run_key + '] Validation call failed (HTTP ' + r.statusCode + '): ' + JSON.stringify(r.body).slice(0, 300));\nreturn [{ json: { request: $('Check plan').first().json.request } }];"
+      }
+    },
+    {
+      "id": "pbs-create-job",
+      "name": "Create job",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3300,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "method": "POST",
+        "url": "={{ $('Run context').first().json.engine_url }}/generate",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.request) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "pbsEngineApiKey01",
+          "name": "Physics Engine API"
+        }
+      }
+    },
+    {
+      "id": "pbs-check-job-created",
+      "name": "Check job created",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3520,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const ctx = $('Run context').first().json;\nconst r = $json;\nif (r.error) throw new Error('[' + ctx.run_key + '] Engine unreachable when creating the job: ' + (r.error.message || ''));\nif (r.statusCode === 409) throw new Error('[' + ctx.run_key + '] Duplicate battle (' + (r.body && r.body.existing_job_id) + '); not generated again');\nif (r.statusCode !== 202 || !r.body || !r.body.job_id) throw new Error('[' + ctx.run_key + '] Job was not created (HTTP ' + r.statusCode + '): ' + JSON.stringify(r.body).slice(0, 300));\nreturn [{ json: { job_id: r.body.job_id, seed: r.body.seed, reused: false } }];"
+      }
+    },
+    {
+      "id": "pbs-job-ref",
+      "name": "Job ref",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3740,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const j = $json;\nif (!j.job_id) throw new Error('No job id to follow');\nreturn [{ json: { job_id: j.job_id, seed: j.seed == null ? null : j.seed, reused: j.reused === true } }];"
+      }
+    },
+    {
+      "id": "pbs-job-status",
+      "name": "Job status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3960,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "url": "={{ $('Run context').first().json.engine_url }}/jobs/{{ $('Job ref').first().json.job_id }}"
+      }
+    },
+    {
+      "id": "pbs-job-state",
+      "name": "Job state",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4180,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const ctx = $('Run context').first().json;\nconst jobId = $('Job ref').first().json.job_id;\nconst r = $json;\nconst polls = $runIndex + 1;\nif (r.error || r.statusCode !== 200) {\n  // Transient: keep polling, but give up if the engine stays away.\n  if (polls >= ctx.max_polls) throw new Error('[' + ctx.run_key + '] Engine unreachable while polling ' + jobId + ' (' + polls + ' polls): ' + JSON.stringify(r.error || r.body).slice(0, 300));\n  return [{ json: { done: false, status: 'unreachable', polls } }];\n}\nconst j = r.body;\nconst done = j.status === 'complete' || j.status === 'failed';\nif (!done && polls >= ctx.max_polls) throw new Error('[' + ctx.run_key + '] Timed out after ' + polls + ' polls (~' + Math.round(polls * ctx.poll_seconds / 60) + ' min) waiting for ' + jobId + ' (last status ' + j.status + ')');\nreturn [{ json: { done, status: j.status, progress: j.progress, polls } }];"
+      }
+    },
+    {
+      "id": "pbs-job-finished-",
+      "name": "Job finished?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4400,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.done }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "pbs-wait-for-job",
+      "name": "Wait for job",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        4620,
+        300
+      ],
+      "webhookId": "3e2d1c0b-9a8f-4e7d-8c6b-5a4f3e2d1c0b",
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": "={{ $('Run context').first().json.poll_seconds }}",
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "pbs-get-result",
+      "name": "Get result",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4840,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "url": "={{ $('Run context').first().json.engine_url }}/result/{{ $('Job ref').first().json.job_id }}"
+      }
+    },
+    {
+      "id": "pbs-qa-gate",
+      "name": "QA gate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5060,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Only a complete job whose QA passed and whose deliverables all exist may continue.\nconst ctx = $('Run context').first().json;\nconst jobId = $('Job ref').first().json.job_id;\nconst r = $json;\nif (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not fetch the result of ' + jobId + ': ' + JSON.stringify(r.error || r.body).slice(0, 300));\nconst b = r.body || {};\nif (b.status !== 'complete') throw new Error('[' + ctx.run_key + '] Job ' + jobId + ' did not complete (' + b.status + '): ' + b.error + (b.qa && b.qa.failed ? ' | QA: ' + b.qa.failed.join('; ') : ''));\nif (!b.qa || b.qa.passed !== true) throw new Error('[' + ctx.run_key + '] QA did not pass for ' + jobId + ': ' + JSON.stringify(b.qa && b.qa.failed));\nconst REQUIRED = ['video.mp4', 'thumbnail.png', 'metadata.json', 'result.json', 'qa.json', 'battle.json', 'events.json'];\nconst missing = REQUIRED.filter((f) => !(b.files && b.files[f] === true));\nif (missing.length) throw new Error('[' + ctx.run_key + '] Missing deliverables for ' + jobId + ': ' + missing.join(', '));\nif (!b.result || !b.metadata || !b.metadata.title) throw new Error('[' + ctx.run_key + '] Result/metadata missing for ' + jobId);\nreturn [{ json: {\n  job_id: b.job_id, job_dir: b.job_dir, seed: b.result.seed, scenario_id: b.result.scenario_id, arena: b.result.arena,\n  winner: b.result.winner || null, decision: b.result.decision || null, duration: b.result.duration,\n  title: b.metadata.title, description: b.metadata.description || '', tags: Array.isArray(b.metadata.tags) ? b.metadata.tags : [],\n  category_id: /^\\d{1,3}$/.test(String(b.metadata.category_id)) ? String(b.metadata.category_id) : '24',\n  default_language: /^[a-z]{2}$/.test(String(b.metadata.default_language)) ? b.metadata.default_language : 'en',\n  localizations: (b.metadata.localizations && typeof b.metadata.localizations === 'object') ? b.metadata.localizations : {},\n  qa_checks: b.qa.checks.length,\n} }];"
+      }
+    },
+    {
+      "id": "pbs-get-upload-record",
+      "name": "Get upload record",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5280,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "url": "={{ $('Run context').first().json.engine_url }}/jobs/{{ $('Job ref').first().json.job_id }}/upload"
+      }
+    },
+    {
+      "id": "pbs-upload-decision",
+      "name": "Upload decision",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5500,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// The engine's upload record (not n8n memory) decides. An \"uploading\" record means an earlier\n// attempt never reported back: the video may already exist, so stop and ask for reconciliation.\nconst ctx = $('Run context').first().json;\nconst cfg = $('Check config').first().json;\nconst job = $('QA gate').first().json;\nconst r = $json;\nif (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not read the upload record of ' + job.job_id + ': ' + JSON.stringify(r.error || r.body).slice(0, 300));\nconst u = r.body || {};\nif (u.status === 'uploaded') {\n  if (!u.video_id) throw new Error('[' + ctx.run_key + '] Upload record of ' + job.job_id + ' says uploaded but has no video id; reconcile manually');\n  return [{ json: { action: 'already_uploaded', video_id: u.video_id } }];\n}\nif (u.status === 'uploading') throw new Error('[' + ctx.run_key + '] UPLOAD OUTCOME UNCERTAIN for ' + job.job_id + ': an attempt started at ' + u.attempt_started_at + ' never reported back and may already be on YouTube. Not retrying automatically; check YouTube Studio and reconcile (docs/SERVICE.md \"Recover an uncertain upload\").');\nif (!['none', 'skipped', 'failed'].includes(u.status)) throw new Error('[' + ctx.run_key + '] Upload record of ' + job.job_id + ' is in state \"' + u.status + '\"' + (u.error ? ' (' + u.error + ')' : '') + '; reconcile manually');\nif (cfg.youtube_upload_enabled !== true) return [{ json: { action: 'skip' } }];\nif ((u.attempts || 0) >= 3) throw new Error('[' + ctx.run_key + '] Upload attempts exhausted for ' + job.job_id + ' (' + u.attempts + '/3); last error: ' + u.error);\nreturn [{ json: { action: 'upload', visibility: cfg.youtube_visibility } }];"
+      }
+    },
+    {
+      "id": "pbs-already-uploaded-",
+      "name": "Already uploaded?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5720,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.action === 'already_uploaded' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "pbs-upload-enabled-",
+      "name": "Upload enabled?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        5940,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.action === 'upload' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "pbs-mark-skipped",
+      "name": "Mark skipped",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        6160,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "method": "POST",
+        "url": "={{ $('Run context').first().json.engine_url }}/jobs/{{ $('Job ref').first().json.job_id }}/upload",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ status: 'skipped', error: 'YOUTUBE_UPLOAD_ENABLED is false', run_key: $('Run context').first().json.run_key }) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "pbsEngineApiKey01",
+          "name": "Physics Engine API"
+        }
+      }
+    },
+    {
+      "id": "pbs-check-skipped",
+      "name": "Check skipped",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6380,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const ctx = $('Run context').first().json;\nconst r = $json;\nif (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not record the skipped upload: ' + JSON.stringify(r.error || r.body).slice(0, 300));\nreturn [{ json: { upload_status: 'skipped' } }];"
+      }
+    },
+    {
+      "id": "pbs-download-video",
+      "name": "Download video",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        6600,
+        300
+      ],
+      "onError": "stopWorkflow",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "data"
+            }
+          },
+          "timeout": 180000
+        },
+        "url": "={{ $('Run context').first().json.engine_url }}/jobs/{{ $('Job ref').first().json.job_id }}/video"
+      }
+    },
+    {
+      "id": "pbs-check-download",
+      "name": "Check download",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6820,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const ctx = $('Run context').first().json;\nconst item = $input.first();\nif (!item.binary || !item.binary.data || !item.binary.data.mimeType || !/^video\\//.test(item.binary.data.mimeType)) throw new Error('[' + ctx.run_key + '] The engine did not return the video file for upload');\nreturn [item];"
+      }
+    },
+    {
+      "id": "pbs-mark-uploading",
+      "name": "Mark uploading",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        7040,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "method": "POST",
+        "url": "={{ $('Run context').first().json.engine_url }}/jobs/{{ $('Job ref').first().json.job_id }}/upload",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ status: 'uploading', visibility: $('Check config').first().json.youtube_visibility, run_key: $('Run context').first().json.run_key }) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "pbsEngineApiKey01",
+          "name": "Physics Engine API"
+        }
+      }
+    },
+    {
+      "id": "pbs-check-uploading",
+      "name": "Check uploading",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        7260,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// The engine has now recorded \"uploading\" BEFORE YouTube is called. If n8n dies during the\n// upload, this record stays and blocks any automatic retry (uncertain outcome).\nconst ctx = $('Run context').first().json;\nconst job = $('QA gate').first().json;\nconst r = $json;\nif (r.error || r.statusCode !== 200) {\n  const b = r.body || {};\n  const prefix = b.interrupted ? 'UPLOAD OUTCOME UNCERTAIN for ' + job.job_id + ': ' : 'Could not start the upload of ' + job.job_id + ': ';\n  throw new Error('[' + ctx.run_key + '] ' + prefix + String(b.error || JSON.stringify(r.error || b)).slice(0, 400));\n}\nreturn [{ binary: $('Check download').first().binary, json: { upload: r.body } }];"
+      }
+    },
+    {
+      "id": "pbs-youtube-upload",
+      "name": "YouTube upload",
+      "type": "n8n-nodes-base.youTube",
+      "typeVersion": 1,
+      "position": [
+        7480,
+        300
+      ],
+      "credentials": {
+        "youTubeOAuth2Api": {
+          "id": "pbsYouTubeOAuth001",
+          "name": "YouTube account"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "parameters": {
+        "resource": "video",
+        "operation": "upload",
+        "title": "={{ $('QA gate').first().json.title }}",
+        "regionCode": "US",
+        "categoryId": "={{ $('QA gate').first().json.category_id }}",
+        "binaryProperty": "data",
+        "options": {
+          "description": "={{ $('QA gate').first().json.description }}",
+          "tags": "={{ $('QA gate').first().json.tags.join(',') }}",
+          "privacyStatus": "={{ $('Check config').first().json.youtube_visibility }}",
+          "selfDeclaredMadeForKids": false,
+          "notifySubscribers": false
+        }
+      }
+    },
+    {
+      "id": "pbs-check-upload-response",
+      "name": "Check upload response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        7700,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// The YouTube node returns { uploadId: <video id>, ... } only after the last chunk was accepted.\nconst ctx = $('Run context').first().json;\nconst job = $('QA gate').first().json;\nconst vid = $json.uploadId;\nif (typeof vid !== 'string' || !/^[A-Za-z0-9_-]{6,20}$/.test(vid)) throw new Error('[' + ctx.run_key + '] UPLOAD OUTCOME UNCERTAIN for ' + job.job_id + ': YouTube returned no video id (' + JSON.stringify($json).slice(0, 200) + '). The record stays \"uploading\"; check YouTube Studio and reconcile.');\nreturn [{ json: { video_id: vid } }];"
+      }
+    },
+    {
+      "id": "pbs-record-uploaded",
+      "name": "Record uploaded",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        7920,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "method": "POST",
+        "url": "={{ $('Run context').first().json.engine_url }}/jobs/{{ $('Job ref').first().json.job_id }}/upload",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ status: 'uploaded', video_id: $json.video_id, visibility: $('Check config').first().json.youtube_visibility, run_key: $('Run context').first().json.run_key }) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "pbsEngineApiKey01",
+          "name": "Physics Engine API"
+        }
+      }
+    },
+    {
+      "id": "pbs-check-recorded-upload",
+      "name": "Check recorded upload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        8140,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const ctx = $('Run context').first().json;\nconst job = $('QA gate').first().json;\nconst vid = $('Check upload response').first().json.video_id;\nconst r = $json;\nif (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] UPLOAD RECORD MISSING: video ' + vid + ' IS on YouTube but the engine did not store it (' + JSON.stringify(r.error || r.body).slice(0, 200) + '). Record it: POST /jobs/' + job.job_id + '/upload {\"status\":\"uploaded\",\"video_id\":\"' + vid + '\",\"reconciled\":true}');\nreturn [{ json: { video_id: vid } }];"
+      }
+    },
+    {
+      "id": "pbs-download-thumbnail",
+      "name": "Download thumbnail",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        8360,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file",
+              "outputPropertyName": "thumb"
+            }
+          },
+          "timeout": 60000
+        },
+        "url": "={{ $('Run context').first().json.engine_url }}/jobs/{{ $('Job ref').first().json.job_id }}/thumbnail"
+      }
+    },
+    {
+      "id": "pbs-set-thumbnail",
+      "name": "Set thumbnail",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        8580,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "method": "POST",
+        "url": "=https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId={{ $('Check recorded upload').first().json.video_id }}&uploadType=media",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "youTubeOAuth2Api",
+        "sendBody": true,
+        "contentType": "binaryData",
+        "inputDataFieldName": "thumb"
+      },
+      "credentials": {
+        "youTubeOAuth2Api": {
+          "id": "pbsYouTubeOAuth001",
+          "name": "YouTube account"
+        }
+      }
+    },
+    {
+      "id": "pbs-thumbnail-outcome",
+      "name": "Thumbnail outcome",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        8800,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Best effort: a thumbnail failure is recorded but never fails the run.\nconst r = $json || {};\nconst ok = !r.error && r.statusCode === 200;\nlet err = null;\nif (!ok) err = String(r.error ? (r.error.message || r.error) : ('HTTP ' + r.statusCode + ': ' + JSON.stringify(r.body && r.body.error ? r.body.error.message || r.body.error : r.body))).slice(0, 300);\nreturn [{ json: { thumbnail: ok ? 'uploaded' : 'failed', thumbnail_error: err } }];"
+      }
+    },
+    {
+      "id": "pbs-record-thumbnail",
+      "name": "Record thumbnail",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        9020,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "method": "POST",
+        "url": "={{ $('Run context').first().json.engine_url }}/jobs/{{ $('Job ref').first().json.job_id }}/upload",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ thumbnail: $json.thumbnail, thumbnail_error: $json.thumbnail_error }) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "pbsEngineApiKey01",
+          "name": "Physics Engine API"
+        }
+      }
+    },
+    {
+      "id": "pbs-localization-body",
+      "name": "Localization body",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        9240,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const job = $('QA gate').first().json;\nconst id = $('Check recorded upload').first().json.video_id;\nconst loc = job.localizations || {};\nreturn [{ json: { skip: Object.keys(loc).length === 0, languages: Object.keys(loc), body: {\n  id,\n  snippet: { title: job.title, description: job.description, tags: job.tags, categoryId: job.category_id, defaultLanguage: job.default_language || 'en', defaultAudioLanguage: job.default_language || 'en' },\n  localizations: loc,\n} } }];"
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "pbs-set-localizations",
+      "name": "Set localizations",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        9460,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "method": "PUT",
+        "url": "={{ $json.skip ? 'https://www.googleapis.com/youtube/v3/videos?part=id' : 'https://www.googleapis.com/youtube/v3/videos?part=snippet,localizations' }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "youTubeOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}"
+      },
+      "credentials": {
+        "youTubeOAuth2Api": {
+          "id": "pbsYouTubeOAuth001",
+          "name": "YouTube account"
+        }
+      }
+    },
+    {
+      "id": "pbs-localization-outcome",
+      "name": "Localization outcome",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        9680,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const prep = $('Localization body').first().json;\nif (prep.skip) return [{ json: { localizations: 'skipped', languages: [], localizations_error: null } }];\nconst r = $json || {};\nconst ok = !r.error && r.statusCode === 200;\nlet err = null;\nif (!ok) err = String(r.error ? (r.error.message || r.error) : ('HTTP ' + r.statusCode + ': ' + JSON.stringify(r.body && r.body.error ? r.body.error.message || r.body.error : r.body))).slice(0, 300);\nreturn [{ json: { localizations: ok ? 'set' : 'failed', languages: prep.languages, localizations_error: err } }];"
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "pbs-record-localizations",
+      "name": "Record localizations",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        9900,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "method": "POST",
+        "url": "={{ $('Run context').first().json.engine_url }}/jobs/{{ $('Job ref').first().json.job_id }}/upload",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ localizations: $json.localizations, languages: $json.languages, localizations_error: $json.localizations_error }) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "pbsEngineApiKey01",
+          "name": "Physics Engine API"
+        }
+      }
+    },
+    {
+      "id": "pbs-classify-upload-error",
+      "name": "Classify upload error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        10120,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// 4xx-type refusals (auth, quota, bad request, missing file) happen before YouTube creates a\n// video, so the attempt is a definite failure. Anything else (timeout, network, 5xx, crash\n// mid-transfer) might have produced a video: treat it as uncertain and never retry it blindly.\nconst j = $json || {};\nconst e = j.error;\nconst msg = String(e && typeof e === 'object' ? (e.message || e.description || JSON.stringify(e)) : (e || JSON.stringify(j))).slice(0, 400);\nconst definite = /Authorization failed|Forbidden|Bad request|could not be found|too many requests|quota|invalid_grant|invalid_client|unauthori[sz]ed|credentials?\\b|needs to be reconnected|status code 4\\d\\d|\\b4(00|01|03|04|13|29)\\b|binary/i.test(msg)\n  && !/status code 5\\d\\d|\\b5\\d\\d\\b|ECONNRESET|ETIMEDOUT|ESOCKETTIMEDOUT|timeout|socket hang up/i.test(msg);\nreturn [{ json: { definite, message: msg } }];"
+      }
+    },
+    {
+      "id": "pbs-definite-failure-",
+      "name": "Definite failure?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        10340,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.definite }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "pbs-record-upload-failed",
+      "name": "Record upload failed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        10560,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "method": "POST",
+        "url": "={{ $('Run context').first().json.engine_url }}/jobs/{{ $('Job ref').first().json.job_id }}/upload",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ status: 'failed', error: $json.message, run_key: $('Run context').first().json.run_key }) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "pbsEngineApiKey01",
+          "name": "Physics Engine API"
+        }
+      }
+    },
+    {
+      "id": "pbs-stop-upload-refused",
+      "name": "Stop: upload refused",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        10780,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const ctx = $('Run context').first().json;\nconst job = $('QA gate').first().json;\nconst c = $('Classify upload error').first().json;\nconst rec = $json;\nconst recorded = !rec.error && rec.statusCode === 200;\nthrow new Error('[' + ctx.run_key + '] YouTube refused the upload of ' + job.job_id + ': ' + c.message + (recorded ? ' (recorded as failed; a later run may try again, max 3 attempts)' : ' (UPLOAD RECORD NOT UPDATED: the record stays \"uploading\"; reconcile manually)'));"
+      }
+    },
+    {
+      "id": "pbs-stop-upload-uncertain",
+      "name": "Stop: upload uncertain",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        11000,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const ctx = $('Run context').first().json;\nconst job = $('QA gate').first().json;\nconst c = $json;\nthrow new Error('[' + ctx.run_key + '] UPLOAD OUTCOME UNCERTAIN for ' + job.job_id + ': ' + c.message + ' — the record stays \"uploading\"; check YouTube Studio and reconcile before any retry.');"
+      }
+    },
+    {
+      "id": "pbs-final-upload-record",
+      "name": "Final upload record",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        11220,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "url": "={{ $('Run context').first().json.engine_url }}/jobs/{{ $('Job ref').first().json.job_id }}/upload"
+      }
+    },
+    {
+      "id": "pbs-post-to-instagram",
+      "name": "Post to Instagram",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        11440,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 600000
+        },
+        "method": "POST",
+        "url": "={{ $('Run context').first().json.engine_url }}/jobs/{{ $('Job ref').first().json.job_id }}/instagram/publish",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ run_key: $('Run context').first().json.run_key }) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "pbsEngineApiKey01",
+          "name": "Physics Engine API"
+        }
+      }
+    },
+    {
+      "id": "pbs-instagram-outcome",
+      "name": "Instagram outcome",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        11660,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// The engine posts the Reel (POST /jobs/:id/instagram/publish) and always answers 200 with\n// the outcome. Nothing here may throw: YouTube is already done, so an Instagram problem is\n// reported (record + Telegram), never turned into a failed run.\nconst r = $json || {};\nlet ig;\nif (r.error || r.statusCode !== 200 || !r.body || typeof r.body.status !== 'string') {\n  ig = { status: 'error', error: 'engine call failed: ' + String(r.error ? (r.error.message || JSON.stringify(r.error)) : ('HTTP ' + r.statusCode + ' ' + JSON.stringify(r.body))).slice(0, 300) };\n} else {\n  ig = r.body;\n}\nreturn [{ json: { instagram: {\n  status: ig.status, media_id: ig.media_id || null, permalink: ig.permalink || null,\n  error: ig.error || ig.reason || null, container_id: ig.container_id || null,\n} } }];"
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "pbs-run-summary",
+      "name": "Run summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        11880,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const ctx = $('Run context').first().json;\nconst job = $('QA gate').first().json;\nconst ref = $('Job ref').first().json;\nconst r = $('Final upload record').first().json;\nif (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not read the final upload record of ' + job.job_id);\nconst u = r.body || {};\nlet ig = { status: 'not_attempted', error: 'Instagram step did not run' };\ntry { ig = $('Instagram outcome').first().json.instagram; } catch (e) { /* keep default */ }\nlet planner = {};\ntry { planner = $('Check plan').first().json; } catch (e) { planner = {}; }   // not executed when the job was reused\nlet note;\nif (u.status === 'uploaded') note = (u.uploaded_at && u.uploaded_at >= ctx.started_at) ? 'uploaded' : 'already uploaded earlier (not uploaded again)';\nelse if (u.status === 'skipped') note = 'skipped (YOUTUBE_UPLOAD_ENABLED is false)';\nelse throw new Error('[' + ctx.run_key + '] Unexpected final upload state \"' + u.status + '\" for ' + job.job_id);\nconst record = {\n  run_key: ctx.run_key, status: 'success', stage: 'done', job_id: job.job_id, job_reused: ref.reused,\n  scenario_id: job.scenario_id, seed: job.seed, winner: job.winner,\n  upload_status: u.status, youtube_video_id: u.video_id || null, visibility: u.visibility || null, thumbnail: u.thumbnail || null,\n  instagram_status: ig.status, instagram_media_id: ig.media_id || null, instagram_error: ig.error || null,\n  execution_id: ctx.execution_id, workflow: $workflow.name, recorded_via: 'n8n',\n  groq_model: planner.groq_model || null, groq_attempts: planner.groq_attempts == null ? null : planner.groq_attempts, groq_plan: planner.groq_plan || null,\n};\nconst IG = {\n  uploaded: () => 'Instagram: posted' + (ig.permalink ? ' · ' + ig.permalink : ''),\n  already_uploaded: () => 'Instagram: already posted earlier' + (ig.permalink ? ' · ' + ig.permalink : ''),\n  not_attempted: () => 'Instagram: not posted (' + (ig.error || 'off') + ')',\n  failed: () => '⚠️ Instagram FAILED: ' + ig.error + ' (YouTube unaffected; a rerun of this slot tries again, max 3)',\n  uncertain: () => '⚠️ INSTAGRAM UNCERTAIN: ' + ig.error,\n};\nconst lines = [\n  '✅ Physics Battle Short — ' + ctx.run_date_ist + (ctx.run_slot_ist ? ' ' + ctx.run_slot_ist + ' IST' : ''),\n  job.job_id + ' (' + (ref.reused ? 'existing job reused' : 'new battle') + ') · seed ' + job.seed,\n  'Result: ' + (job.winner ? job.winner + ' wins' : 'draw') + ' (' + job.decision + ', ' + job.duration + ' s) · QA passed',\n  'Upload: ' + note + (u.video_id ? ' · ' + u.visibility + ' · ' + u.url : ''),\n];\nif (u.video_id) lines.push('Thumbnail: ' + (u.thumbnail || 'not set') + (u.thumbnail === 'failed' && u.thumbnail_error ? ' (' + String(u.thumbnail_error).slice(0, 120) + ')' : ''));\nlines.push((IG[ig.status] || (() => '⚠️ Instagram step: ' + ig.status + (ig.error ? ' - ' + ig.error : '')))());\nlines.push('n8n execution ' + ctx.execution_id);\nreturn [{ json: { record, message: lines.join('\\n') } }];"
+      }
+    },
+    {
+      "id": "pbs-record-run",
+      "name": "Record run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        12100,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "method": "POST",
+        "url": "={{ $('Run context').first().json.engine_url }}/runs",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.record) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "pbsEngineApiKey01",
+          "name": "Physics Engine API"
+        }
+      }
+    },
+    {
+      "id": "pbs-check-run-recorded",
+      "name": "Check run recorded",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        12320,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const ctx = $('Run context').first().json;\nconst r = $json;\nif (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] The run finished but its run record was not stored: ' + JSON.stringify(r.error || r.body).slice(0, 300));\nreturn [{ json: { recorded: true } }];"
+      }
+    },
+    {
+      "id": "pbs-telegram-configured-",
+      "name": "Telegram configured?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        12540,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ !!$('Check config').first().json.telegram_chat_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "pbs-telegram-success",
+      "name": "Telegram success",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        12760,
+        300
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "pbsTelegramCred01",
+          "name": "Telegram account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $('Check config').first().json.telegram_chat_id }}",
+        "text": "={{ $('Run summary').first().json.message }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Manual trigger": {
+      "main": [
+        [
+          {
+            "node": "Run context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily 00:00 + 16:00 IST": {
+      "main": [
+        [
+          {
+            "node": "Run context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run context": {
+      "main": [
+        [
+          {
+            "node": "Engine health",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Engine health": {
+      "main": [
+        [
+          {
+            "node": "Health check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Health check": {
+      "main": [
+        [
+          {
+            "node": "Engine healthy?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Engine healthy?": {
+      "main": [
+        [
+          {
+            "node": "Get automation config",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait for engine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for engine": {
+      "main": [
+        [
+          {
+            "node": "Engine health",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get automation config": {
+      "main": [
+        [
+          {
+            "node": "Check config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check config": {
+      "main": [
+        [
+          {
+            "node": "Find run jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find run jobs": {
+      "main": [
+        [
+          {
+            "node": "Decide job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide job": {
+      "main": [
+        [
+          {
+            "node": "Need new job?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Need new job?": {
+      "main": [
+        [
+          {
+            "node": "Plan battle",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Job ref",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan battle": {
+      "main": [
+        [
+          {
+            "node": "Check plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check plan": {
+      "main": [
+        [
+          {
+            "node": "Validate plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate plan": {
+      "main": [
+        [
+          {
+            "node": "Check validation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check validation": {
+      "main": [
+        [
+          {
+            "node": "Create job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create job": {
+      "main": [
+        [
+          {
+            "node": "Check job created",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check job created": {
+      "main": [
+        [
+          {
+            "node": "Job ref",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Job ref": {
+      "main": [
+        [
+          {
+            "node": "Job status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Job status": {
+      "main": [
+        [
+          {
+            "node": "Job state",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Job state": {
+      "main": [
+        [
+          {
+            "node": "Job finished?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Job finished?": {
+      "main": [
+        [
+          {
+            "node": "Get result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait for job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for job": {
+      "main": [
+        [
+          {
+            "node": "Job status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get result": {
+      "main": [
+        [
+          {
+            "node": "QA gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "QA gate": {
+      "main": [
+        [
+          {
+            "node": "Get upload record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get upload record": {
+      "main": [
+        [
+          {
+            "node": "Upload decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload decision": {
+      "main": [
+        [
+          {
+            "node": "Already uploaded?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Already uploaded?": {
+      "main": [
+        [
+          {
+            "node": "Final upload record",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Upload enabled?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload enabled?": {
+      "main": [
+        [
+          {
+            "node": "Download video",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark skipped",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark skipped": {
+      "main": [
+        [
+          {
+            "node": "Check skipped",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check skipped": {
+      "main": [
+        [
+          {
+            "node": "Final upload record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download video": {
+      "main": [
+        [
+          {
+            "node": "Check download",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check download": {
+      "main": [
+        [
+          {
+            "node": "Mark uploading",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark uploading": {
+      "main": [
+        [
+          {
+            "node": "Check uploading",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check uploading": {
+      "main": [
+        [
+          {
+            "node": "YouTube upload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "YouTube upload": {
+      "main": [
+        [
+          {
+            "node": "Check upload response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Classify upload error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check upload response": {
+      "main": [
+        [
+          {
+            "node": "Record uploaded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record uploaded": {
+      "main": [
+        [
+          {
+            "node": "Check recorded upload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check recorded upload": {
+      "main": [
+        [
+          {
+            "node": "Download thumbnail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download thumbnail": {
+      "main": [
+        [
+          {
+            "node": "Set thumbnail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set thumbnail": {
+      "main": [
+        [
+          {
+            "node": "Thumbnail outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Thumbnail outcome": {
+      "main": [
+        [
+          {
+            "node": "Record thumbnail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record thumbnail": {
+      "main": [
+        [
+          {
+            "node": "Localization body",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Localization body": {
+      "main": [
+        [
+          {
+            "node": "Set localizations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set localizations": {
+      "main": [
+        [
+          {
+            "node": "Localization outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Localization outcome": {
+      "main": [
+        [
+          {
+            "node": "Record localizations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record localizations": {
+      "main": [
+        [
+          {
+            "node": "Final upload record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify upload error": {
+      "main": [
+        [
+          {
+            "node": "Definite failure?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Definite failure?": {
+      "main": [
+        [
+          {
+            "node": "Record upload failed",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stop: upload uncertain",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record upload failed": {
+      "main": [
+        [
+          {
+            "node": "Stop: upload refused",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Final upload record": {
+      "main": [
+        [
+          {
+            "node": "Post to Instagram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Post to Instagram": {
+      "main": [
+        [
+          {
+            "node": "Instagram outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Instagram outcome": {
+      "main": [
+        [
+          {
+            "node": "Run summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run summary": {
+      "main": [
+        [
+          {
+            "node": "Record run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record run": {
+      "main": [
+        [
+          {
+            "node": "Check run recorded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check run recorded": {
+      "main": [
+        [
+          {
+            "node": "Telegram configured?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram configured?": {
+      "main": [
+        [
+          {
+            "node": "Telegram success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveExecutionProgress": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "timezone": "Asia/Kolkata",
+    "errorWorkflow": "pbsProdFailAlert1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

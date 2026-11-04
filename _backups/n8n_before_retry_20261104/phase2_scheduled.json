@@ -1,0 +1,629 @@
+{
+  "id": "pbsPhase2Sched001",
+  "name": "PBS phase 2 — scheduled generation (no upload)",
+  "nodes": [
+    {
+      "id": "pbs-schedule",
+      "name": "Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 10
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "pbs-config",
+      "name": "Config",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// ---- Edit these for your setup (no secrets here: keys live in n8n credentials) ----\nconst cfg = {\n  engine_url: 'http://127.0.0.1:3810',\n  groq_url: 'https://api.groq.com/openai/v1/chat/completions',\n  groq_model: '',            // '' = engine default (GROQ_MODEL or openai/gpt-oss-20b)\n  scenario_id: 'sword_vs_bow',\n  render_size: '1080x1920',   // or '720x1280' for quick tests\n  note: '',                  // optional hint for the planner, e.g. 'fast and aggressive'\n  poll_seconds: 15,\n  max_polls: 120,            // 120 x 15 s = 30 min\n  youtube_upload_enabled: false, // phase 3 only; keep false until private tests look right\n};\nreturn [{ json: cfg }];"
+      }
+    },
+    {
+      "id": "pbs-engine-health",
+      "name": "Engine health",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "url": "={{ $json.engine_url }}/health"
+      }
+    },
+    {
+      "id": "pbs-check-engine",
+      "name": "Check engine",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const cfg = $('Config').first().json;\nconst r = $json;\nif (r.error) throw new Error('Engine unavailable at ' + cfg.engine_url + ': ' + (r.error.message || JSON.stringify(r.error)));\nif (r.statusCode !== 200 || !r.body || r.body.status !== 'ok') throw new Error('Engine not healthy: ' + JSON.stringify(r.body));\nreturn [{ json: { engine_version: r.body.version, jobs: r.body.jobs } }];"
+      }
+    },
+    {
+      "id": "pbs-get-planner-request",
+      "name": "Get planner request",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "url": "={{ $('Config').first().json.engine_url }}/planner/groq-request",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "scenario_id",
+              "value": "={{ $('Config').first().json.scenario_id }}"
+            },
+            {
+              "name": "model",
+              "value": "={{ $('Config').first().json.groq_model }}"
+            },
+            {
+              "name": "note",
+              "value": "={{ $('Config').first().json.note }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "pbs-planner-request",
+      "name": "Planner request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const r = $json;\nif (r.error || r.statusCode !== 200) throw new Error('Could not get the planner request from the engine: ' + JSON.stringify(r.error || r.body));\nreturn [{ json: r.body }];"
+      }
+    },
+    {
+      "id": "pbs-groq-choose-battle-plan",
+      "name": "Groq: choose battle plan",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "method": "POST",
+        "url": "={{ $('Config').first().json.groq_url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.groq_request) }}"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "pbsGroqApiKey0001",
+          "name": "Groq API"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "id": "pbs-parse-groq-plan",
+      "name": "Parse Groq plan",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Groq returns a JSON string (structured output). Parse it and attach the\n// application-generated seed. The engine validator is the real gate (next node).\nconst planner = $('Planner request').first().json;\nconst r = $json;\nif (r.error) throw new Error('Groq request failed: ' + (r.error.message || JSON.stringify(r.error)));\nif (r.statusCode !== 200) throw new Error('Groq API ' + r.statusCode + ': ' + JSON.stringify(r.body && r.body.error ? r.body.error : r.body));\nconst choice = r.body && r.body.choices && r.body.choices[0];\nconst content = choice && choice.message && choice.message.content;\nif (!content) throw new Error('Groq returned no content (finish_reason ' + (choice && choice.finish_reason) + ')');\nlet plan;\ntry { plan = JSON.parse(content); } catch (e) { throw new Error('Groq output is not JSON: ' + content.slice(0, 300)); }\nif (typeof plan !== 'object' || plan === null || Array.isArray(plan)) throw new Error('Groq output is not a JSON object');\nplan.scenario_id = planner.scenario_id; // fixed by the workflow, not chosen by the model\nplan.seed = planner.seed;               // generated by the application, not by the model\nconst cfg = $('Config').first().json;\nreturn [{ json: { request: { scenario: plan, source: 'n8n', render: { size: cfg.render_size } }, groq_model: r.body.model, groq_usage: r.body.usage } }];"
+      }
+    },
+    {
+      "id": "pbs-engine-validate-plan",
+      "name": "Engine: validate plan",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "method": "POST",
+        "url": "={{ $('Config').first().json.engine_url }}/validate",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.request) }}"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "pbsEngineApiKey01",
+          "name": "Physics Engine API"
+        }
+      }
+    },
+    {
+      "id": "pbs-check-validation",
+      "name": "Check validation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const r = $json;\nif (r.error) throw new Error('Engine unavailable during validation: ' + (r.error.message || ''));\nif (r.statusCode === 422) throw new Error('Groq plan rejected by the engine validator: ' + (r.body.details || []).map(d => d.path + ': ' + d.message).join('; '));\nif (r.statusCode !== 200 || !r.body.valid) throw new Error('Validation call failed (' + r.statusCode + '): ' + JSON.stringify(r.body));\nreturn [{ json: { request: $('Parse Groq plan').first().json.request, plan: r.body.plan } }];"
+      }
+    },
+    {
+      "id": "pbs-engine-create-job",
+      "name": "Engine: create job",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1980,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "method": "POST",
+        "url": "={{ $('Config').first().json.engine_url }}/generate",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.request) }}"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "pbsEngineApiKey01",
+          "name": "Physics Engine API"
+        }
+      }
+    },
+    {
+      "id": "pbs-check-job-created",
+      "name": "Check job created",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const r = $json;\nif (r.error) throw new Error('Engine unavailable when creating the job: ' + (r.error.message || ''));\nif (r.statusCode === 409) throw new Error('Duplicate battle (' + r.body.existing_job_id + '); not generated again');\nif (r.statusCode !== 202) throw new Error('Job was not created (' + r.statusCode + '): ' + JSON.stringify(r.body));\nreturn [{ json: { job_id: r.body.job_id, seed: r.body.seed, plan: r.body.plan } }];"
+      }
+    },
+    {
+      "id": "pbs-wait",
+      "name": "Wait",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2420,
+        300
+      ],
+      "webhookId": "5b0f7c2e-9a41-4d3b-8e6f-1c2d3e4f5a6b",
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": "={{ $('Config').first().json.poll_seconds }}",
+        "unit": "seconds"
+      }
+    },
+    {
+      "id": "pbs-job-status",
+      "name": "Job status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2640,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "url": "={{ $('Config').first().json.engine_url }}/jobs/{{ $('Check job created').first().json.job_id }}"
+      }
+    },
+    {
+      "id": "pbs-job-state",
+      "name": "Job state",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2860,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const cfg = $('Config').first().json;\nconst r = $json;\nconst polls = $runIndex + 1;\nif (r.error || r.statusCode !== 200) {\n  // Transient: keep polling, but give up if the engine stays away.\n  if (polls >= cfg.max_polls) throw new Error('Engine unreachable while polling: ' + JSON.stringify(r.error || r.body));\n  return [{ json: { done: false, status: 'unreachable', polls } }];\n}\nconst j = r.body;\nif (!['complete', 'failed'].includes(j.status) && polls >= cfg.max_polls) throw new Error('Timed out waiting for job ' + j.job_id + ' (last status ' + j.status + ')');\nreturn [{ json: { done: ['complete', 'failed'].includes(j.status), status: j.status, progress: j.progress, polls, job: j } }];"
+      }
+    },
+    {
+      "id": "pbs-if-done",
+      "name": "Finished?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3080,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.done }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "pbs-get-result",
+      "name": "Get result",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3300,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        },
+        "url": "={{ $('Config').first().json.engine_url }}/result/{{ $('Check job created').first().json.job_id }}"
+      }
+    },
+    {
+      "id": "pbs-qa-gate",
+      "name": "QA gate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3520,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Only a complete job whose QA passed may continue (to archive / upload).\nconst r = $json;\nconst job = $('Check job created').first().json;\nif (r.error || r.statusCode !== 200) throw new Error('Could not fetch the result of ' + job.job_id + ': ' + JSON.stringify(r.error || r.body));\nconst b = r.body;\nif (b.status !== 'complete') throw new Error('Job ' + job.job_id + ' failed: ' + b.error + (b.qa && b.qa.failed ? ' | QA: ' + b.qa.failed.join('; ') : ''));\nif (!b.qa || !b.qa.passed) throw new Error('QA did not pass for ' + job.job_id + ': ' + JSON.stringify(b.qa && b.qa.failed));\nif (!b.result || !b.metadata) throw new Error('Result/metadata missing for ' + job.job_id);\nconst status = $('Job status').last().json.body;\nreturn [{ json: {\n  ok: true,\n  job_id: b.job_id,\n  video_path: status.video_abs_path,\n  thumbnail_path: status.thumbnail_path,\n  metadata_path: status.metadata_path,\n  seed: b.result.seed,\n  scenario_id: b.result.scenario_id,\n  arena: b.result.arena,\n  result: b.result,\n  qa_checks: b.qa.checks.length,\n  title: b.metadata.title,\n  description: b.metadata.description,\n  tags: b.metadata.tags,\n  privacy_status: 'private',\n} }];"
+      }
+    },
+    {
+      "id": "pbs-archive-summary",
+      "name": "Archive summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3740,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// The engine already archives everything under output/<date>/<job_id>/ and\n// output/history.jsonl. This node just emits one compact line for n8n's execution log.\nconst r = $json;\nreturn [{ json: { archived: true, job_id: r.job_id, seed: r.seed, scenario_id: r.scenario_id, arena: r.arena, winner: r.result.winner, video_path: r.video_path } }];"
+      }
+    }
+  ],
+  "connections": {
+    "Schedule": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Engine health",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Engine health": {
+      "main": [
+        [
+          {
+            "node": "Check engine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check engine": {
+      "main": [
+        [
+          {
+            "node": "Get planner request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get planner request": {
+      "main": [
+        [
+          {
+            "node": "Planner request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Planner request": {
+      "main": [
+        [
+          {
+            "node": "Groq: choose battle plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq: choose battle plan": {
+      "main": [
+        [
+          {
+            "node": "Parse Groq plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Groq plan": {
+      "main": [
+        [
+          {
+            "node": "Engine: validate plan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Engine: validate plan": {
+      "main": [
+        [
+          {
+            "node": "Check validation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check validation": {
+      "main": [
+        [
+          {
+            "node": "Engine: create job",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Engine: create job": {
+      "main": [
+        [
+          {
+            "node": "Check job created",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check job created": {
+      "main": [
+        [
+          {
+            "node": "Wait",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait": {
+      "main": [
+        [
+          {
+            "node": "Job status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Job status": {
+      "main": [
+        [
+          {
+            "node": "Job state",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Job state": {
+      "main": [
+        [
+          {
+            "node": "Finished?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get result": {
+      "main": [
+        [
+          {
+            "node": "QA gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finished?": {
+      "main": [
+        [
+          {
+            "node": "Get result",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "QA gate": {
+      "main": [
+        [
+          {
+            "node": "Archive summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

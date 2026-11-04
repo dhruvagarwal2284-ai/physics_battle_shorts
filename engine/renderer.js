@@ -848,7 +848,7 @@
     function drawResult() {
       const b = fx.banner;
       if (!b) return;
-      const age = st.time - b.t0 - (b.kind === 'ko' ? 0.9 : 0.4);
+      const age = st.time - b.t0 - 0.9; // after the K.O. / TIME! call
       if (age <= 0) return;
       const a = clamp01(age / 0.25);
       const w = st.winner;
@@ -859,7 +859,10 @@
       ctx.fillRect(A.x, cy - 150, A.w, AB ? 380 : 330);
       text(w ? `${w.displayName} WINS` : 'DRAW', L.width / 2, cy - 60, 124, w ? w.color : TH.text);
       if (w) {
-        const rows = [['HP LEFT', Math.max(0, Math.ceil(w.hp))], ['HITS', w.hitsLanded], ['DAMAGE DEALT', w.damageDealt]];
+        // A time-out says so: both fighters are still standing, so the card explains the win.
+        const rows = st.decision === 'time'
+          ? [['TIME UP', 'WON ON HP'], ['HP LEFT', Math.max(0, Math.ceil(w.hp))], ['DAMAGE DEALT', w.damageDealt]]
+          : [['HP LEFT', Math.max(0, Math.ceil(w.hp))], ['HITS', w.hitsLanded], ['DAMAGE DEALT', w.damageDealt]];
         // One extra line when abilities were in play: how many times the winner used them (from the engine counters).
         if (AB) { const used = slotsOf(w).reduce((n, s) => n + s.stats.triggered, 0); rows.push(['ABILITIES USED', used]); }
         rows.forEach(([k, v], i) => {

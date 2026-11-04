@@ -1397,15 +1397,20 @@
           if (abil) abil.update(hs);
           cleanupProjectiles(hs);
         }
-        if (state.phase === 'fight' && state.clock >= state.maxDuration - timing.outro) decide();
+        // Fight to the finish (`until_ko`, set for every produced battle): the planned duration only
+        // paces the fight (escalation), the fight itself runs until someone reaches 0 HP. A safety
+        // cap (YouTube Shorts max 3 min) still ends a fight that can't finish, on HP.
+        if (state.phase === 'fight' && state.clock >= state.maxDuration - timing.outro && (!scenario.until_ko || state.clock >= hardCap())) decide();
       }
       director.update(h);
       if (state.phase === 'ko' && state.clock >= state.endClock) state.phase = 'done';
       return state;
     }
 
+    function hardCap() { return scenario.hard_cap != null ? scenario.hard_cap : 170; }
     function totalFrames() {
-      return Math.round(state.maxDuration * fps) + CD.preFrames;
+      const fightTo = scenario.until_ko ? Math.max(state.maxDuration, hardCap() + RESULT_HOLD) : state.maxDuration;
+      return Math.round(fightTo * fps) + CD.preFrames;
     }
 
     function summary() {

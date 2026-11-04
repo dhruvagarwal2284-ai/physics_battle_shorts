@@ -84,6 +84,40 @@ function createServer(opts = {}) {
     return null;
   }
 
+  // KO check: battles are fought until someone reaches 0 HP (registry.resolve sets until_ko); only
+  // the 170 s safety cap (YouTube Shorts max 3 min) can still end one on HP, which viewers read
+  // as a broken ending. The plan is simulated headlessly (~50 ms, the exact battle the worker
+  // will render); if it would hit the cap, the next unused seed of this run key is tried (same
+  // weapons, arena, abilities), deterministic per plan. Fallback: the first seed (the video then
+  // shows TIME! and "WON ON HP"). opts.koCheck === false turns it off; opts.simulatePlan (tests).
+  const simulatePlan = opts.simulatePlan || function simulatePlan(plan, runKey) {
+    const v = validateRequest({ scenario: plan, source: runKey });
+    if (!v.ok) return null;
+    const { scenario, defs } = registry.resolve(v.plan);
+    const { runHeadless } = require('../engine/battle');
+    return runHeadless({ Matter: require('matter-js'), scenario, defs, objects: require('../engine/objects'), layout: require('../engine/layout').LAYOUT, seed: v.plan.seed, fps: v.render.fps }).summary();
+  };
+  function koSeed(plan, scenarioId, runKey, first, maxTries = 12) {
+    const tried = [];
+    let n = 0; // basis counter for the alternative seeds: <scenario>|<run_key>|ko1, ko2, ...
+    const nextSeed = () => {
+      while (n < 200) {
+        const basis = `${scenarioId}|${runKey}|ko${++n}`;
+        const seed = (crypto.createHash('sha256').update(basis).digest().readUInt32BE(0) % 2147483646) + 1;
+        if (!store.findDuplicate({ scenario_id: scenarioId, seed })) return { seed, basis };
+      }
+      return null;
+    };
+    for (let cand = first; cand && tried.length < maxTries; cand = nextSeed()) {
+      let sm = null;
+      try { sm = simulatePlan(Object.assign({}, plan, { seed: cand.seed }), runKey); } catch (e) { log(`planner ${runKey}: KO check could not simulate seed ${cand.seed}: ${e.message}`); }
+      if (!sm) return { seed: first.seed, basis: first.basis, tried, skipped: true };
+      tried.push({ seed: cand.seed, decision: sm.decision, seconds: Math.round((sm.koTime != null ? sm.koTime : sm.duration) * 10) / 10 });
+      if (sm.decision === 'ko') return { seed: cand.seed, basis: cand.basis, tried };
+    }
+    return { seed: first.seed, basis: first.basis, tried, fallback: true };
+  }
+
   // Which matchup a planner request is for: the one named by the caller, else (for an
   // automated run with a run key) the rotation pick, else the original matchup.
   function chooseScenario(explicit, runKey) {
@@ -273,8 +307,11 @@ function createServer(opts = {}) {
       try {
         const variety = arenaVariety();
         const r = await (opts.planner || generateBattlePlan)({ scenarioId, seed: s.seed, history: historyFor(scenarioId), note, maxAttempts: 3, avoidArenas: variety.avoidArenas, arenaUsage: variety.arenaUsage });
-        log(`planner ${body.run_key}: ${scenarioId}${body.scenario_id ? '' : ' (rotation)'}, seed ${s.seed} (${s.basis}), arena ${r.plan.arena} (avoid ${variety.avoidArenas.join('+') || '-'}), ${r.attempts.length} attempt(s), model ${r.model}`);
-        return send(res, 200, { scenario_id: scenarioId, run_key: body.run_key, seed: s.seed, seed_basis: s.basis, plan: r.plan, groq_raw: r.raw, attempts: r.attempts, model: r.model });
+        const ko = opts.koCheck === false ? { seed: s.seed, basis: s.basis, tried: [], skipped: true } : koSeed(r.plan, scenarioId, body.run_key, s);
+        const plan = Object.assign({}, r.plan, { seed: ko.seed });
+        const koNote = ko.skipped ? '' : ko.fallback ? `, KO check: no KO in ${ko.tried.length} seeds (time-out kept)` : ko.tried.length > 1 ? `, KO check: ${ko.tried.length - 1} time-out seed(s) skipped` : ', KO check ok';
+        log(`planner ${body.run_key}: ${scenarioId}${body.scenario_id ? '' : ' (rotation)'}, seed ${ko.seed} (${ko.basis}), arena ${plan.arena} (avoid ${variety.avoidArenas.join('+') || '-'}), ${r.attempts.length} attempt(s), model ${r.model}${koNote}`);
+        return send(res, 200, { scenario_id: scenarioId, run_key: body.run_key, seed: ko.seed, seed_basis: ko.basis, plan, groq_raw: r.raw, attempts: r.attempts, model: r.model, ko_check: { tried: ko.tried, fallback: !!ko.fallback, skipped: !!ko.skipped } });
       } catch (e) {
         const scrub = (t) => String(t || '').replace(/gsk_[A-Za-z0-9]+/g, '[REDACTED]').slice(0, 600);
         log(`planner ${body.run_key}: failed: ${scrub(e.message)}`);

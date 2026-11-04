@@ -155,7 +155,8 @@ function resolve(req) {
   const arena = load().arenas[req.arena];
   scenario.arena = JSON.parse(JSON.stringify(arena.arena));
   scenario.arenaId = req.arena;
-  scenario.duration = req.duration;
+  scenario.duration = req.duration;   // paces the fight (escalation); not a time limit:
+  scenario.until_ko = true;            // every produced battle is fought until someone reaches 0 HP
   scenario.seed = req.seed;
   scenario.overrides = JSON.parse(JSON.stringify(scenario.overrides || {}));
   for (const [name, p] of Object.entries(spec.parameters)) {

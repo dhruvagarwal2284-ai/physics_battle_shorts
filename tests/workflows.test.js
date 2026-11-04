@@ -194,16 +194,62 @@ test('config check: refuses missing switch or invalid visibility; empty Telegram
 });
 
 test('decide job: reuse any live job of the run key, generate only after failures, and stop after 3 failures', () => {
-  const base = { 'Run context': CTX };
   const list = (jobs) => ({ statusCode: 200, body: { jobs } });
-  let r = run(C.DECIDE_JOB, { json: list([{ job_id: 'b', status: 'complete', seed: 5 }, { job_id: 'a', status: 'failed' }]), nodes: base })[0].json;
+  // reads the jobs from 'Find run jobs' ($json is the retry gate's output)
+  const dj = (resp) => run(C.DECIDE_JOB, { json: { go: true }, nodes: { 'Run context': CTX, 'Find run jobs': resp } });
+  let r = dj(list([{ job_id: 'b', status: 'complete', seed: 5 }, { job_id: 'a', status: 'failed' }]))[0].json;
   assert.deepEqual([r.action, r.job_id, r.reused], ['reuse', 'b', true]);
-  r = run(C.DECIDE_JOB, { json: list([{ job_id: 'c', status: 'rendering' }]), nodes: base })[0].json;
+  r = dj(list([{ job_id: 'c', status: 'rendering' }]))[0].json;
   assert.equal(r.action, 'reuse', 'a job still rendering is followed, not duplicated');
-  assert.equal(run(C.DECIDE_JOB, { json: list([]), nodes: base })[0].json.action, 'generate');
-  assert.equal(run(C.DECIDE_JOB, { json: list([{ job_id: 'a', status: 'failed' }, { job_id: 'b', status: 'failed' }]), nodes: base })[0].json.action, 'generate');
-  assert.throws(() => run(C.DECIDE_JOB, { json: list([{ status: 'failed' }, { status: 'failed' }, { status: 'failed' }]), nodes: base }), /3 failed jobs/);
-  assert.throws(() => run(C.DECIDE_JOB, { json: { error: { message: 'ECONNREFUSED' } }, nodes: base }), /Could not list the jobs/);
+  assert.equal(dj(list([]))[0].json.action, 'generate');
+  assert.equal(dj(list([{ job_id: 'a', status: 'failed' }, { job_id: 'b', status: 'failed' }]))[0].json.action, 'generate');
+  assert.throws(() => dj(list([{ status: 'failed' }, { status: 'failed' }, { status: 'failed' }])), /3 failed jobs/);
+  assert.throws(() => dj({ error: { message: 'ECONNREFUSED' } }), /Could not list the jobs/);
+});
+
+test('retry passes: 20 and 45 min after each slot, same run key, and they only redo a failed slot or a failed Instagram post', () => {
+  const W = require('../scripts/build-n8n-workflows');
+  assert.deepEqual(W.RETRY_TIMES, ['00:20', '00:45', '16:20', '16:45']);
+  const trig = byName(prod, 'Retry passes');
+  assert.equal(trig.type, 'n8n-nodes-base.scheduleTrigger');
+  assert.deepEqual(trig.parameters.rule.interval.map((i) => [i.triggerAtHour, i.triggerAtMinute]), [[0, 20], [0, 45], [16, 20], [16, 45]]);
+  // a retry pass goes through the same checks as the slot, and the gate sits before Decide job
+  const ps = paths(prod, 'Retry passes', 'YouTube upload');
+  assert.ok(ps.length > 0);
+  for (const p of ps) for (const must of ['Run context', 'Engine healthy?', 'Retry gate', 'Run this pass?', 'Decide job', 'QA gate', 'Mark uploading']) assert.ok(p.includes(must), `${must}: ${p.join(' > ')}`);
+  assert.deepEqual(edges(prod)['Run this pass?'], [{ to: 'Decide job', out: 0 }], 'FALSE ends the pass quietly');
+  const ctx = (o) => Object.assign({}, CTX, { retry: true, minutes_since_slot: 45 }, o);
+  const runs = (list) => ({ statusCode: 200, body: { runs: list } });
+  const jobs = (list) => ({ statusCode: 200, body: { jobs: list } });
+  const gate = (c, rs, js = []) => run(C.RETRY_GATE, { json: runs(rs), nodes: { 'Run context': c, 'Find run jobs': jobs(js) } })[0].json;
+  const k = CTX.run_key;
+  // the slot itself and manual runs always go
+  assert.equal(gate(Object.assign({}, CTX, { retry: false }), []).go, true);
+  // done slot: quiet
+  assert.equal(gate(ctx(), [{ run_key: k, status: 'success', upload_status: 'uploaded', instagram_status: 'uploaded' }]).go, false);
+  // another slot's failure is not ours
+  assert.equal(gate(ctx(), [{ run_key: 'pbs-2026-10-10-2100', status: 'failed' }, { run_key: k, status: 'success', instagram_status: 'uploaded' }]).go, false);
+  // failed slot (e.g. no DNS at slot time): redo
+  let g = gate(ctx(), [{ run_key: k, status: 'failed', stage: 'Check plan', error: 'Groq request failed: ENOTFOUND' }]);
+  assert.equal(g.go, true); assert.match(g.why, /ENOTFOUND/);
+  // the NEWEST record counts (runs are newest first): failed then a later success = done
+  assert.equal(gate(ctx(), [{ run_key: k, status: 'success', instagram_status: 'already_uploaded' }, { run_key: k, status: 'failed' }]).go, false);
+  // uncertain YouTube upload: never retried automatically
+  assert.equal(gate(ctx(), [{ run_key: k, status: 'failed', uncertain_upload: true }]).go, false);
+  // YouTube fine, Instagram failed / engine call timed out: redo (YouTube is reused, never uploaded again)
+  assert.equal(gate(ctx(), [{ run_key: k, status: 'success', instagram_status: 'failed' }]).go, true);
+  assert.equal(gate(ctx(), [{ run_key: k, status: 'success', instagram_status: 'error' }]).go, true);
+  assert.equal(gate(ctx(), [{ run_key: k, status: 'success', instagram_status: 'uncertain' }]).go, false, 'uncertain Instagram needs a human');
+  // no record: still running (a job exists) -> leave it; nothing at all after 40 min -> the slot never ran
+  assert.equal(gate(ctx(), [], [{ job_id: 'x', status: 'complete' }]).go, false);
+  assert.equal(gate(ctx({ minutes_since_slot: 20 }), []).go, false);
+  assert.equal(gate(ctx({ minutes_since_slot: 45 }), []).go, true);
+  assert.equal(gate(ctx(), [], [{ job_id: 'x', status: 'failed' }]).go, true);
+  assert.throws(() => run(C.RETRY_GATE, { json: { error: { message: 'ECONNREFUSED' } }, nodes: { 'Run context': ctx(), 'Find run jobs': jobs([]) } }), /could not read \/runs/);
+  // run context marks retry passes and knows how long ago the slot started
+  const rc = run(C.RUN_CONTEXT, { json: { retry: true }, now: Date.parse('2026-10-11T10:50:00.000Z') })[0].json;   // 16:20 IST
+  assert.deepEqual([rc.run_key, rc.retry, rc.minutes_since_slot], ['pbs-2026-10-11-1600', true, 20]);
+  assert.equal(run(C.RUN_CONTEXT, { json: {}, now: Date.parse('2026-10-11T10:30:00.000Z') })[0].json.retry, false);
 });
 
 test('planner / validation / job creation checks stop on every failure mode', () => {
@@ -361,7 +407,7 @@ test('production workflow: Instagram runs after the YouTube outcome is final, ca
   const ig = byName(prod, 'Post to Instagram');
   assert.match(ig.parameters.url, /\/instagram\/publish$/);
   assert.equal(ig.credentials.httpHeaderAuth.name, 'Physics Engine API');
-  assert.ok(ig.parameters.options.timeout >= 300000 && ig.parameters.options.timeout <= 600000);
+  assert.ok(ig.parameters.options.timeout >= 1800000 && ig.parameters.options.timeout <= 2700000, 'covers 5 slow upload tries (engine keeps going after an n8n timeout)');
   for (const yt of ['YouTube upload', 'Mark uploading', 'Record uploaded']) assert.equal(reachable(prod, 'Post to Instagram').has(yt), false, `Instagram cannot lead back to ${yt}`);
   // every path from a trigger to Instagram passes the final YouTube record
   for (const t of ['Manual trigger', 'Daily 00:00 + 16:00 IST']) for (const p of paths(prod, t, 'Post to Instagram')) assert.ok(p.includes('QA gate') && p.includes('Final upload record'));

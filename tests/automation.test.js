@@ -457,3 +457,66 @@ test('a second engine on an occupied port exits with a clear error (no stack tra
     assert.doesNotMatch(r.stderr, /\n\s+at /, 'no stack trace');
   } finally { busy.close(); rm(out); }
 });
+
+test('fights go until 0 HP: the planned duration no longer ends a produced battle; only the safety cap does', () => {
+  // The real Hammer vs Bow plan of 2026-11-04 16:00: it stopped on time at 40.9 s (42 vs 12 HP).
+  const PLAN = { scenario_id: 'hammer_vs_bow', fighters: ['hammer', 'bow'], abilities: { fighter_a: ['earthquake'], fighter_b: ['piercing_arrow'] }, seed: 1992535761, arena: 'spike_pit', duration: 45, parameters: { hammer_power: 12, hammer_hop_interval: 1.9, bow_arrow_damage: 7, bow_aim_error: 0.05, bow_burst_chance: 0.3, bow_max_volley: 2, heat_per_hit: 0.08 } };
+  const { validateRequest } = require('../service/validate');
+  const { runHeadless } = require('../engine/battle');
+  const v = validateRequest({ scenario: PLAN, source: 't' });
+  assert.ok(v.ok, JSON.stringify(v.errors));
+  const sim = (tweak) => {
+    const { scenario, defs } = registry.resolve(v.plan);
+    tweak(scenario);
+    return runHeadless({ Matter: require('matter-js'), scenario, defs, objects: require('../engine/objects'), layout: require('../engine/layout').LAYOUT, seed: v.plan.seed, fps: v.render.fps }).summary();
+  };
+  const old = sim((sc) => { sc.until_ko = false; });
+  assert.equal(old.decision, 'time', 'with a time limit it stopped early');
+  const now = sim(() => {});
+  assert.equal(now.decision, 'ko', 'fought to the finish');
+  assert.ok(now.koTime > old.koTime, `${now.koTime} > ${old.koTime}`);
+  assert.equal(now.combatants.filter((c) => c.hp <= 0).length, 1);
+  // everything up to the old time limit is the same fight
+  const early = (sm) => sm.combatants.map((c) => c.name);
+  assert.deepEqual(early(now), early(old));
+  // a fight that can't finish still ends at the safety cap, on HP
+  const capped = sim((sc) => { sc.hard_cap = 41; });
+  assert.equal(capped.decision, 'time');
+});
+
+test('API /planner/plan: KO check swaps a seed that would hit the safety cap for the next seed of the run key', async () => {
+  const seedFor = (basis) => (crypto.createHash('sha256').update(basis).digest().readUInt32BE(0) % 2147483646) + 1;
+  const planner = async (o) => ({ plan: { scenario_id: 'hammer_vs_bow', seed: o.seed, arena: 'open', duration: 45 }, raw: '{}', attempts: [{ attempt: 1, ok: true }], model: 'mock' });
+  const first = seedFor('hammer_vs_bow|pbs-ko-1');
+  // fake simulation: the run key seed and the first alternative hit the cap, the next one is a KO
+  const capped = new Set([first, seedFor('hammer_vs_bow|pbs-ko-1|ko1')]);
+  const simulatePlan = (plan) => ({ decision: capped.has(plan.seed) ? 'time' : 'ko', koTime: capped.has(plan.seed) ? 170 : 33.3, duration: 175 });
+  await withServer(async ({ call }) => {
+    const a = await call('POST', '/planner/plan', { run_key: 'pbs-ko-1', scenario_id: 'hammer_vs_bow' });
+    assert.equal(a.status, 200, JSON.stringify(a.body));
+    assert.deepEqual(a.body.ko_check.tried.map((t) => t.decision), ['time', 'time', 'ko']);
+    assert.equal(a.body.ko_check.tried[0].seed, first, 'the run key seed is tried first');
+    assert.equal(a.body.seed, seedFor('hammer_vs_bow|pbs-ko-1|ko2'));
+    assert.equal(a.body.seed_basis, 'hammer_vs_bow|pbs-ko-1|ko2');
+    assert.equal(a.body.plan.seed, a.body.seed, 'plan and seed agree (the workflow checks this)');
+    const again = await call('POST', '/planner/plan', { run_key: 'pbs-ko-1', scenario_id: 'hammer_vs_bow' });
+    assert.equal(again.body.seed, a.body.seed, 'deterministic per run key');
+    // a KO seed is kept as is
+    const b = await call('POST', '/planner/plan', { run_key: 'pbs-ko-2', scenario_id: 'hammer_vs_bow' });
+    assert.equal(b.body.seed, seedFor('hammer_vs_bow|pbs-ko-2'));
+    assert.equal(b.body.ko_check.tried.length, 1);
+  }, { planner, groqKey: 'gsk_test', simulatePlan });
+  // nothing finishes within 12 seeds: the run key seed is kept (the video then says TIME UP)
+  await withServer(async ({ call }) => {
+    const c = await call('POST', '/planner/plan', { run_key: 'pbs-ko-1', scenario_id: 'hammer_vs_bow' });
+    assert.equal(c.body.seed, first);
+    assert.equal(c.body.ko_check.fallback, true);
+    assert.equal(c.body.ko_check.tried.length, 12);
+  }, { planner, groqKey: 'gsk_test', simulatePlan: () => ({ decision: 'time', koTime: 170, duration: 175 }) });
+  // off switch
+  await withServer(async ({ call }) => {
+    const c = await call('POST', '/planner/plan', { run_key: 'pbs-ko-1', scenario_id: 'hammer_vs_bow' });
+    assert.equal(c.body.seed, first);
+    assert.equal(c.body.ko_check.skipped, true);
+  }, { planner, groqKey: 'gsk_test', koCheck: false });
+});

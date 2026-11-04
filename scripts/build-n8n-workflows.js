@@ -51,6 +51,14 @@ const ERROR_WF_ID = 'pbsProdFailAlert1';
 const OPS_WF_ID = 'pbsOpsYtCheck001';
 // Upload slots, India time (HH:MM, ascending). One Short per slot; each slot has its own run key.
 const SCHEDULE = { slots: ['00:00', '16:00'], timezone: 'Asia/Kolkata' };
+// Self-healing: two retry passes per slot (minutes after the slot start). A pass redoes the slot
+// only when it failed (e.g. no DNS at slot time) or its Instagram post failed; otherwise it ends
+// quietly (Retry gate). Same run key as the slot, so it can never make a second Short.
+const RETRY_AFTER_MIN = [20, 45];
+const RETRY_TIMES = SCHEDULE.slots.flatMap((s) => RETRY_AFTER_MIN.map((m) => {
+  const t = Number(s.slice(0, 2)) * 60 + Number(s.slice(3, 5)) + m;
+  return `${String(Math.floor(t / 60) % 24).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
+}));
 const SLOT_LABEL = SCHEDULE.slots.join(' + ') + ' IST';
 
 let x = 0;
@@ -304,10 +312,13 @@ P.RUN_CONTEXT = `// Stable run key = India date + upload slot (UTC+05:30, no DST
 // Every retry inside the same slot finds the same job and can never upload a second video
 // for that slot; the next slot gets a new key and a new battle.
 ${SLOT_JS}
+const slotStartMs = Date.parse(day + 'T' + slot + ':00.000Z') - IST_OFFSET_MS;
 return [{ json: {
   run_key: slotKey,
   run_date_ist: day,
   run_slot_ist: slot,
+  retry: !!($json && $json.retry === true),             // started by a retry pass, not the slot itself
+  minutes_since_slot: Math.floor((Date.now() - slotStartMs) / 60000),
   engine_url: '${ENGINE_URL}',
   execution_id: String($execution.id),
   started_at: new Date().toISOString(),
@@ -339,10 +350,34 @@ return [{ json: {
   engine_version: c.engine_version || null,
 } }];`;
 
+// Retry passes only: redo the slot when its newest run record says it failed (not an uncertain
+// upload: that needs a human) or its Instagram post failed. No record yet = the slot's own run may
+// still be working (slow uploads): wait for the later pass. Everything else ends the pass quietly.
+P.RETRY_GATE = `const ctx = $('Run context').first().json;
+if (!ctx.retry) return [{ json: { go: true, why: 'scheduled slot or manual run' } }];
+const r = $json;
+if (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Retry pass could not read /runs: ' + JSON.stringify(r.error || r.body).slice(0, 300));
+const runs = (Array.isArray(r.body && r.body.runs) ? r.body.runs : []).filter((x) => x && x.run_key === ctx.run_key);   // newest first
+const last = runs[0];
+if (!last) {
+  // A job but no run record = the slot's own run is still working (slow upload): leave it alone.
+  const fj = $('Find run jobs').first().json;
+  const jobs = Array.isArray(fj.body && fj.body.jobs) ? fj.body.jobs : [];
+  if (jobs.some((j) => j.status !== 'failed')) return [{ json: { go: false, why: 'the slot is still in progress (job ' + jobs[0].job_id + ', no run record yet)' } }];
+  if (ctx.minutes_since_slot >= 40) return [{ json: { go: true, why: 'no run record ' + ctx.minutes_since_slot + ' min after the slot (the slot never ran)' } }];
+  return [{ json: { go: false, why: 'no run record yet; the slot may still be starting' } }];
+}
+if (last.status === 'failed') {
+  if (last.uncertain_upload) return [{ json: { go: false, why: 'uncertain upload: needs a human (not retried)' } }];
+  return [{ json: { go: true, why: 'slot failed at ' + (last.stage || '?') + ': ' + String(last.error || '').slice(0, 120) } }];
+}
+if (['failed', 'error'].includes(last.instagram_status)) return [{ json: { go: true, why: 'Instagram ' + last.instagram_status + ': ' + String(last.instagram_error || '').slice(0, 120) } }];
+return [{ json: { go: false, why: 'slot already done (YouTube ' + last.upload_status + ', Instagram ' + (last.instagram_status || '-') + ')' } }];`;
+
 P.DECIDE_JOB = `// Resume, never duplicate: a run key that already has a live (queued/running/complete) job
 // reuses it. Only when every earlier job of this run failed is a new one generated (bounded).
 const ctx = $('Run context').first().json;
-const r = $json;
+const r = $('Find run jobs').first().json;
 if (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not list the jobs of this run: ' + JSON.stringify(r.error || r.body).slice(0, 300));
 const jobs = Array.isArray(r.body && r.body.jobs) ? r.body.jobs : [];   // newest first
 const live = jobs.find((j) => j.status !== 'failed');
@@ -565,7 +600,7 @@ const IG = {
   uncertain: () => '⚠️ INSTAGRAM UNCERTAIN: ' + ig.error,
 };
 const lines = [
-  '✅ Physics Battle Short — ' + ctx.run_date_ist + (ctx.run_slot_ist ? ' ' + ctx.run_slot_ist + ' IST' : ''),
+  (ctx.retry ? '🔁 Retry pass — ' : '✅ Physics Battle Short — ') + ctx.run_date_ist + (ctx.run_slot_ist ? ' ' + ctx.run_slot_ist + ' IST' : ''),
   job.job_id + ' (' + (ref.reused ? 'existing job reused' : 'new battle') + ') · seed ' + job.seed,
   'Result: ' + (job.winner ? job.winner + ' wins' : 'draw') + ' (' + job.decision + ', ' + job.duration + ' s) · QA passed',
   'Upload: ' + note + (u.video_id ? ' · ' + u.visibility + ' · ' + u.url : ''),
@@ -658,7 +693,10 @@ function buildProductionWorkflow() {
   add({ id: id('prod-manual'), name: 'Manual trigger', type: 'n8n-nodes-base.manualTrigger', typeVersion: 1, position: [0, 200], parameters: {} });
   add({ id: id('prod-schedule'), name: 'Daily ' + SLOT_LABEL, type: 'n8n-nodes-base.scheduleTrigger', typeVersion: 1.2, position: [0, 400],
     parameters: { rule: { interval: SCHEDULE.slots.map((s) => ({ field: 'days', daysInterval: 1, triggerAtHour: Number(s.slice(0, 2)), triggerAtMinute: Number(s.slice(3, 5)) })) } } });
+  add({ id: id('prod-retry'), name: 'Retry passes', type: 'n8n-nodes-base.scheduleTrigger', typeVersion: 1.2, position: [0, 600],
+    parameters: { rule: { interval: RETRY_TIMES.map((s) => ({ field: 'days', daysInterval: 1, triggerAtHour: Number(s.slice(0, 2)), triggerAtMinute: Number(s.slice(3, 5)) })) } } });
   x = 1;
+  add(code('Retry pass', 'return [{ json: { retry: true } }];'));
   add(code('Run context', P.RUN_CONTEXT));
   add(http('Engine health', { url: E('/health'), options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 30000 } }));
   add(code('Health check', P.HEALTH_CHECK));
@@ -667,6 +705,9 @@ function buildProductionWorkflow() {
   add(http('Get automation config', Object.assign({ url: E('/automation/config') }, engineAuth), { credentials: CRED_ENGINE }));
   add(code('Check config', P.CHECK_CONFIG));
   add(http('Find run jobs', { url: E("/jobs?source={{ $('Run context').first().json.run_key }}&limit=50") }));
+  add(http('Slot runs', { url: E('/runs?limit=50') }));
+  add(code('Retry gate', P.RETRY_GATE));
+  add(ifTrue('Run this pass?', '={{ $json.go }}'));
   add(code('Decide job', P.DECIDE_JOB));
   add(ifTrue('Need new job?', "={{ $json.action === 'generate' }}"));
   add(http('Plan battle', jsonPost(E('/planner/plan'), "={{ JSON.stringify({ run_key: $('Run context').first().json.run_key }) }}", 300000), { credentials: CRED_ENGINE }));
@@ -739,7 +780,7 @@ function buildProductionWorkflow() {
   add(http('Final upload record', { url: E(`/jobs/${JOB}/upload`) }));
   // Instagram Reel: the engine posts it (only if the YouTube upload is recorded as uploaded and
   // INSTAGRAM_UPLOAD_ENABLED is on) and answers 200 with the outcome; never fails the run.
-  add(http('Post to Instagram', jsonPost(E(`/jobs/${JOB}/instagram/publish`), "={{ JSON.stringify({ run_key: $('Run context').first().json.run_key }) }}", 600000), { credentials: CRED_ENGINE }));
+  add(http('Post to Instagram', jsonPost(E(`/jobs/${JOB}/instagram/publish`), "={{ JSON.stringify({ run_key: $('Run context').first().json.run_key }) }}", 2400000), { credentials: CRED_ENGINE }));   // up to 5 rupload tries (2-5 min each) on a slow line
   add(code('Instagram outcome', P.INSTAGRAM_OUTCOME));
   add(code('Run summary', P.RUN_SUMMARY));
   add(http('Record run', jsonPost(E('/runs'), '={{ JSON.stringify($json.record) }}'), { credentials: CRED_ENGINE }));
@@ -756,6 +797,8 @@ function buildProductionWorkflow() {
   };
   link('Manual trigger', 'Run context');
   link('Daily ' + SLOT_LABEL, 'Run context');
+  link('Retry passes', 'Retry pass');
+  link('Retry pass', 'Run context');
   link('Run context', 'Engine health');
   link('Engine health', 'Health check');
   link('Health check', 'Engine healthy?');
@@ -764,7 +807,10 @@ function buildProductionWorkflow() {
   link('Wait for engine', 'Engine health');          // bounded by health_max_checks
   link('Get automation config', 'Check config');
   link('Check config', 'Find run jobs');
-  link('Find run jobs', 'Decide job');
+  link('Find run jobs', 'Slot runs');
+  link('Slot runs', 'Retry gate');
+  link('Retry gate', 'Run this pass?');
+  link('Run this pass?', 'Decide job', 0);
   link('Decide job', 'Need new job?');
   link('Need new job?', 'Plan battle', 0);
   link('Need new job?', 'Job ref', 1);               // reuse the run's existing job
@@ -1264,4 +1310,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { buildAll, buildProductionWorkflow, buildErrorWorkflow, buildOpsWorkflow, buildLegacyWorkflows, buildLeaderboardWorkflow, CODE: P, CODE_LB: LB, PRODUCTION_ID, ERROR_WF_ID, OPS_WF_ID, LEADERBOARD_ID, LB_SCHEDULE, SCHEDULE, ENGINE_URL };
+module.exports = { RETRY_TIMES, RETRY_AFTER_MIN, buildAll, buildProductionWorkflow, buildErrorWorkflow, buildOpsWorkflow, buildLegacyWorkflows, buildLeaderboardWorkflow, CODE: P, CODE_LB: LB, PRODUCTION_ID, ERROR_WF_ID, OPS_WF_ID, LEADERBOARD_ID, LB_SCHEDULE, SCHEDULE, ENGINE_URL };

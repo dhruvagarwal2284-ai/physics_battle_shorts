@@ -77,7 +77,7 @@ async function checkAccount(cfg, opts = {}) {
  * { status: 'uploaded'|'failed'|'uncertain'|'skipped'|'not_attempted'|'already_uploaded', ... }.
  * @param o.jobDir, o.jobId, o.cfg, o.runKey, o.log, o.fetchImpl, o.pollMs, o.maxPolls, o.uploadTries, o.uploadRetryMs
  */
-async function publishReel({ jobDir, jobId, cfg, runKey = null, log = () => {}, fetchImpl, pollMs = 5000, maxPolls = 60, uploadTries = 5, uploadRetryMs = 15000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+async function publishReel({ jobDir, jobId, cfg, runKey = null, log = () => {}, fetchImpl, pollMs = 5000, maxPolls = 60, uploadTries = 5, uploadRetryMs = 20000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const cur = uploads.readInstagram(jobDir, jobId);
   if (cur.status === 'uploaded') return { status: 'already_uploaded', media_id: cur.media_id, permalink: cur.permalink || null };
   if (cur.status === 'uploading') return { status: 'uncertain', container_id: cur.container_id || null, error: `an earlier Instagram attempt (${cur.attempt_started_at}) never reported back; check the account and reconcile (docs/INSTAGRAM_SETUP.md)` };
@@ -114,11 +114,24 @@ async function publishReel({ jobDir, jobId, cfg, runKey = null, log = () => {}, 
     // retrying is safe; a container refusal (e.g. bad token) is not retried.
     const bytes = fs.readFileSync(video);
     let lastUploadError = null;
+    // A network blip or a 5xx while creating the container is transient too (the PC's line drops
+    // for a minute at a time): it uses up a try instead of ending the attempt. A 4xx (bad token,
+    // missing permission) is a real refusal and still ends it at once.
+    const transient = (e) => e instanceof GraphError && (e.network || (e.status != null && e.status >= 500));
     for (let t = 1; t <= uploadTries; t++) {
-      const cont = await c.call('POST', `${c.graph}/${cfg.instagramUserId}/media`, { json: {
-        media_type: 'REELS', upload_type: 'resumable', caption, share_to_feed: ig.share_to_feed !== false,
-        thumb_offset: Number.isFinite(ig.thumb_offset_ms) ? Math.max(0, Math.round(ig.thumb_offset_ms)) : 0,
-      } });
+      let cont;
+      try {
+        cont = await c.call('POST', `${c.graph}/${cfg.instagramUserId}/media`, { json: {
+          media_type: 'REELS', upload_type: 'resumable', caption, share_to_feed: ig.share_to_feed !== false,
+          thumb_offset: Number.isFinite(ig.thumb_offset_ms) ? Math.max(0, Math.round(ig.thumb_offset_ms)) : 0,
+        } });
+      } catch (e) {
+        if (!transient(e)) throw e;
+        lastUploadError = e;
+        log(`${jobId} instagram: container try ${t}/${uploadTries} failed: ${e.message}`);
+        if (t < uploadTries) await sleep(uploadRetryMs * t);
+        continue;
+      }
       containerId = String(cont.id || '');
       if (!/^\d{5,30}$/.test(containerId)) return fail(`no container id returned (${JSON.stringify(cont).slice(0, 200)})`);
       uploads.updateInstagram(jobDir, jobId, { container_id: containerId });
@@ -131,14 +144,19 @@ async function publishReel({ jobDir, jobId, cfg, runKey = null, log = () => {}, 
       } catch (e) {
         lastUploadError = e;
         log(`${jobId} instagram: upload try ${t}/${uploadTries} (container ${containerId}) failed: ${e.message}`);
-        if (t < uploadTries) await sleep(uploadRetryMs * t); // 15, 30, 45, 60 s
+        if (t < uploadTries) await sleep(uploadRetryMs * t); // 20, 40, 60, 80 s: failures come in clusters
       }
     }
     if (lastUploadError) return fail(`${lastUploadError.message} (after ${uploadTries} tries)`);
     // 4. wait for processing
     let state = null;
     for (let i = 0; i < maxPolls; i++) {
-      const s = await c.call('GET', `${c.graph}/${containerId}?fields=status_code,status`);
+      let s;
+      try { s = await c.call('GET', `${c.graph}/${containerId}?fields=status_code,status`); } catch (e) {
+        if (!transient(e)) throw e;
+        await sleep(pollMs); // a status check lost to the network: just check again
+        continue;
+      }
       state = s.status_code;
       if (state === 'FINISHED') break;
       if (state === 'ERROR' || state === 'EXPIRED') return fail(`Instagram could not process the video (${state}${s.status ? ': ' + s.status : ''})`);

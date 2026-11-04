@@ -231,3 +231,28 @@ test('checkAccount: read-only, reports username and quota, scrubs the token', as
   assert.equal(bad.ok, false); assert.ok(!bad.error.includes(TOKEN)); assert.match(bad.error, /\[REDACTED\]/);
   assert.equal((await checkAccount(cfg({ instagramAccessToken: '' }))).ok, false);
 });
+
+test('instagram publish: a network blip or 5xx while creating the container or checking status is retried; a 4xx refusal is not', async () => {
+  // container: blip, then 503, then fine -> posted on try 3
+  let n = 0;
+  const waits = [];
+  let m = mockFetch({ container: ({ reply }) => { n++; if (n === 1) throw new TypeError('fetch failed'); if (n === 2) return reply(503, { error: { message: 'busy' } }); return reply(200, { id: '17999000000000009' }); } });
+  let r = await go(job(), m, { sleep: async (ms) => { waits.push(ms); } });
+  assert.equal(r.status, 'uploaded');
+  assert.deepEqual(waits.slice(0, 2), [20000, 40000], 'longer pauses: rejections come in clusters');
+  // status check lost to the network: keeps polling
+  m = mockFetch({ status: ({ reply, n: k }) => { if (k === 1) throw new TypeError('fetch failed'); return reply(200, { status_code: 'FINISHED' }); } });
+  r = await go(job(), m);
+  assert.equal(r.status, 'uploaded');
+  // a permission refusal on the container is final (one call, no retries)
+  m = mockFetch({ container: [400, { error: { message: 'Application does not have permission', code: 10 } }] });
+  const d = job();
+  r = await go(d, m);
+  assert.equal(r.status, 'failed');
+  assert.equal(m.calls.filter((c) => /\/media$/.test(c.url)).length, 1);
+  // network down for all 5 tries: failed (definite: nothing was published), not uncertain
+  m = mockFetch({ container: () => { throw new TypeError('fetch failed'); } });
+  r = await go(job(), m);
+  assert.equal(r.status, 'failed');
+  assert.match(r.error, /fetch failed \(after 5 tries\)/);
+});

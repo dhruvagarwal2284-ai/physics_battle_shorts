@@ -1,0 +1,287 @@
+{
+  "id": "pbsOpsYtCheck001",
+  "name": "PBS ops — YouTube check (read-only)",
+  "nodes": [
+    {
+      "id": "pbs-ops-manual",
+      "name": "Manual trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "pbs-engine-runs",
+      "name": "Engine runs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        220,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 15000
+        },
+        "url": "http://127.0.0.1:3810/runs?limit=200"
+      }
+    },
+    {
+      "id": "pbs-recorded-video-ids",
+      "name": "Recorded video ids",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Video ids the engine has recorded (run records of successful uploads).\nconst r = $json || {};\nconst runs = (!r.error && r.statusCode === 200 && r.body && Array.isArray(r.body.runs)) ? r.body.runs : [];\nconst ids = [];\nfor (const x of runs.slice().reverse()) if (x && typeof x.youtube_video_id === 'string' && /^[A-Za-z0-9_-]{6,20}$/.test(x.youtube_video_id) && !ids.includes(x.youtube_video_id)) ids.push(x.youtube_video_id);\nreturn [{ json: { recorded_ids: ids.slice(0, 20), engine_reachable: !r.error && r.statusCode === 200 } }];"
+      }
+    },
+    {
+      "id": "pbs-youtube-channel",
+      "name": "YouTube channel",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        660,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 30000
+        },
+        "url": "https://www.googleapis.com/youtube/v3/channels?part=snippet,contentDetails,status&mine=true",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "youTubeOAuth2Api"
+      },
+      "credentials": {
+        "youTubeOAuth2Api": {
+          "id": "pbsYouTubeOAuth001",
+          "name": "YouTube account"
+        }
+      }
+    },
+    {
+      "id": "pbs-channel",
+      "name": "Channel",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const r = $json || {};\nconst ok = !r.error && r.statusCode === 200 && r.body && Array.isArray(r.body.items);\nconst ch = ok ? r.body.items[0] : null;\nlet err = null;\nif (!ok) err = String(r.error ? (r.error.message || JSON.stringify(r.error)) : ('HTTP ' + r.statusCode + ': ' + JSON.stringify(r.body && r.body.error ? r.body.error.message || r.body.error : r.body))).slice(0, 300);\nreturn [{ json: {\n  credential_ok: ok && !!ch,\n  error: ok && !ch ? 'the credential works but the Google account has no YouTube channel' : err,\n  channel_id: ch ? ch.id : null,\n  channel_title: ch && ch.snippet ? ch.snippet.title : null,\n  uploads_playlist: ch && ch.contentDetails && ch.contentDetails.relatedPlaylists ? ch.contentDetails.relatedPlaylists.uploads : null,\n  long_uploads: ch && ch.status ? ch.status.longUploadsStatus || null : null,\n} }];"
+      }
+    },
+    {
+      "id": "pbs-recent-uploads",
+      "name": "Recent uploads",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 30000
+        },
+        "url": "=https://www.googleapis.com/youtube/v3/playlistItems?part=contentDetails&maxResults=10&playlistId={{ $json.uploads_playlist || 'none' }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "youTubeOAuth2Api"
+      },
+      "credentials": {
+        "youTubeOAuth2Api": {
+          "id": "pbsYouTubeOAuth001",
+          "name": "YouTube account"
+        }
+      }
+    },
+    {
+      "id": "pbs-collect-video-ids",
+      "name": "Collect video ids",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const r = $json || {};\nconst recent = (!r.error && r.statusCode === 200 && r.body && Array.isArray(r.body.items)) ? r.body.items.map((i) => i.contentDetails && i.contentDetails.videoId).filter(Boolean) : [];\nconst recorded = $('Recorded video ids').first().json.recorded_ids;\nconst ids = [];\nfor (const v of recorded.concat(recent)) if (!ids.includes(v)) ids.push(v);\nreturn [{ json: { ids: ids.slice(0, 50).join(','), recent_ids: recent, recorded_ids: recorded } }];"
+      }
+    },
+    {
+      "id": "pbs-video-status",
+      "name": "Video status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 30000
+        },
+        "url": "=https://www.googleapis.com/youtube/v3/videos?part=snippet,status,contentDetails&id={{ $json.ids || 'none' }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "youTubeOAuth2Api"
+      },
+      "credentials": {
+        "youTubeOAuth2Api": {
+          "id": "pbsYouTubeOAuth001",
+          "name": "YouTube account"
+        }
+      }
+    },
+    {
+      "id": "pbs-report",
+      "name": "Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const ch = $('Channel').first().json;\nconst c = $('Collect video ids').first().json;\nconst r = $json || {};\nconst items = (!r.error && r.statusCode === 200 && r.body && Array.isArray(r.body.items)) ? r.body.items : [];\nconst videos = items.map((v) => ({\n  video_id: v.id,\n  recorded_by_engine: c.recorded_ids.includes(v.id),\n  title: v.snippet ? v.snippet.title : null,\n  published_at: v.snippet ? v.snippet.publishedAt : null,\n  channel_id: v.snippet ? v.snippet.channelId : null,\n  privacy_status: v.status ? v.status.privacyStatus : null,\n  upload_status: v.status ? v.status.uploadStatus : null,\n  failure_reason: v.status ? v.status.failureReason || null : null,\n  rejection_reason: v.status ? v.status.rejectionReason || null : null,\n  duration: v.contentDetails ? v.contentDetails.duration : null,\n  url: 'https://www.youtube.com/shorts/' + v.id,\n}));\nconst missing = c.recorded_ids.filter((id) => !items.some((v) => v.id === id));\nreturn [{ json: {\n  credential_ok: ch.credential_ok, credential_error: ch.error, channel_title: ch.channel_title, channel_id: ch.channel_id,\n  videos, recorded_ids_not_found: missing,\n  videos_error: (!r.error && r.statusCode === 200) ? null : String(r.error ? (r.error.message || r.error) : 'HTTP ' + r.statusCode).slice(0, 200),\n} }];"
+      }
+    }
+  ],
+  "connections": {
+    "Manual trigger": {
+      "main": [
+        [
+          {
+            "node": "Engine runs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Engine runs": {
+      "main": [
+        [
+          {
+            "node": "Recorded video ids",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recorded video ids": {
+      "main": [
+        [
+          {
+            "node": "YouTube channel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "YouTube channel": {
+      "main": [
+        [
+          {
+            "node": "Channel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Channel": {
+      "main": [
+        [
+          {
+            "node": "Recent uploads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recent uploads": {
+      "main": [
+        [
+          {
+            "node": "Collect video ids",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect video ids": {
+      "main": [
+        [
+          {
+            "node": "Video status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Video status": {
+      "main": [
+        [
+          {
+            "node": "Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "timezone": "Asia/Kolkata"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

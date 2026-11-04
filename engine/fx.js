@@ -94,7 +94,11 @@
       fx.popups.push({ x: A.x + A.w / 2, y: A.y + A.h * 0.33, text: 'K.O.', amount: 0, crit: false, big: true, size: 124, age: 0, life: 0.9, still: true });
       fx.banner = { kind: 'ko', t0: state.time };
     });
-    bus.on(EV.TIME_UP, () => { fx.banner = { kind: 'time', t0: state.time }; });
+    bus.on(EV.TIME_UP, () => {
+      // Same round-end call as a K.O., so a time-out never looks like the video just stopped.
+      fx.popups.push({ x: A.x + A.w / 2, y: A.y + A.h * 0.33, text: 'TIME!', amount: 0, crit: false, big: true, size: 124, age: 0, life: 0.9, still: true });
+      fx.banner = { kind: 'time', t0: state.time };
+    });
 
     // ---- cumulative damage counters (bottom stats), driven only by real damage events:
     //   HIT / CRITICAL_HIT            (physical impacts; amount is what the target lost)
