@@ -303,13 +303,18 @@ function buildLeaderboard({ sourceDir, lbRoot, date, exclude = new Set(), until 
 }
 
 // ------------------------------------------------------------------ packaging (honest, genre-native)
-const HASHTAGS = ['#leaderboard', '#satisfying', '#animation', '#physics', '#battle'];
+// Same genre set as the battle Shorts (docs/SEO.md), with #leaderboard in front.
+const HASHTAGS = ['#leaderboard', '#satisfying', '#animation', '#fantasy', '#physics'];
 function buildLeaderboardPackaging(lb) {
   const S = lb.season || { n: 0, week: lb.week, rounds: 0, weapons: 0 };
   const title = S.finale ? `Weapon Leaderboard 🏆 Season ${S.n} Finale` : `Weapon Leaderboard 🏆 Season ${S.n} · Week ${S.week}`;
   const times = S.rounds === 1 ? 'once' : `${S.rounds} times`;
   const format = `${S.weapons || lb.standings.length} weapons. Every weapon has fought every other weapon ${times} this season.`;
-  const prompt = S.finale ? `Who takes Season ${S.n + 1}? Comment your pick 👇` : `Who wins Season ${S.n}? Comment your pick 👇`;
+  // One-tap emoji vote (like the battle Shorts): the weapons' emojis, in table order.
+  const { EMOJI } = require('./packaging');
+  const emojis = lb.standings.map((s) => EMOJI[s.weapon]).filter(Boolean).join(' ');
+  const vote = emojis ? `Vote with an emoji ${emojis} 👇` : 'Comment your pick 👇';
+  const prompt = S.finale ? `Who takes Season ${S.n + 1}? ${vote}` : `Who wins Season ${S.n}? ${vote}`;
   const description = [title, format, prompt, '', HASHTAGS.join(' ')].join('\n');
   const caption = [title, `${format} Swipe for head-to-head ➡️`, prompt, '', HASHTAGS.join(' ')].join('\n');
   const tags = [...new Set(['weapon leaderboard', 'weapon tier list', 'who would win', 'weapon battle', 'season', 'satisfying', 'animation', 'shorts', ...lb.standings.map((s) => s.weapon)])];

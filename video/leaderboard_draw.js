@@ -200,6 +200,15 @@
       pixText('WEAPON', xName, headY, 4, TH.dim, 1, 'left');
       pixText('WINS-LOSSES', xRight, headY, 4, TH.dim, 1, 'right');
       ctx.fillStyle = C.line; ctx.fillRect(A.x + 12, A.y + 76, A.w - 24, 3);
+      // The two stat lines use ONE size for every row (the size that fits the longest one), so a
+      // row with crits doesn't get smaller type than a row without.
+      const statLines = (r) => [`AVG DMG ${r.avg_damage}`, `TOP ${r.best_hit}${r.crits ? ` - ${r.crits} ${r.crits === 1 ? 'CRIT' : 'CRITS'}` : ''}`];
+      const pctS0 = Math.max(3, Math.round(5 * sz));
+      const recW0 = Math.max(...rows.map((r) => Math.max(antonW('10-10', Math.round(104 * sz)), antonW(record(r), Math.round(104 * sz)))));
+      // line 1 sits between the record and the win % line, so it must clear both of them
+      const room1 = Math.min(xRight - recW0 - 26 - xName, xRight - pixW('100% WINS', pctS0) - 40 - xName);
+      const statS1 = Math.min(...rows.map((r) => fitScale(statLines(r)[0], Math.max(3, Math.round(5 * sz)), room1)));
+      const statS2 = Math.min(...rows.map((r) => fitScale(statLines(r)[1], Math.max(3, Math.round(4 * sz)), xRight - pixW('100% WINS', pctS0) - 30 - xName)));
       rows.forEach((r, i) => {
         const y0 = top + i * rowH, cy = y0 + rowH / 2;
         if (i < rows.length - 1) { ctx.fillStyle = C.line; ctx.fillRect(A.x + 12, y0 + rowH - 1, A.w - 24, 2); }
@@ -231,7 +240,6 @@
         pixText(pct, xRight, cy + 54 * sz, pctS, C.light, 1, 'right');
         // name (+ crown and title count from the Hall of Champions) + two short stat lines
         const maxW = xRight - recW - 26 - xName;
-        const maxW2 = xRight - pixW('100% WINS', pctS) - 30 - xName;
         const nameSize = fitAnton(r.displayName, Math.round(82 * sz), maxW - (r.titles ? 120 * sz : 0));
         anton(r.displayName, xName, cy - 52 * sz, nameSize, r.color);
         if (r.titles) {
@@ -239,10 +247,9 @@
           const cw = crown(cx0, cy - 56 * sz, Math.max(3, Math.round(6 * sz)));
           if (r.titles > 1) pixText(`×${r.titles}`, cx0 + cw / 2 + 8, cy - 52 * sz, Math.max(3, Math.round(5 * sz)), C.gold, 1, 'left');
         }
-        const l1 = `AVG DMG ${r.avg_damage}`;
-        const l2 = `TOP HIT ${r.best_hit}${r.crits ? ` - ${r.crits} ${r.crits === 1 ? 'CRIT' : 'CRITS'}` : ''}`;
-        pixText(l1, xName, cy + 12 * sz, fitScale(l1, Math.max(3, Math.round(5 * sz)), maxW), C.light, 1, 'left');
-        pixText(l2, xName, cy + 60 * sz, fitScale(l2, Math.max(3, Math.round(4 * sz)), maxW2), TH.dim, 1, 'left');
+        const [l1, l2] = statLines(r);
+        pixText(l1, xName, cy + 12 * sz, statS1, C.light, 1, 'left');
+        pixText(l2, xName, cy + 60 * sz, statS2, TH.dim, 1, 'left');
         ctx.restore();
         // finale: the season crown falls onto the #1 weapon's icon
         if (i === 0 && r.champion && o.crownDrop != null && o.crownDrop > 0) {
@@ -259,11 +266,15 @@
 
     // ---------- video frame (logical 1080x1920) ----------
     const T = data.timeline;
-    const VA = { x: 54, y: 316, w: 972, h: 1164 };
+    // Platform safe area (YouTube Shorts / Reels overlays): nothing below y ~1560 (title, channel,
+    // Subscribe) and nothing in the right ~150 px from mid-height down (like/comment/share).
+    // So the board ends at x 920 and everything ends above y 1560; the header is centred on the board.
+    const VA = { x: 70, y: 316, w: 850, h: 1030 };
+    const VCX = VA.x + VA.w / 2;
     function header(yTitle, ySub, yExplain, alpha = 1) {
-      anton('WEAPON LEADERBOARD', 540, yTitle, 92, TH.text, { align: 'center', alpha });
-      pixText(lines.head, 540, ySub, 6, SEA.finale ? C.gold : TH.text, alpha, 'center');
-      pixText(lines.explain, 540, yExplain, fitScale(lines.explain, 4, 1000), TH.dim, alpha, 'center');
+      anton('WEAPON LEADERBOARD', VCX, yTitle, fitAnton('WEAPON LEADERBOARD', 92, VA.w), TH.text, { align: 'center', alpha });
+      pixText(lines.head, VCX, ySub, fitScale(lines.head, 6, VA.w), SEA.finale ? C.gold : TH.text, alpha, 'center');
+      pixText(lines.explain, VCX, yExplain, fitScale(lines.explain, 4, VA.w), TH.dim, alpha, 'center');
     }
     function drawVideoFrame(t) {
       const sc = canvas.width / 1080;
@@ -276,26 +287,26 @@
         const k = clamp01((t - t0) / 0.35);
         return { a: k, dx: Math.round(40 * (1 - easeOut(k))), pct: easeOut((t - t0) / 0.5) };
       }, { hook: { text: SEA.finale ? 'WHO WON THE SEASON?' : 'WHO IS #1?', alpha: hookA }, crownDrop: T.crown != null ? clamp01((t - T.crown) / 0.45) : null });
-      if (lines.next) pixText(lines.next, 540, VA.y + VA.h + 34, 4, TH.dim, clamp01((t - T.rows[0]) / 0.3), 'center');
+      if (lines.next) pixText(lines.next, VCX, VA.y + VA.h + 34, fitScale(lines.next, 4, VA.w), TH.dim, clamp01((t - T.rows[0]) / 0.3), 'center');
       if (SEA.finale && champ) {
         // the champion lines replace the highlights in the finale
         const a1 = clamp01((t - T.highlights[0]) / 0.3), a2 = clamp01((t - T.highlights[1]) / 0.3);
         if (a1 > 0) {
           const txt = `${champ.displayName} WINS SEASON ${SEA.n}`;
-          anton(txt, 540, 1610, fitAnton(txt, 92, 960), champ.color, { align: 'center', alpha: a1 });
+          anton(txt, VCX, 1442, fitAnton(txt, 84, VA.w), champ.color, { align: 'center', alpha: a1 });
         }
         const nxt = `SEASON ${SEA.n + 1} STARTS NOW - EVERY WEAPON BACK TO 0`;
-        if (a2 > 0) pixText(nxt, 540, 1712, fitScale(nxt, 5, 980), TH.text, a2, 'center');
+        if (a2 > 0) pixText(nxt, VCX, 1522, fitScale(nxt, 5, VA.w), TH.text, a2, 'center');
         return;
       }
       const hs = (lb.highlights || []).slice(0, 3);
       hs.forEach((h, i) => {
         const a = clamp01((t - T.highlights[i]) / 0.3);
         if (a <= 0) return;
-        const y = 1588 + i * 100;
-        pixText(h.label, 54, y, 5, TH.dim, a, 'left');
+        const y = 1446 + i * 52;
+        pixText(h.label, VA.x, y, 4, TH.dim, a, 'left');
         const val = `${h.name} ${h.value}${h.unit ? ' ' + h.unit : ''}`;
-        anton(val, 1026, y - 2, fitAnton(val, 64, 560), h.color, { align: 'right', alpha: a });
+        anton(val, VA.x + VA.w, y - 2, fitAnton(val, 50, 480), h.color, { align: 'right', alpha: a });
       });
     }
 
@@ -310,7 +321,11 @@
       ctx.setTransform(sc, 0, 0, sc, 0, 0);
       // A flat strip at the very top: above the battle header even when the ability HUD has
       // pushed that header up (it starts at y ~82), so nothing of the battle is covered.
-      const txt = SEA.finale ? `BIGGEST HIT OF SEASON ${SEA.n}` : `SEASON ${SEA.n} - BIGGEST HIT SO FAR`;
+      // Say WHO hit whom: the battle's own damage popup sits at the contact point, which can be
+      // on the attacker (a ram), so the clip alone doesn't make it clear.
+      const R = lb.replay;
+      const who = R && R.attacker ? ` - ${String(R.attacker).toUpperCase()} ${R.amount} DMG${R.target ? ` ON ${String(R.target).toUpperCase()}` : ''}` : '';
+      const txt = (SEA.finale ? `BIGGEST HIT OF SEASON ${SEA.n}` : 'BIGGEST HIT SO FAR') + who;
       ctx.fillStyle = TH.bg; ctx.fillRect(0, 0, 1080, 72);
       pixText(txt, 540, 38, fitScale(txt, 5, 1000), CROWN.a, 1, 'center');
     }
