@@ -144,7 +144,9 @@ test('publishReel: errors before publish are definite failures; token scrubbed; 
     status: ({ reply }) => reply(200, { status_code: 'ERROR', status: 'Error: unsupported video' }),
   };
   for (const [step, resp] of Object.entries(cases)) {
-    const d = job(); const m = mockFetch({ [step]: resp });
+    const d = job();
+    // a failed upload whose container never finishes processing (real rupload: stuck IN_PROGRESS, 0 bytes)
+    const m = mockFetch(step === 'upload' ? { upload: resp, status: ({ reply }) => reply(200, { status_code: 'IN_PROGRESS' }) } : { [step]: resp });
     const r = await go(d, m);
     assert.equal(r.status, 'failed', step);
     assert.ok(!r.error.includes(TOKEN), `${step}: token scrubbed`);
@@ -174,6 +176,8 @@ test('publishReel: a failed upload to rupload is retried on a FRESH container (b
   const flaky = mockFetch({
     container: ({ reply }) => reply(200, { id: `1799900000000000${++conts}` }),
     upload: ({ reply }) => (++ups < 3 ? reply(400, { debug_info: { retriable: false, type: 'ProcessingFailedError', message: 'Request processing failed' } }) : reply(200, { success: true })),
+    // the containers whose upload failed stay IN_PROGRESS forever (nothing arrived)
+    status: ({ url, reply }) => reply(200, { status_code: /17999000000000003/.test(url) ? 'FINISHED' : 'IN_PROGRESS' }),
   });
   const d = job();
   const r = await go(d, flaky);
@@ -186,11 +190,44 @@ test('publishReel: a failed upload to rupload is retried on a FRESH container (b
   // the upload request carries no Content-Type (as in Meta's sample request)
   assert.ok(!Object.keys(flaky.calls[1].headers).some((h) => /content-type/i.test(h)));
   // all tries fail -> failed, uploadTries containers, never published
-  const d2 = job(); const always = mockFetch({ upload: [400, { debug_info: { type: 'ProcessingFailedError' } }] });
+  const d2 = job(); const always = mockFetch({ upload: [400, { debug_info: { type: 'ProcessingFailedError' } }], status: ({ reply }) => reply(200, { status_code: 'IN_PROGRESS' }) });
   const r2 = await go(d2, always, { uploadTries: 2 });
   assert.equal(r2.status, 'failed'); assert.match(r2.error, /2 tries/);
   assert.equal(always.calls.filter((c) => /\/media$/.test(c.url)).length, 2);
   assert.ok(!always.calls.some((c) => /media_publish/.test(c.url)));
+});
+
+test('publishReel: rupload says ProcessingFailedError but the container FINISHED anyway -> that container is published, once', async () => {
+  // Real-world (2026-11-14): 5/5 tries answered ProcessingFailedError at 1.4 MB/s uplink, yet the
+  // last container reported FINISHED ("Media has been uploaded and it is ready to be published").
+  // A failed try's container is checked before a fresh one is made, and once more at the end.
+  const PFE = [400, { debug_info: { retriable: false, type: 'ProcessingFailedError', message: 'Request processing failed' } }];
+  let conts = 0;
+  const m = mockFetch({
+    container: ({ reply }) => reply(200, { id: `1799900000000000${++conts}` }),
+    upload: PFE,
+    status: ({ url, reply }) => reply(200, { status_code: /17999000000000001/.test(url) ? 'FINISHED' : 'IN_PROGRESS' }),
+  });
+  const d = job();
+  const r = await go(d, m);
+  assert.equal(r.status, 'uploaded');
+  assert.equal(conts, 1, 'no fresh container once the failed one turned out fine');
+  const pubs = m.calls.filter((c) => /media_publish/.test(c.url));
+  assert.equal(pubs.length, 1); assert.equal(JSON.parse(pubs[0].body).creation_id, '17999000000000001');
+  assert.equal(uploads.readInstagram(d, 'j').container_id, '17999000000000001');
+  // every try failed; the second container finishes only on a late check -> it is the one published
+  const seen = {}; let c2 = 0;
+  const late = mockFetch({
+    container: ({ reply }) => reply(200, { id: `1799900000000000${++c2}` }),
+    upload: PFE,
+    status: ({ url, reply }) => { const id = url.match(/(1799900000000000\d)/)[1]; seen[id] = (seen[id] || 0) + 1; return reply(200, { status_code: id === '17999000000000002' && seen[id] >= 2 ? 'FINISHED' : 'IN_PROGRESS' }); },
+  });
+  const d2 = job();
+  const r2 = await go(d2, late, { uploadTries: 2 });
+  assert.equal(r2.status, 'uploaded'); assert.equal(c2, 2);
+  const pubs2 = late.calls.filter((c) => /media_publish/.test(c.url));
+  assert.equal(pubs2.length, 1); assert.equal(JSON.parse(pubs2[0].body).creation_id, '17999000000000002');
+  assert.equal(uploads.readInstagram(d2, 'j').attempts, 1);
 });
 
 test('publishReel: a publish that may have gone through is UNCERTAIN and blocks every retry', async () => {

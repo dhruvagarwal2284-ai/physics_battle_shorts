@@ -77,7 +77,7 @@ async function checkAccount(cfg, opts = {}) {
  * { status: 'uploaded'|'failed'|'uncertain'|'skipped'|'not_attempted'|'already_uploaded', ... }.
  * @param o.jobDir, o.jobId, o.cfg, o.runKey, o.log, o.fetchImpl, o.pollMs, o.maxPolls, o.uploadTries, o.uploadRetryMs
  */
-async function publishReel({ jobDir, jobId, cfg, runKey = null, log = () => {}, fetchImpl, pollMs = 5000, maxPolls = 60, uploadTries = 5, uploadRetryMs = 20000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+async function publishReel({ jobDir, jobId, cfg, runKey = null, log = () => {}, fetchImpl, pollMs = 5000, maxPolls = 60, uploadTries = 5, uploadRetryMs = 20000, lateChecks = 6, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const cur = uploads.readInstagram(jobDir, jobId);
   if (cur.status === 'uploaded') return { status: 'already_uploaded', media_id: cur.media_id, permalink: cur.permalink || null };
   if (cur.status === 'uploading') return { status: 'uncertain', container_id: cur.container_id || null, error: `an earlier Instagram attempt (${cur.attempt_started_at}) never reported back; check the account and reconcile (docs/INSTAGRAM_SETUP.md)` };
@@ -118,7 +118,28 @@ async function publishReel({ jobDir, jobId, cfg, runKey = null, log = () => {}, 
     // for a minute at a time): it uses up a try instead of ending the attempt. A 4xx (bad token,
     // missing permission) is a real refusal and still ends it at once.
     const transient = (e) => e instanceof GraphError && (e.network || (e.status != null && e.status >= 500));
+    // rupload can answer ProcessingFailedError (or time out) although the bytes arrived: the
+    // container then reports FINISHED ("Media has been uploaded and it is ready to be
+    // published"). Measured 2026-11-14: 5/5 tries "failed" at 1.4 MB/s, the 5th container was
+    // FINISHED; the others stayed IN_PROGRESS forever (nothing arrived). So before a fresh
+    // container, and in a few late rounds after the last try, ask the failed containers; the
+    // first FINISHED one is used. Only one container is ever published.
+    const failedContainers = [];
+    const finishedFailed = async () => {
+      for (const id of failedContainers) {
+        let s;
+        try { s = await c.call('GET', `${c.graph}/${id}?fields=status_code,status`); } catch (e) { if (!transient(e)) throw e; continue; }
+        if (s && s.status_code === 'FINISHED') return id;
+      }
+      return null;
+    };
+    const rescue = (id) => {
+      containerId = id; lastUploadError = null;
+      uploads.updateInstagram(jobDir, jobId, { container_id: id });
+      log(`${jobId} instagram: container ${id} FINISHED although its upload reported an error; using it`);
+    };
     for (let t = 1; t <= uploadTries; t++) {
+      if (failedContainers.length) { const ok = await finishedFailed(); if (ok) { rescue(ok); break; } }
       let cont;
       try {
         cont = await c.call('POST', `${c.graph}/${cfg.instagramUserId}/media`, { json: {
@@ -143,9 +164,15 @@ async function publishReel({ jobDir, jobId, cfg, runKey = null, log = () => {}, 
         break;
       } catch (e) {
         lastUploadError = e;
+        failedContainers.push(containerId);
         log(`${jobId} instagram: upload try ${t}/${uploadTries} (container ${containerId}) failed: ${e.message}`);
         if (t < uploadTries) await sleep(uploadRetryMs * t); // 20, 40, 60, 80 s: failures come in clusters
       }
+    }
+    for (let k = 0; lastUploadError && failedContainers.length && k < lateChecks; k++) {
+      await sleep(uploadRetryMs);
+      const ok = await finishedFailed();
+      if (ok) rescue(ok);
     }
     if (lastUploadError) return fail(`${lastUploadError.message} (after ${uploadTries} tries)`);
     // 4. wait for processing
