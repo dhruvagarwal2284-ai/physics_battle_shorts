@@ -7,12 +7,12 @@
 // Pure drawing: reads body poses and fx/game state, never mutates them, so every
 // frame is a pure function of the battle state (parallel workers stay seamless).
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./shapes'), require('./glyphs'), require('./arena_art'), require('./backdrops'));
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./shapes'), require('./glyphs'), require('./arena_art'), require('./backdrops'), require('./challenge_render'));
   else {
     const PBS = (root.PBS = root.PBS || {});
-    PBS.renderer = factory(PBS.shapes, PBS.glyphs, PBS.arenaArt, PBS.backdrops);
+    PBS.renderer = factory(PBS.shapes, PBS.glyphs, PBS.arenaArt, PBS.backdrops, PBS.challengeRender);
   }
-})(typeof self !== 'undefined' ? self : this, function (S, G, ART, BD) {
+})(typeof self !== 'undefined' ? self : this, function (S, G, ART, BD, CR) {
   'use strict';
 
   const FONT = '"Anton", "Arial Narrow", Impact, sans-serif';
@@ -51,6 +51,142 @@
     };
   }
 
+  // ---------- Season 2 presentation layout (pure, testable without a canvas) ----------
+  const s2Str = (v) => (typeof v === 'string' && v.trim() ? v.trim().toUpperCase() : null);
+  /** Persistent kind tag text: EXHIBITION / COMMUNITY PICK / SEMIFINAL n / FINAL ('new' = NEW chips only). */
+  function s2TagLabel(pres) {
+    // First of tag / tag_secondary with a board kind (an exhibition is tag 'new' + tag_secondary 'exhibition').
+    for (const t of [pres.tag, pres.tag_secondary]) {
+      if (!t || typeof t !== 'object') continue;
+      if (t.kind === 'bracket') { const txt = s2Str(t.text); if (txt) return { kind: 'bracket', text: txt }; }
+      if (t.kind === 'exhibition') return { kind: t.kind, text: s2Str(t.text) || 'EXHIBITION' };
+      if (t.kind === 'community_pick') return { kind: t.kind, text: s2Str(t.text) || 'COMMUNITY PICK' };
+    }
+    return null;
+  }
+  /** Fighter ids marked new (tag / tag_secondary `new_fighters`), lower-case. */
+  function s2NewFighters(pres) {
+    const out = [];
+    for (const t of [pres.tag, pres.tag_secondary]) {
+      if (t && typeof t === 'object' && Array.isArray(t.new_fighters)) for (const n of t.new_fighters) out.push(String(n).toLowerCase());
+    }
+    return out;
+  }
+  /**
+   * Where each Season 2 presentation piece goes, from battle.json `presentation` alone. Every piece
+   * exists only when its field does (no field => no piece => Season 1 frames unchanged).
+   *   sides       [{ name, color, slot: 'fighter_a'|'fighter_b' }] left combatant first
+   *   headerNames { left: {x0, x1, y}, right: {...} } header name boxes (for NEW chips), optional
+   * Returns { hook, episode, tag, card: [...], news: [...], loop, pieces: [all, with boxes] }; boxes
+   * are {x0, y0, x1, y1} in the 1080x1920 layout.
+   */
+  function s2Layout(pres, L, sides, headerNames) {
+    const out = { hook: null, episode: null, tag: null, card: [], news: [], loop: false, pieces: [] };
+    if (!pres || typeof pres !== 'object') return out;
+    const A = L.arena, FH = G.FONT_H + 2;
+    const box = (x0, y0, w, h) => ({ x0: Math.round(x0), y0: Math.round(y0), x1: Math.round(x0 + w), y1: Math.round(y0 + h) });
+    const add = (p) => { out.pieces.push(p); return p; };
+    const chipW = (text, s, icon) => G.textWidth(text) * s + 4 * s + (icon ? (G.ICONS[icon][0].length + 2) * s + s : 0);
+    const chipH = (s) => (FH + 4) * s;
+    out.loop = pres.loop === true && !!L.loop;
+    // 1. cold-open line (replaces hook.text, same position; one shared fit rule for every text).
+    const co = pres.cold_open && typeof pres.cold_open === 'object' ? s2Str(pres.cold_open.text) : null;
+    if (co && L.hook && L.coldOpen) {
+      const H = L.hook, tw = G.textWidth(co);
+      const scale = Math.max(1, Math.min(H.scale, Math.floor((A.w - 2 * L.coldOpen.margin) / tw)));
+      const y = A.y + A.h * H.y, w = tw * scale, h = FH * scale;
+      out.hook = add({ id: 'cold_open', text: co, scale, x: L.width / 2, y, box: box(L.width / 2 - w / 2, y - h / 2, w, h) });
+    }
+    // 2 + 6. Top row of the arena: episode marker (or the plain season tag), then the kind tag chip,
+    // all left of the channel credit in the top-right corner.
+    const T = L.seasonTag, W = L.watermark, TG = L.tag;
+    const rowY = A.y + T.pad + FH * T.scale / 2;
+    const creditX0 = W && W.text ? A.x + A.w - W.pad - G.textWidth(W.text) * W.scale : A.x + A.w - T.pad;
+    let x = A.x + T.pad;
+    const ep = pres.episode && typeof pres.episode === 'object' ? s2Str(pres.episode.text) : null;
+    const tl = TG ? s2TagLabel(pres) : null;
+    const tagW = tl ? chipW(tl.text, TG.scale) : 0;
+    if (ep && L.episode) {
+      const E = L.episode, room = creditX0 - TG.creditGap - x - (tl ? TG.gap + tagW : 0);
+      let s = E.scale;
+      while (s > E.minScale && G.textWidth(ep) * s > room) s--;
+      const w = G.textWidth(ep) * s, h = FH * s;
+      out.episode = add({ id: 'episode', text: ep, scale: s, x, y: rowY, alpha: E.alpha, box: box(x, rowY - h / 2, w, h) });
+      x += w + TG.gap;
+    } else if (Number.isInteger(pres.season) && pres.season > 0 && T) {
+      x += G.textWidth(T.format.replace('{n}', String(pres.season))) * T.scale + TG.gap;
+    }
+    if (tl) {
+      const s = TG.scale, h = chipH(s);
+      out.tag = add({ id: 'tag', kind: tl.kind, text: tl.text, scale: s, color: TG.colors[tl.kind] || '#f2f2f0', box: box(x, rowY - h / 2, tagW, h) });
+    }
+    // 6 (new). NEW chip beside each new fighter's header name (left fighter: before it, right: after it).
+    const NT = L.newTag, nf = s2NewFighters(pres);
+    if (NT && nf.length && headerNames) {
+      sides.forEach((sd) => {
+        if (!nf.includes(String(sd.name).toLowerCase())) return;
+        // The header box showing this fighter's name (matched by text, so a swapped header still works).
+        const which = ['left', 'right'].find((k) => headerNames[k] && (headerNames[k].text == null || headerNames[k].text === sd.displayName));
+        const hb = which && headerNames[which];
+        if (!hb) return;
+        const s = NT.scale, w = chipW('NEW', s), h = chipH(s);
+        const cy = Math.max(hb.y, (L.safe ? L.safe.top : 0) + h / 2 + 2);
+        const x0 = which === 'left' ? hb.x0 - NT.gap - w : hb.x1 + NT.gap;
+        out.news.push(add({ id: 'new', who: sd.name, text: 'NEW', scale: s, color: NT.color, box: box(x0, cy - h / 2, w, h) }));
+      });
+    }
+    // 3 + 4 + 5. Pre-fight card in the lower arena: per fighter its record line (team colour) and
+    // up to 2 badges (left fighter left-aligned, right fighter right-aligned), then the vote prompt.
+    const PF = L.preFight;
+    if (PF) {
+      const recs = pres.records && typeof pres.records === 'object' ? pres.records : {};
+      const bdg = pres.badges && typeof pres.badges === 'object' ? pres.badges : {};
+      const rows = sides.map((sd) => ({
+        sd,
+        rec: recs[sd.slot] && typeof recs[sd.slot] === 'object' ? s2Str(recs[sd.slot].text) : null,
+        badges: (Array.isArray(bdg[sd.slot]) ? bdg[sd.slot] : []).map(s2Str).filter(Boolean).slice(0, 2),
+      }));
+      const span = PF.xMax - PF.xMin;
+      let rs = PF.scale; // one shared scale for both record lines
+      while (rs > PF.minScale && rows.some((r) => r.rec && G.textWidth(r.rec) * rs > span)) rs--;
+      let y = PF.top;
+      rows.forEach((r, i) => {
+        if (!r.rec && !r.badges.length) return;
+        const align = i === 0 ? 'left' : 'right';
+        if (r.rec) {
+          const w = G.textWidth(r.rec) * rs, h = FH * rs, x0 = align === 'left' ? PF.xMin : PF.xMax - w;
+          out.card.push(add({ id: 'record', slot: r.sd.slot, text: r.rec, scale: rs, color: r.sd.color, box: box(x0, y, w, h) }));
+          y += h + PF.lineGap;
+        }
+        if (r.badges.length) {
+          const s = PF.badgeScale, h = chipH(s), gap = 4 * s;
+          const chips = r.badges.map((t) => {
+            const icon = t === 'CHAMPION' ? 'crown' : null;
+            const color = t === 'CHAMPION' ? PF.badge.champion : /WIN STREAK$/.test(t) ? r.sd.color : PF.badge.rematch;
+            return { text: t, icon, color, w: chipW(t, s, icon) };
+          });
+          const total = chips.reduce((n, c) => n + c.w, 0) + gap * (chips.length - 1);
+          let cx = align === 'left' ? PF.xMin : PF.xMax - total;
+          for (const c of chips) {
+            out.card.push(add({ id: 'badge', slot: r.sd.slot, text: c.text, icon: c.icon, scale: s, color: c.color, box: box(cx, y, c.w, h) }));
+            cx += c.w + gap;
+          }
+          y += h;
+        }
+        y += PF.blockGap;
+      });
+      const vp = pres.vote_prompt && typeof pres.vote_prompt === 'object' ? s2Str(pres.vote_prompt.text) : null;
+      if (vp) {
+        let s = PF.voteScale;
+        while (s > 2 && G.textWidth(vp) * s > span) s--;
+        const w = G.textWidth(vp) * s, h = FH * s;
+        if (out.card.length) y += PF.voteGap - PF.blockGap;
+        out.card.push(add({ id: 'vote_prompt', text: vp, scale: s, color: '#f2f2f0', box: box((PF.xMin + PF.xMax) / 2 - w / 2, y, w, h) }));
+      }
+    }
+    return out;
+  }
+
   function createRenderer(canvas, battle, opts) {
     const { layout, objects, scenario } = opts;
     const ctx = canvas.getContext('2d');
@@ -59,6 +195,9 @@
     const st = battle.state;
     const fx = st.fx;
     const [left, right] = st.combatants;
+    // Screen order for the HUD (header, ability rows, loadout, bottom stats): swap_sides starts
+    // fighter_a on the RIGHT, so its name/stats go right too. left/right stay the logical sides.
+    const [scrL, scrR] = st.swapSides ? [right, left] : [left, right];
     const projObj = scenario.projectile ? objects[scenario.projectile] : null;
     // Presentation-only extras set per job by the service (never read by the simulation):
     // the defending season champion's crown.
@@ -66,6 +205,15 @@
     const crownOn = presentation.crown && L.crown ? presentation.crown : null;
     // ...and the season this battle counts for ("S1" under the stats).
     const seasonN = Number.isInteger(presentation.season) && presentation.season > 0 && L.seasonTag ? presentation.season : null;
+    // Season 2 extras (cold-open line, episode marker, records, badges, vote prompt, tags, loop
+    // ending): laid out once by s2Layout after the header is painted; nothing when the fields are absent.
+    const headerNames = {};
+    const loopOn = presentation.loop === true && !!L.loop;
+    // WS8 challenge mode (engine state.challenge): its own header goal, HUD, targets and result band.
+    const CHR = st.challenge && CR ? CR.create({
+      ctx, L, TH, A, P, st, fx, S, ART, hubWorld: (c) => battle.hubWorld(c), drawFighter: (c) => drawFighter(c), text: (...a) => text(...a),
+      drawSprite: (...a) => drawSprite(...a), drawBaked: (...a) => drawBaked(...a), pixText: (...a) => pixText(...a), pixTextW: (s, k) => pixTextW(s, k),
+    }) : null;
 
     const baked = new Map();
     const spriteOf = (obj) => {
@@ -143,13 +291,13 @@
       c.restore();
       // Header: SWORD [icon] VS [icon] BOW  (a little higher when the ability HUD needs the room)
       const H = L.header, fs = H.fontSize, icon = H.iconSize;
-      const HY = H.y - (st.abil && L.abilityHud ? L.abilityHud.headerShift : 0);
-      const parts = [
-        { t: left.displayName, col: left.color, gap: 18 },
-        { icon: left.obj, gap: 34 },
+      const HY = H.y - (st.abil && L.abilityHud ? L.abilityHud.headerShift : 0) - (CHR ? CHR.headerShift : 0); // WS8: room for the challenge HUD
+      const parts = CHR ? CHR.headerParts(scrL) : [
+        { t: scrL.displayName, col: scrL.color, gap: 18 },
+        { icon: scrL.obj.icon || scrL.obj, gap: 34 }, // WS2: a multi-body fighter (flail) has its own header icon
         { t: 'VS', col: TH.text, gap: 34, small: true },
-        { icon: right.obj, gap: 18 },
-        { t: right.displayName, col: right.color, gap: 0 },
+        { icon: scrR.obj.icon || scrR.obj, gap: 18 },
+        { t: scrR.displayName, col: scrR.color, gap: 0 },
       ];
       const tw = (s, size) => { c.font = `${size}px ${FONT}`; return c.measureText(s).width; };
       for (const p of parts) p.w = p.icon ? icon : tw(p.t, p.small ? fs * 0.72 : fs);
@@ -176,6 +324,8 @@
         }
         x += p.w + p.gap;
       }
+      // Header name boxes (anchors for Season 2 NEW chips; measuring only, nothing drawn here).
+      { let hx = L.width / 2 - total / 2; parts.forEach((p, i) => { if (i === 0) headerNames.left = { x0: hx, x1: hx + p.w, y: HY, text: p.t }; if (i === parts.length - 1) headerNames.right = { x0: hx, x1: hx + p.w, y: HY, text: p.t }; hx += p.w + p.gap; }); }
       void saved;
     })();
 
@@ -317,6 +467,31 @@
       c.fillStyle = ART.STEEL.d; c.fillRect(-f.len / 2 + 2, -P, f.len - 4, P);
       c.restore();
       drawBaked(c, spikeRows.get(n), f.pos.x, f.pos.y, f.angle);
+    }
+    /**
+     * WS6 arena event (rising spikes; only when st.arenaEvent exists). Each zone is a steel
+     * slot in the floor; the spike row is drawn at the collider's tip line and clipped at the
+     * floor, so what shows is exactly what is out of the ground. Warning: the tips peek out
+     * and a small blinking pixel "!" (steel light, 1-px dark outline) sits above each slot.
+     */
+    function drawArenaEvent() {
+      const ae = st.arenaEvent, fy = ae.floorY, spikeRows = artCache().rows;
+      for (const z of ae.zones) {
+        const w = z.x1 - z.x0, n = z.teeth;
+        if (!spikeRows.has(n)) spikeRows.set(n, ART.spikeRow(n));
+        ctx.fillStyle = S.PIXEL_OUTLINE; ctx.fillRect(Math.round(z.x0) - 2, Math.round(fy) - 4, Math.round(w) + 4, 8);
+        ctx.fillStyle = ART.STEEL.d; ctx.fillRect(Math.round(z.x0), Math.round(fy) - 2, Math.round(w), 4);
+        if (ae.lift > 0) {
+          ctx.save(); ctx.beginPath(); ctx.rect(z.x0 - 4, fy - ae.height - 8, w + 8, ae.height + 8 - 2); ctx.clip();
+          drawBaked(ctx, spikeRows.get(n), z.cx, Math.round(z.top + ae.height), 0);
+          ctx.restore();
+        }
+        if (ae.phase === 'warn' && Math.floor(ae.p / 0.2) % 2 === 0) {
+          const s = 6, y = Math.round(fy - ae.height - 46);
+          for (const [dx, dy] of [[-s, 0], [s, 0], [0, -s], [0, s]]) pixText('!', z.cx + dx, y + dy, s, S.PIXEL_OUTLINE, 1, 'center');
+          pixText('!', z.cx, y, s, ae.uiColor, 1, 'center');
+        }
+      }
     }
     /**
      * Pads: the obstacle itself is plain stone (same as every other ramp / ledge); its
@@ -587,7 +762,7 @@
       if (!AB) return;
       const cdS = st.countdown && st.countdown.stages;
       const showF = cdS && cdS.length ? cdS[cdS.length - 1].frame : 0;
-      for (const [side, c] of [['left', left], ['right', right]]) {
+      for (const [side, c] of [['left', scrL], ['right', scrR]]) {
         const list = slotsOf(c);
         list.forEach((s, i) => {
           const y = A.y - HUD.bottomGap - HUD.rowH / 2 - (list.length - 1 - i) * (HUD.rowH + HUD.rowGap);
@@ -659,9 +834,11 @@
     /** Cold open only: "WHO WINS?" over the upper arena while the fight starts, then fades. */
     function drawHook() {
       const H = L.hook;
+      if (CHR) return CHR.drawHook(H); // WS8
       if (!H || !st.countdown || !st.countdown.cold || st.time >= H.until) return;
       const a = clamp01((H.until - st.time) / H.fade);
-      pixText(H.text, L.width / 2, A.y + A.h * H.y, H.scale, TH.text, a, 'center');
+      // A job's cold_open.text (REMATCH! / SEASON 2 OPENER / ...) replaces the line, fitted to the arena.
+      pixText(S2.hook ? S2.hook.text : H.text, L.width / 2, A.y + A.h * H.y, S2.hook ? S2.hook.scale : H.scale, TH.text, a, 'center');
     }
 
     /**
@@ -676,7 +853,7 @@
       const inA = clamp01((t - 12) / 8), out = clamp01((fightF + 10 - t) / 12);
       const a = Math.min(inA, out);
       if (a <= 0) return;
-      const cols = [left, right].map((c) => ({ c, list: slotsOf(c) }));
+      const cols = [scrL, scrR].map((c) => ({ c, list: slotsOf(c) }));
       const colW = (A.w - O.colGap) / 2;
       const y0 = A.y + A.h * O.y - ((Math.max(...cols.map((x) => x.list.length)) + 1) * O.rowH) / 2;
       cols.forEach(({ c, list }, ci) => {
@@ -707,6 +884,8 @@
         const lx = c.obj.muzzle.x - projObj.geometry.tip + 4;
         drawSprite(projObj, 'normal', o.x + Math.cos(b.angle) * lx, o.y + Math.sin(b.angle) * lx, b.angle);
       }
+      // WS2: extra bodies of a multi-body fighter (flail chain links + ball), drawn under the handle.
+      if (c.obj.drawExtras) c.obj.drawExtras(ctx, c, { variant, drawSprite });
       drawSprite(c.obj, variant, o.x, o.y, b.angle);
       // Wind-up flicker: the fighter's sprite pulses in the ability colour while a
       // 'charge' telegraph is winding up (engine WINDUP state).
@@ -781,6 +960,8 @@
         const k = pp.age / pp.life;
         ctx.save();
         ctx.globalAlpha = k < 0.55 ? 1 : 1 - (k - 0.55) / 0.45;
+        // Loop ending: the round-end call gives way as the (earlier) result band fades in.
+        if (loopOn && pp.still && fx.banner) ctx.globalAlpha *= 1 - clamp01((st.time - fx.banner.t0 - L.loop.bandDelay) / 0.12);
         const s = pp.age < 0.06 ? 1.15 : 1;
         // Keep the whole label inside the arena (a long "SPIKES -4" next to a side wall
         // would otherwise be cut off by the border). Presentation only.
@@ -805,8 +986,9 @@
      *               arrows fired so far)
      */
     function drawStats() {
+      if (CHR) return CHR.drawHud(); // WS8: no bottom stats; the HUD sits in the arena's top row
       const y = L.stats.y, fs = L.stats.fontSize, fs2 = L.stats.subFontSize || Math.round(fs * 0.8);
-      for (const [c, side] of [[left, 'left'], [right, 'right']]) {
+      for (const [c, side] of [[scrL, 'left'], [scrR, 'right']]) {
         const total = (fx.dmg && fx.dmg[c.name]) || 0;
         const label = 'Damage: ', num = String(total);
         const edge = side === 'left' ? A.x : A.x + A.w;
@@ -840,7 +1022,7 @@
 
     /** Season tag: dim pixel "SEASON <n>" in the arena's top-left corner (mirrors the watermark). */
     function drawSeasonTag() {
-      if (!seasonN) return;
+      if (!seasonN || S2.episode) return; // the S2 episode marker replaces it (same corner)
       const T = L.seasonTag;
       pixText(T.format.replace('{n}', String(seasonN)), A.x + T.pad, A.y + T.pad + (G.FONT_H + 2) * T.scale / 2, T.scale, TH.text, T.alpha, 'left');
     }
@@ -848,7 +1030,8 @@
     function drawResult() {
       const b = fx.banner;
       if (!b) return;
-      const age = st.time - b.t0 - 0.9; // after the K.O. / TIME! call
+      if (CHR) return CHR.drawResult(b); // WS8
+      const age = st.time - b.t0 - (loopOn ? L.loop.bandDelay : 0.9); // after the K.O. / TIME! call (earlier for a loop ending)
       if (age <= 0) return;
       const a = clamp01(age / 0.25);
       const w = st.winner;
@@ -874,6 +1057,65 @@
       ctx.restore();
     }
 
+    // ---------- Season 2 presentation (each piece only when its presentation field is present) ----------
+    const slotOf = (c) => {
+      const R = presentation.records && typeof presentation.records === 'object' ? presentation.records : {};
+      for (const k of ['fighter_a', 'fighter_b']) if (R[k] && R[k].weapon === c.name) return k;
+      if (scenario.left && scenario.right && scenario.left !== scenario.right) {
+        if (c.name === scenario.left) return 'fighter_a';
+        if (c.name === scenario.right) return 'fighter_b';
+      }
+      return c === left ? 'fighter_a' : 'fighter_b';
+    };
+    // Card rows in SCREEN order (swap_sides starts fighter_a on the right, so its record goes right).
+    const S2 = s2Layout(presentation, L, (st.swapSides ? [right, left] : [left, right]).map((c) => ({ name: c.name, displayName: c.displayName, color: c.color, slot: slotOf(c) })), headerNames);
+    /** Flat pixel chip: dark outline ring, dark tinted fill, pixel text (optional pixel icon first). */
+    function drawChip(p, alpha) {
+      const s = p.scale, b = p.box, w = b.x1 - b.x0, h = b.y1 - b.y0, cy = (b.y0 + b.y1) / 2;
+      ctx.save(); ctx.globalAlpha *= alpha;
+      ctx.fillStyle = S.PIXEL_OUTLINE; ctx.fillRect(b.x0, b.y0, w, h);
+      ctx.fillStyle = mixHex(p.color, TH.ink, 0.8); ctx.fillRect(b.x0 + s, b.y0 + s, w - 2 * s, h - 2 * s);
+      ctx.restore();
+      let tx = b.x0 + 2 * s;
+      if (p.icon) {
+        const CR = L.crown || {}, img = iconImg(p.icon, { color: CR.color || p.color, color2: CR.color2 || p.color });
+        ctx.save(); ctx.globalAlpha *= alpha; ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(img, Math.round(tx), Math.round(cy - img.height * s / 2), img.width * s, img.height * s);
+        ctx.restore();
+        tx += img.width * s + s;
+      }
+      pixText(p.text, tx, cy, s, p.color, alpha, 'left');
+    }
+    /** Episode marker + kind tag on the arena's top row (persistent, under everything that moves). */
+    function drawS2Board() {
+      if (S2.episode) { const E = S2.episode; pixText(E.text, E.x, E.y, E.scale, TH.text, E.alpha, 'left'); }
+      if (S2.tag) drawChip(S2.tag, 1);
+    }
+    /** Pre-fight card (records, badges, vote prompt) during the cold open, then a short fade. */
+    function drawPreFight() {
+      if (!S2.card.length || !st.countdown || !st.countdown.cold) return;
+      const PF = L.preFight, a = clamp01((PF.until - st.time) / PF.fade);
+      if (a <= 0) return;
+      for (const p of S2.card) {
+        if (p.id === 'badge') drawChip(p, a);
+        else pixText(p.text, p.box.x0, (p.box.y0 + p.box.y1) / 2, p.scale, p.color, a, 'left');
+      }
+    }
+    /** NEW chips beside new fighters' header names (persistent). */
+    function drawNewTags() { for (const p of S2.news) drawChip(p, 1); }
+    // Loop ending: the frame-0 composition (cover: header, fighters at spawn, cold-open line) is
+    // captured once at construction; over the last `loop.fade` s of the result hold the final frame
+    // dissolves into it, so the last frame equals frame 0 and a platform replay continues seamlessly.
+    let loopSnap = null;
+    function drawLoopOut() {
+      if (!loopOn || !loopSnap || st.endTime == null) return;
+      const F = L.loop.fade;
+      let k = clamp01((st.time - (st.endTime - F)) / F);
+      if (k <= 0) return;
+      if (k > 1 - 1e-6) k = 1;
+      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = k; ctx.drawImage(loopSnap, 0, 0); ctx.restore();
+    }
+
     // ---------- frame ----------
     function render() {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -886,17 +1128,21 @@
       if (sh > 0.05) ctx.translate(Math.round(Math.sin(st.frame * 2.3) * sh), Math.round(Math.cos(st.frame * 3.1) * sh));
       drawWatermark();
       drawSeasonTag();
+      drawS2Board();
+      drawPreFight();
       if (st.hazards) drawPads();
       drawProjectiles((p) => p.state === 'stuck' || p.state === 'loose');
       drawProjectiles((p) => p.state === 'embedded');
       if (st.hazards) drawPendulums();
+      if (st.arenaEvent) drawArenaEvent(); // WS6
+      if (CHR) { CHR.drawBoard(); CHR.drawTargets(); } // WS8: spike stages, crate chips, dummy / crates
       drawZones();
       drawTrails();
       const order = st.loser ? [st.loser, st.winner] : [left, right];
-      for (const c of order) drawFighter(c);
+      for (const c of (CHR ? [left] : order)) drawFighter(c);
       drawProjectiles((p) => p.state === 'flying');
       drawStatuses();
-      for (const c of order) drawHp(c);
+      for (const c of (CHR ? [left] : order)) drawHp(c);
       drawTelegraphs();
       drawEffects();
       drawTags();
@@ -910,10 +1156,19 @@
       drawHook();
       drawResult();
       drawStats();
+      drawNewTags();
+      drawLoopOut();
     }
 
-    return { render };
+    if (loopOn && st.frame === 0) {
+      // save/restore: the first real frame then starts from the same context state as without a loop
+      ctx.save(); render(); ctx.restore();
+      loopSnap = makeCanvas(canvas.width, canvas.height);
+      loopSnap.getContext('2d').drawImage(canvas, 0, 0);
+    }
+
+    return { render, presentationLayout: () => S2 };
   }
 
-  return { createRenderer };
+  return { createRenderer, s2Layout };
 });

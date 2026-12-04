@@ -61,7 +61,7 @@ function createLeaderboardStore({ cfg, log = () => {}, runner = null, timeoutMs 
       dir: s.dir, video_abs_path: s.status === 'complete' ? path.join(s.dir, 'video.mp4') : null,
       files, slides, qa, metadata,
       week: lb ? lb.week : null, season: lb && lb.season ? lb.season.n : null, finale: !!(lb && lb.season && lb.season.finale), total_battles: lb ? lb.total_battles : null,
-      standings: lb ? lb.standings.map((r) => ({ rank: r.rank, weapon: r.weapon, battles: r.battles, wins: r.wins, losses: r.losses, draws: r.draws, win_pct: r.win_pct, change: r.change })) : null,
+      standings: lb ? lb.standings.map((r) => ({ rank: r.rank, weapon: r.weapon, battles: r.battles, wins: r.wins, losses: r.losses, draws: r.draws, win_pct: r.win_pct, change: r.change, points: r.points })) : null,
       upload: uploads.readUpload(s.dir, s.id), instagram: uploads.readInstagram(s.dir, s.id),
     };
   }

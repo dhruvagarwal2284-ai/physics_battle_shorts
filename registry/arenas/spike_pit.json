@@ -22,5 +22,13 @@
         "hazard": { "label": "SPIKES", "min_speed": 400, "ref_speed": 1100, "damage": 4, "max_damage": 6, "cooldown": 0.7, "knockback": 150 } },
       { "type": "ledge", "x": 0.5, "y": 0.56, "w": 180, "h": 26, "angle": 0.1, "bevel": 11, "friction": 0.12, "restitution": 0.5, "keel": 40 }
     ]
+  },
+  "balance_by_scenario_s2": {
+    "hammer_vs_bow": { "hammer_power": 0.65 },
+    "hammer_vs_shield": { "hammer_power": 0.95 },
+    "shield_vs_bow": { "shield_power": 0.7 },
+    "sword_vs_bow": { "sword_power": 0.6 },
+    "sword_vs_hammer": { "sword_power": 1 },
+    "sword_vs_shield": { "sword_power": 1 }
   }
 }

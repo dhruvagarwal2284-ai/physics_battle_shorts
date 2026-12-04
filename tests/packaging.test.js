@@ -109,7 +109,7 @@ test('packaging: localized titles/descriptions for every language, weapon names 
     assert.deepEqual(packagingProblems(p, p.facts, { winner: s.spec.fighters[0] }), []);
   }
   // a weapon with no translation simply gets no localization
-  const f = preFightFacts({ plan: { scenario_id: 'x', seed: 1, arena: 'open', abilities: {} }, spec: { fighters: ['sword', 'flail'] } });
+  const f = preFightFacts({ plan: { scenario_id: 'x', seed: 1, arena: 'open', abilities: {} }, spec: { fighters: ['sword', 'trident'] } }); // (flail / spear are translated since Season 2)
   assert.deepEqual(require('../service/packaging').buildLocalizations(f, ['#a']), {});
   // metadata carries them; a different result never changes them
   const m1 = meta(s, { winner: 'sword', decision: 'ko' }), m2 = meta(s, { winner: 'bow', decision: 'time' }, { events: [{ type: 'HIT', amount: 9 }] });

@@ -36,6 +36,7 @@ function divergence(sm, bs, totalFrames) {
  * @param {string} o.out                     final .mp4 path (written only if validation passes)
  * @param {boolean} [o.audio=true]
  * @param {boolean} [o.music=true]            music bed under the SFX (video/music.js)
+ * @param {boolean} [o.loudness=false]        two-pass loudness normalisation (-14 LUFS, -1 dBTP; ffmpeg.normalizeLoudness)
  * @param {number} [o.workers]
  * @param {object} [o.expect]                extra validate() expectations (minDuration, maxDuration)
  * @param {function} [o.onPhase]             (phase, info) => void   simulating|simulated|rendering|encoding|validating
@@ -77,6 +78,7 @@ async function produceVideo(o) {
 
   phase('encoding');
   let finalTmp = tmpOut;
+  let loudness = null;
   if (o.audio !== false) {
     // Event-synchronised soundtrack, placed by the exact frame of each combat event.
     const audio = require('./audio');
@@ -84,8 +86,16 @@ async function produceVideo(o) {
     const withAudio = path.join(path.dirname(out), `.${base}.av.mp4`);
     try {
       const maxHp = Object.fromEntries(battle.state.combatants.map((c) => [c.name, c.maxHp]));
-      audio.writeWav(wav, audio.synthesize(battle.state.events, { fps, duration: totalFrames / fps, seed, bannerDelay: 0.55, music: o.music !== false, maxHp }));
-      ff.muxAudio(tmpOut, wav, withAudio);
+      const so = { fps, duration: totalFrames / fps, seed, bannerDelay: 0.55, music: o.music !== false, maxHp };
+      if (o.loudness) so.musicGain = audio.MUSIC_GAIN_LOUDNESS;
+      audio.writeWav(wav, audio.synthesize(battle.state.events, so));
+      if (o.loudness) {
+        // Two-pass loudness normalisation straight from the lossless WAV (one AAC generation,
+        // video stream copied): -14 LUFS integrated, <= -1 dBTP. Report goes to res.loudness.
+        loudness = ff.normalizeLoudness(tmpOut, withAudio, { audioSource: wav });
+      } else {
+        ff.muxAudio(tmpOut, wav, withAudio);
+      }
       fs.rmSync(tmpOut, { force: true });
       finalTmp = withAudio;
     } finally {
@@ -98,7 +108,7 @@ async function produceVideo(o) {
   const expect = Object.assign({ minDuration: 20, maxDuration: 65 }, o.expect || {});
   const validation = ff.validate(finalTmp, { width, height, fps, minDuration: expect.minDuration, maxDuration: expect.maxDuration, frames: totalFrames, audio: finalTmp !== tmpOut });
   prog('validating', 1);
-  const res = { battle, summary, totalFrames, validation, workers: cap.workers, divergence: div, out };
+  const res = { battle, summary, totalFrames, validation, workers: cap.workers, divergence: div, out, loudness };
   if (validation.problems.length) return Object.assign(res, { ok: false, invalidFile: finalTmp });
   fs.renameSync(finalTmp, out);
   return Object.assign(res, { ok: true });

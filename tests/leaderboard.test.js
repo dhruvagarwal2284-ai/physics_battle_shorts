@@ -92,7 +92,9 @@ test('season calendar: 4-week seasons from a Sunday 18:00 IST, week 4 = finale',
   const w1 = c.forSnapshot('2026-11-08');
   assert.deepEqual([w1.n, w1.week, w1.finale, w1.start, w1.cutoff], [1, 1, false, '2026-11-01T12:30:00.000Z', '2026-11-08T12:30:00.000Z']);
   assert.deepEqual([c.forSnapshot('2026-11-29').week, c.forSnapshot('2026-11-29').finale], [4, true]);
-  assert.deepEqual([c.forSnapshot('2026-12-06').n, c.forSnapshot('2026-12-06').week], [2, 1]);
+  // Season 2 was restarted on Fri 4 Dec (9-day week 1): Sun 6 Dec has no leaderboard, 13 Dec is week 1
+  assert.deepEqual([c.forSnapshot('2026-12-06').n, c.forSnapshot('2026-12-06').week, c.forSnapshot('2026-12-06').due], [2, 0, false]);
+  assert.deepEqual([c.forSnapshot('2026-12-13').n, c.forSnapshot('2026-12-13').week, c.forSnapshot('2026-12-13').due], [2, 1, true]);
   assert.equal(c.forSnapshot('2026-11-08', '2026-11-08T09:00:00.000Z').cutoff, '2026-11-08T09:00:00.000Z', 'an earlier run cuts off at its own time');
   assert.equal(c.seasonAt(Date.parse('2026-11-29T12:30:00.000Z')), 1, 'the finale cut-off still belongs to season 1');
   assert.equal(c.seasonAt(Date.parse('2026-11-29T12:31:00.000Z')), 2);
@@ -206,12 +208,15 @@ test('finale: #1 is the champion; once published it wears the crown next season 
   assert.deepEqual(Season.hallOfChampions(root, 1), {}, 'a season never counts its own title');
   const clock = Season.seasonClock('2026-11-01');
   const p = Season.presentationFor({ lbRoot: root, clock, plan: { fighters: ['sword', 'bow'] }, nowIso: '2026-12-02T10:00:00.000Z' });
-  assert.deepEqual(p, { season: 2, crown: 'sword', backdrop: 'season_opening' }, 'opening week of season 2');
+  // Season 2: non-manifest battles get no season tag (service/season2.js tags official slots), and the
+  // opening backdrop only on the open arena (D5); the crown is unchanged.
+  assert.deepEqual(p, { season: null, crown: 'sword' }, 'opening week of season 2, not a manifest slot');
+  assert.deepEqual(Season.presentationFor({ lbRoot: root, clock, plan: { fighters: ['sword', 'bow'], arena: 'open' }, nowIso: '2026-12-02T10:00:00.000Z' }), { season: null, crown: 'sword', backdrop: 'season_opening' });
   assert.equal(Season.presentationFor({ lbRoot: root, clock, plan: { fighters: ['hammer', 'bow'] }, nowIso: '2026-12-02T10:00:00.000Z' }).crown, null);
-  assert.equal(Season.presentationFor({ lbRoot: root, clock, plan: { fighters: ['sword', 'bow'] }, nowIso: '2026-12-30T10:00:00.000Z' }).crown, null, 'only during the next season');
+  assert.equal(Season.presentationFor({ lbRoot: root, clock, plan: { fighters: ['sword', 'bow'] }, nowIso: '2027-01-10T10:00:00.000Z' }).crown, null, 'only during the next season');
   // season 2 table shows the title and the defending flag
-  for (const m of ROSTER) addBattle(src, { day: '2026-12-02', id: `s2_${m.scenario_id}`, a: m.fighters[0], b: m.fighters[1], winner: m.fighters[1] });
-  const s2 = build(src, root, { date: '2026-12-06', until: null });
+  for (const m of ROSTER) addBattle(src, { day: '2026-12-06', id: `s2_${m.scenario_id}`, a: m.fighters[0], b: m.fighters[1], winner: m.fighters[1] });
+  const s2 = build(src, root, { date: '2026-12-13', until: null });
   const sw = s2.standings.find((r) => r.weapon === 'sword');
   assert.deepEqual([sw.titles, sw.defending], [1, true]);
   assert.equal(s2.season.defending_champion, 'sword');

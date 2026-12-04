@@ -73,5 +73,34 @@
     "max": 4,
     "perSecond": 0.08,
     "from": 18
+  },
+  "s2": {
+    "tempo": {
+      "spawn": {
+        "x": 0.35,
+        "y": 0.21,
+        "face": true,
+        "tilt": 1.05,
+        "tiltJ": 0.15
+      },
+      "open": {
+        "firstHop": [
+          0.43,
+          0.59
+        ],
+        "launchScale": 0.35,
+        "airWindow": 1.24,
+        "firstDraw": 0.24,
+        "window": 1.26,
+        "k": {
+          "hop": 0.93,
+          "strike": 0.77,
+          "fire": 0.56,
+          "aim": 0.5,
+          "recover": 0.63,
+          "range": 1.53
+        }
+      }
+    }
   }
 }

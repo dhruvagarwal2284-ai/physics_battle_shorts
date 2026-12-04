@@ -1,0 +1,90 @@
+{
+  "challenge_id": "survive_hazards",
+  "name": "Survive the rising spikes",
+  "type": "survive",
+  "objective": "Can the {Weapon} survive 60 seconds while spike rows rise out of the floor?",
+  "rules": [
+    "At 6 s, 16 s and 26 s a new set of floor spike rows rises (a blinking ! warns first) and stays up; by 26 s the whole flat floor is spikes.",
+    "A vulnerable part landing on the spikes faster than a slow roll is hurt (the arena spike rule: harder impact, more damage, max 12 per hit, 0.5 s apart).",
+    "The weapon keeps attacking a training dummy that never fights back; the dummy ignores the spikes.",
+    "Still standing at 60 s completes the challenge."
+  ],
+  "weapon": "shield",
+  "allowed_weapons": [
+    "sword",
+    "hammer",
+    "shield",
+    "bow",
+    "flail",
+    "spear"
+  ],
+  "arena": "open",
+  "allowed_arenas": [
+    "open"
+  ],
+  "seed": 5,
+  "limit_s": 60,
+  "target": {
+    "kind": "dummy",
+    "hp": 5000,
+    "x": 0.66
+  },
+  "hazards": {
+    "warn": 1.6,
+    "rise": 0.25,
+    "stages": [
+      {
+        "at": 6,
+        "rows": [
+          {
+            "x": 0.235,
+            "teeth": 2
+          },
+          {
+            "x": 0.765,
+            "teeth": 2
+          }
+        ]
+      },
+      {
+        "at": 16,
+        "rows": [
+          {
+            "x": 0.5,
+            "teeth": 3
+          }
+        ]
+      },
+      {
+        "at": 26,
+        "rows": [
+          {
+            "x": 0.36,
+            "teeth": 2
+          },
+          {
+            "x": 0.64,
+            "teeth": 2
+          }
+        ]
+      }
+    ],
+    "spikes": {
+      "label": "SPIKES",
+      "min_speed": 120,
+      "ref_speed": 500,
+      "damage": 10,
+      "max_damage": 12,
+      "cooldown": 0.5,
+      "knockback": 350
+    }
+  },
+  "ui": {
+    "header_right": "SPIKES",
+    "hook": "SURVIVE 60 S?"
+  },
+  "packaging": {
+    "title": "Can a {Weapon} survive 60 seconds of rising spikes?"
+  },
+  "ruleset": "s1"
+}

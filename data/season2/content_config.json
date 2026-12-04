@@ -1,0 +1,12 @@
+{
+  "_note": "Season 2 content switches read at plan time by the engine (service/server.js s2PlanExtras). Weekly review rule: change only for battles whose slot is in a week that has not started yet; record every change in history[].",
+  "version": 2,
+  "ruleset": { "value": "s2", "from_battle": 1, "note": "'s2' = combat tempo + first hit within ~1 s (WS1, balanced per matchup x arena on unseen seeds). On for the whole restarted season (D1 = yes)." },
+  "swap_sides": { "enabled": true, "from_battle": 1, "note": "Applies the manifest's planned starting side (each matchup alternates who starts on the left)." },
+  "arena_event": { "enabled": true, "from_battle": 1, "event": "rising_spikes", "note": "Only in the manifest's event slots (week 2 onwards, one-ability battles, open / center_block / steep_ramps / twin_ledges)." },
+  "loop_ending": { "enabled": true },
+  "history": [
+    { "at": "2026-11-28T18:30:00.000Z", "version": 1, "change": "initial: ruleset s1, swap off, events off" },
+    { "at": "2026-12-04T09:00:00.000Z", "version": 2, "change": "Season 2 restart (4 Dec): ruleset s2, swap_sides and the rising-spikes event on from Battle 01 (event slots from week 2 per the manifest)" }
+  ]
+}

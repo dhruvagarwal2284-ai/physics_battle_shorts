@@ -28,6 +28,20 @@ async function main() {
   fs.mkdirSync(path.join(jobDir, 'logs'), { recursive: true });
   const job = JSON.parse(fs.readFileSync(path.join(jobDir, 'battle.json'), 'utf8'));
   const { plan, render } = job;
+  if (plan.challenge) {
+    // Season 2 weekly challenge: rendered by service/challenge.js, mapped onto the job files.
+    const r = await require('./challenge_job').runChallengeJob({ jobDir, job, log, send });
+    if (!r.ok) {
+      log(`QA FAILED: ${r.qa.failed.join(' | ')}`);
+      const v = path.join(jobDir, 'video.mp4');
+      if (fs.existsSync(v)) fs.renameSync(v, path.join(jobDir, 'rejected_video.mp4'));
+      send({ type: 'error', error: `QA failed: ${r.qa.failed.join('; ')}`, stage: 'qa', qa: r.qa });
+      return 3;
+    }
+    log(`QA passed (${r.qa.checks.length} checks); challenge job complete in ${r.seconds} s`);
+    send({ type: 'done', result: r.result, seconds: r.seconds });
+    return 0;
+  }
   const registry = require('./registry');
   const { produceVideo } = require('../video/produce');
   const { runQa } = require('./qa');
@@ -46,6 +60,7 @@ async function main() {
     scenario, defs, seed: plan.seed, fps: render.fps, width: render.width, height: render.height, out: video,
     audio: render.audio,
     music: render.music !== false,
+    loudness: render.loudness === true && render.audio !== false, // absent (Season 1 battle.json) = legacy mix
     expect: { minDuration: 1, maxDuration: 600 }, // hard duration limits are enforced by the QA gate
     onPhase: (p, info) => {
       if (p === 'simulated') {
@@ -79,7 +94,7 @@ async function main() {
 
   const events = r.battle.state.events;
   const result = buildResult({ plan, summary: r.summary, events, jobId: job.job_id, effective });
-  const qa = runQa({ plan, spec, summary: r.summary, events, validation: r.validation, render, totalFrames: r.totalFrames, divergence: r.divergence, fightStart: r.battle.state.fightStart });
+  const qa = runQa({ plan, spec, summary: r.summary, events, validation: r.validation, render, totalFrames: r.totalFrames, divergence: r.divergence, fightStart: r.battle.state.fightStart, loudness: r.loudness });
   if (!thumbOk) { qa.passed = false; qa.failed.push('thumbnail: could not be extracted'); qa.checks.push({ group: 'file', name: 'thumbnail', pass: false, detail: 'could not be extracted' }); }
   result.qa = { passed: qa.passed, failed: qa.failed };
   writeJson('result.json', result);

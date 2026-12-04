@@ -28,29 +28,58 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const OPENING_MS = WEEK;                     // opening week: the season's first 7 days
 const OPENING_BACKDROP = 'season_opening';
 
+// Seasons that leave the 4-week Sunday grid (keyed by the Season 1 anchor they extend). Season 2
+// was restarted on Fri 4 Dec 2026 18:00 IST (its 29 Nov start was voided: docs/SEASON_2_RULES.md)
+// and ends Sun 3 Jan 2027 18:00 IST; its weeks end on the listed Sundays (week 1 = 9 days), so a
+// Sunday that is not a week end (6 Dec) has no leaderboard. The gap 29 Nov 18:00 - 4 Dec 18:00
+// belongs to season 2 for seasonAt() but lies before its start, so nothing in it counts. Seasons
+// after the last explicit one continue on the 4-week grid from its end.
+const EXPLICIT_SEASONS = {
+  '2026-11-01': [
+    { n: 2, start: '2026-12-04T12:30:00.000Z', end: '2027-01-03T12:30:00.000Z',
+      weekEnds: ['2026-12-13', '2026-12-20', '2026-12-27', '2027-01-03'] },
+  ],
+};
+
 /** Season calendar anchored at `start` (YYYY-MM-DD, a Sunday). */
 function seasonClock(start = DEFAULT_START) {
   if (!DATE_RE.test(String(start))) throw new Error(`season start must be YYYY-MM-DD, got "${start}"`);
   const t0 = Date.parse(start + CUT);
   if (!Number.isFinite(t0) || new Date(t0).getUTCDay() !== 0) throw new Error(`season start ${start} must be a Sunday`);
-  const startOf = (n) => t0 + (n - 1) * SEASON_MS;
-  const endOf = (n) => startOf(n + 1);
+  const explicit = EXPLICIT_SEASONS[start] || [];
+  const ex = (n) => explicit.find((e) => e.n === n) || null;
+  const lastEx = explicit.length ? explicit[explicit.length - 1] : null;
+  const startOf = (n) => {
+    const e = ex(n);
+    if (e) return Date.parse(e.start);
+    if (lastEx && n > lastEx.n) return Date.parse(lastEx.end) + (n - lastEx.n - 1) * SEASON_MS;
+    return t0 + (n - 1) * SEASON_MS;
+  };
+  const endOf = (n) => { const e = ex(n); return e ? Date.parse(e.end) : startOf(n) + SEASON_MS; };
+  const weeksOf = (n) => { const e = ex(n); return e ? e.weekEnds.length : WEEKS; };
   const iso = (ms) => new Date(ms).toISOString();
-  /** Season containing the instant `ms` (start exclusive, end inclusive); 0 = before season 1. */
-  const seasonAt = (ms) => (ms <= t0 ? 0 : Math.ceil((ms - t0) / SEASON_MS));
-  function info(n) { return { n, start: iso(startOf(n)), end: iso(endOf(n)), weeks: WEEKS }; }
+  /** Season containing the instant `ms` (end inclusive); 0 = before season 1. */
+  const seasonAt = (ms) => {
+    if (ms <= t0) return 0;
+    let n = 1;
+    while (endOf(n) < ms) n++;
+    return n;
+  };
+  function info(n) { return { n, start: iso(startOf(n)), end: iso(endOf(n)), weeks: weeksOf(n) }; }
   /**
-   * The snapshot for `date` (the Sunday of the post, India date): its season, week 1..4 and
-   * the cut-off (that Sunday 18:00 IST, or `until` if earlier). Season 0 = pre-season.
+   * The snapshot for `date` (the Sunday of the post, India date): its season, week 1..weeks and
+   * the cut-off (that Sunday 18:00 IST, or `until` if earlier). Season 0 = pre-season. `due` is
+   * false when that Sunday has no leaderboard (week 0: before the season's first week end).
    */
   function forSnapshot(date, until = null) {
     if (!DATE_RE.test(String(date))) throw new Error(`snapshot date must be YYYY-MM-DD, got "${date}"`);
     const sunday = Date.parse(date + CUT);
     const cut = until != null && Number.isFinite(Date.parse(until)) ? Math.min(sunday, Date.parse(until)) : sunday;
     const n = seasonAt(sunday);
-    if (n === 0) return { n: 0, week: 0, finale: false, cutoff: iso(cut), start: null, end: iso(t0), weeks: WEEKS };
-    const week = Math.min(WEEKS, Math.max(1, Math.ceil((sunday - startOf(n)) / WEEK)));
-    return Object.assign(info(n), { week, finale: week === WEEKS, cutoff: iso(cut) });
+    if (n === 0) return { n: 0, week: 0, finale: false, due: false, cutoff: iso(cut), start: null, end: iso(t0), weeks: WEEKS };
+    const e = ex(n);
+    const week = e ? e.weekEnds.indexOf(date) + 1 : Math.min(WEEKS, Math.max(1, Math.ceil((sunday - startOf(n)) / WEEK)));
+    return Object.assign(info(n), { week, finale: week > 0 && week === weeksOf(n), due: week > 0, cutoff: iso(cut) });
   }
   return { start, t0, seasonAt, startOf, endOf, info, forSnapshot, iso };
 }
@@ -84,9 +113,9 @@ function seasonRoster({ lbRoot, n, registered, clock, now = new Date().toISOStri
   return roster;
 }
 
-/** Registered matchups from the registry (scenario id + its two fighters). */
+/** Registered matchups from the registry (scenario id + its two fighters); exhibition-only ones never join a roster. */
 function registeredMatchups() {
-  return require('./registry').listScenarios().map((s) => ({ scenario_id: s.scenario_id, fighters: s.fighters.slice() }));
+  return require('./registry').listScenarios().filter((s) => !s.exhibition_only).map((s) => ({ scenario_id: s.scenario_id, fighters: s.fighters.slice() }));
 }
 
 // ------------------------------------------------------------------ rounds
@@ -218,6 +247,14 @@ function presentationFor({ lbRoot, clock, plan, fighters, nowIso = new Date().to
     } catch (_) { /* roster not frozen yet: every registered matchup joins it */ }
   }
   const out = { season: n && onRoster ? n : null, crown: champ && fs2.includes(champ) ? champ : null };
+  // Season 2 onwards (docs/SEASON_2_RULES.md): only manifest slots count (service/season2.js
+  // decides their presentation), so any other battle gets no season tag; the opening backdrop is
+  // used on the open arena only (D5). Season 1 keeps its original behaviour.
+  if (n >= 2) {
+    out.season = null;
+    if (opening && plan && plan.arena === 'open') out.backdrop = OPENING_BACKDROP;
+    return out;
+  }
   if (opening) out.backdrop = OPENING_BACKDROP;
   return out;
 }

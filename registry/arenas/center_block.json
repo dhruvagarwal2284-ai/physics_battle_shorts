@@ -9,5 +9,13 @@
       { "type": "wedge", "corner": "br", "w": 170, "h": 110 },
       { "type": "ledge", "x": 0.5, "y": 0.6, "w": 190, "h": 26, "angle": 0.12, "bevel": 11, "friction": 0.12, "restitution": 0.5, "keel": 40 }
     ]
+  },
+  "balance_by_scenario_s2": {
+    "hammer_vs_bow": { "hammer_power": 0.8 },
+    "hammer_vs_shield": { "hammer_power": 1 },
+    "shield_vs_bow": { "shield_power": 0.8 },
+    "sword_vs_bow": { "sword_power": 0.7 },
+    "sword_vs_hammer": { "sword_power": 0.95 },
+    "sword_vs_shield": { "sword_power": 0.95 }
   }
 }

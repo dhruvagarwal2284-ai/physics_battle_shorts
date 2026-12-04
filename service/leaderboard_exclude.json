@@ -1,8 +1,10 @@
 {
   "_comment": "YouTube video ids left out of the weekly weapon leaderboard (e.g. deleted from the channel). Extra ids can also be given in .env as LEADERBOARD_EXCLUDE_VIDEO_IDS=id1,id2.",
-  "video_ids": ["VEMin6GhPMY", "YpEaDyv-_sI"],
+  "video_ids": ["VEMin6GhPMY", "YpEaDyv-_sI", "VzyKPXT50uY", "ez7msi0d5oM"],
   "notes": {
     "VEMin6GhPMY": "2026-10-23 Sword vs Bow, deleted from the channel",
-    "YpEaDyv-_sI": "2026-11-04 16:00 Hammer vs Bow, ended on time; deleted and re-made as battle_20261104_1992535761_2 (fought to KO)"
+    "YpEaDyv-_sI": "2026-11-04 16:00 Hammer vs Bow, ended on time; deleted and re-made as battle_20261104_1992535761_2 (fought to KO)",
+    "VzyKPXT50uY": "2026-11-29 16:00 slot (voided Season 2 v1, old engine); deleted 2026-12-04 when Season 2 restarted",
+    "ez7msi0d5oM": "2026-11-30 00:00 slot (voided Season 2 v1, old engine); deleted 2026-12-04 when Season 2 restarted"
   }
 }

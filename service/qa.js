@@ -4,6 +4,9 @@
 //   battle    the fight actually ran, both registered fighters were present,
 //             enough meaningful interaction happened
 //   engine    the browser render used the same simulation as the Node pre-pass
+//   audio     loudness-normalised renders only (render.loudness; Season 2): integrated
+//             loudness on target, true peak under the ceiling, no clipped samples, all
+//             measured on the encoded MP4. Season 1 jobs (no render.loudness) skip it.
 'use strict';
 
 const DMG = new Set(['HIT', 'CRITICAL_HIT']);
@@ -19,6 +22,7 @@ const DMG = new Set(['HIT', 'CRITICAL_HIT']);
  * @param {number} o.totalFrames
  * @param {string|null} o.divergence
  * @param {number} o.fightStart   seconds
+ * @param {object} [o.loudness]   ffmpeg.normalizeLoudness() report (when render.loudness)
  */
 function runQa(o) {
   const q = Object.assign({ min_damaging_hits: 3, min_interactions: 5, min_video_duration: 15, max_video_duration: 65 }, o.spec.qa || {});
@@ -53,11 +57,51 @@ function runQa(o) {
   const each = sm.combatants.every((c) => c.hitsLanded > 0 || c.damageDealt > 0);
   add('battle', 'both fighters engaged', each || sm.decision === 'ko', sm.combatants.map((c) => `${c.name} ${c.hitsLanded} hits`).join(', '));
 
+  // ---- audio (loudness) ----
+  let loud = null;
+  if (o.render.loudness === true && o.render.audio !== false) {
+    const L = o.loudness;
+    const lt = Object.assign({ integrated: -14, tolerance: 1, max_true_peak: -0.5 }, q.loudness || {});
+    const out = L && L.output ? L.output : null;
+    loud = out ? {
+      integrated_lufs: out.I, true_peak_dbtp: out.TP, lra_lu: out.LRA, sample_peak_dbfs: out.sample_peak_db, clipped_samples: out.clipped_samples,
+      input_lufs: L.input.I, input_true_peak_dbtp: L.input.TP, gain_db: L.gain_db, normalization_type: L.normalization_type,
+      limiter: L.limiter, attempts: L.attempts, target: lt,
+    } : null;
+    add('audio', 'loudness normalised', !!out, out ? `${L.input.I} -> ${out.I} LUFS (${L.normalization_type}${L.limiter ? `, limiter ${L.limiter.ceiling_db} dB` : ''})` : 'no loudness report');
+    if (out) {
+      add('audio', 'integrated loudness', out.I != null && Math.abs(out.I - lt.integrated) <= lt.tolerance, `${out.I} LUFS (target ${lt.integrated} +-${lt.tolerance})`);
+      add('audio', 'true peak', out.TP != null && out.TP <= lt.max_true_peak, `${out.TP} dBTP (max ${lt.max_true_peak})`);
+      add('audio', 'no clipping', out.clipped_samples === 0, `${out.clipped_samples} clipped samples, sample peak ${out.sample_peak_db} dBFS`);
+    }
+  }
+
+  // ---- arena event (WS6; only plans with arena_event) ----
+  if (o.plan.arena_event) {
+    const ae = sm.arena_event, fps = o.render.fps || 60;
+    const ph = o.events.filter((e) => e.type === 'ARENA_EVENT');
+    const eh = o.events.filter((e) => e.type === 'HAZARD_HIT' && e.event === o.plan.arena_event);
+    add('event', 'arena event ran', ae && ae.id === o.plan.arena_event && ae.warnings >= 1, ae ? `${ae.id}: ${ae.warnings} warnings, ${ae.cycles} rises, first warning ${ae.first_warn_s} s into the fight` : 'no arena_event summary');
+    const bad = ph.filter((e) => e.phase === 'rise').filter((r) => {
+      const w = ph.find((e) => e.phase === 'warn' && e.cycle === r.cycle);
+      return !w || r.frame - w.frame < Math.floor(0.8 * fps);
+    });
+    add('event', 'warning before every rise', ae && !bad.length, bad.length ? `${bad.length} rise(s) without a >= 0.8 s warning` : `${ph.filter((e) => e.phase === 'rise').length} rise(s), each after a ${ae ? ae.warn_s : '?'} s warning`);
+    const firstRise = ph.find((e) => e.phase === 'rise');
+    const early = eh.filter((e) => !firstRise || e.frame < firstRise.frame);
+    const tot = sm.combatants.reduce((s, c) => s + (c.maxHp - c.hp), 0), dmg = eh.reduce((s, e) => s + e.amount, 0);
+    const maxHit = eh.reduce((m, e) => Math.max(m, e.amount), 0);
+    add('event', 'event damage capped and timed', ae && !early.length && maxHit <= ae.cap && dmg <= 0.2 * Math.max(1, tot),
+      `${eh.length} hits, ${dmg} dmg (${(100 * dmg / Math.max(1, tot)).toFixed(1)}% of all, max 20%), max hit ${maxHit} (cap ${ae ? ae.cap : '?'}), ${early.length} before the first rise`);
+  }
+
   // ---- engine ----
   add('engine', 'render matches simulation', !o.divergence, o.divergence ? o.divergence.split('\n')[0] : 'browser and Node simulations identical');
 
   const failed = checks.filter((c) => !c.pass);
-  return { passed: failed.length === 0, checks, failed: failed.map((c) => `${c.name}: ${c.detail}`) };
+  const res = { passed: failed.length === 0, checks, failed: failed.map((c) => `${c.name}: ${c.detail}`) };
+  if (loud) res.loudness = loud;
+  return res;
 }
 
 module.exports = { runQa };

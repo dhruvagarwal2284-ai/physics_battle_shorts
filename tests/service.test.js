@@ -29,8 +29,10 @@ const run = (scenario, defs, seed) => runHeadless({ Matter, scenario, defs, obje
 
 // ---------------------------------------------------------------- registry / validation
 test('registry lists the scenarios (every matchup of 4 fighters but bow vs bow), fighters and arenas', () => {
-  assert.deepEqual(registry.listScenarios().map((s) => s.scenario_id).sort(), ['hammer_vs_bow', 'hammer_vs_shield', 'shield_vs_bow', 'sword_vs_bow', 'sword_vs_hammer', 'sword_vs_shield']);
-  assert.deepEqual(registry.listObjects().map((o) => o.object_id).sort(), ['arrow', 'bow', 'hammer', 'shield', 'sword']);
+  // official matchups (exhibition-only ones, e.g. the Season 2 flail/spear debuts, never join the rotation)
+  assert.deepEqual(registry.listScenarios().filter((s) => !s.exhibition_only).map((s) => s.scenario_id).sort(), ['hammer_vs_bow', 'hammer_vs_shield', 'shield_vs_bow', 'sword_vs_bow', 'sword_vs_hammer', 'sword_vs_shield']);
+  for (const s of registry.listScenarios().filter((x) => x.exhibition_only)) assert.ok(s.fighters.some((f) => ['flail', 'spear'].includes(f)), s.scenario_id);
+  assert.deepEqual(registry.listObjects().map((o) => o.object_id).sort(), ['arrow', 'bow', 'flail', 'hammer', 'shield', 'spear', 'sword']);
   // Arenas = exactly the registry files (the 4 original stone arenas + the 4 hazard/material arenas).
   const arenaFiles = fs.readdirSync(path.join(ROOT, 'registry', 'arenas')).filter((f) => f.endsWith('.json')).map((f) => f.replace(/\.json$/, '')).sort();
   assert.deepEqual(registry.listArenas().map((a) => a.arena_id).sort(), arenaFiles);
@@ -269,8 +271,10 @@ test('API: capability endpoints, auth, validation errors, routing', async () => 
     assert.equal(h.body.ffmpeg, true);
     assert.equal(h.body.physics, true);
     assert.equal(h.body.youtube_upload_enabled, false);
-    const scen = (await call('GET', '/scenarios')).body.scenarios.map((s) => s.scenario_id);
+    const scenAll = (await call('GET', '/scenarios')).body.scenarios;
+    const scen = scenAll.filter((s) => !s.exhibition_only).map((s) => s.scenario_id);
     assert.ok(scen.includes('sword_vs_bow') && scen.length === 6, scen.join(','));
+    assert.equal(scenAll.length, registry.listScenarios().length);
     assert.equal((await call('GET', '/objects')).status, 200);
     assert.deepEqual((await call('GET', '/arenas')).body.arenas.map((a) => a.arena_id).sort(), registry.listArenas().map((a) => a.arena_id).sort());
     assert.equal((await call('GET', '/arenas')).body.arenas.length, fs.readdirSync(path.join(ROOT, 'registry', 'arenas')).filter((f) => f.endsWith('.json')).length);

@@ -355,5 +355,100 @@
     "ricochetMinSpeed": 700,
     "maxRicochets": 1,
     "stickHeadOn": 0.6
+  },
+  "flail": {
+    "displayName": "FLAIL",
+    "color": "#c05ae2",
+    "hp": 100,
+    "density": 0.0024,
+    "headDensityScale": 1.4,
+    "handleDensityScale": 0.6,
+    "restitution": 0.45,
+    "friction": 0.4,
+    "frictionAir": 0.004,
+    "resistance": 0,
+    "start": { "x": 0.27, "y": 0.3 },
+    "launch": { "speed": 300, "angle": -1.2, "spin": 2.6, "startAngle": -0.8 },
+    "chain": { "links": 5, "spacing": 22, "stiffness": 1, "damping": 0.02, "linkDensityScale": 6 },
+    "weapon": {
+      "type": "melee",
+      "strikeParts": ["ball"],
+      "basePower": 11,
+      "powerGrowth": 0,
+      "refSpeed": 900,
+      "minImpactSpeed": 380,
+      "cooldown": 0.6,
+      "knockback": 380,
+      "rebound": 0.4,
+      "flail": { "whipMin": 500, "whipMax": 950, "whipToward": 0.75, "reaction": 0.5, "standoffK": 0.7, "standoffMax": 300 },
+      "hop": {
+        "first": 1.4, "interval": 1.8, "jitter": 0.3, "maxWait": 1.5, "tMin": 0.55, "tMax": 0.85, "aimError": 45,
+        "maxSpeed": 1800, "keep": 0.15, "spinMin": 3, "spinMax": 6, "standoff": 200, "lead": 0.85,
+        "strikeRange": 420, "strikeInterval": 0.9, "strikeTMin": 0.3, "strikeTMax": 0.45, "strikeAimError": 45,
+        "clearance": 30, "reach": 90
+      },
+      "recoverAfterHit": 1.2,
+      "recoverOnHeavy": 0.7
+    },
+    "deflectSpeed": 520,
+    "nav": {
+      "spinDelay": 0.07,
+      "pursuit": { "from": 520, "full": 900, "accel": 140 },
+      "escape": {
+        "lowFrac": 0.28, "bowAbove": 260, "leaveTime": 0.5, "after": 1.8, "cooldown": 2.2, "vyMin": 1050, "vyMax": 1350,
+        "vxMin": 180, "vxMax": 380, "spinMin": 4, "spinMax": 9, "minTries": 1, "reach": 200, "vxCap": 850
+      }
+    }
+  },
+  "spear": {
+    "displayName": "SPEAR",
+    "color": "#47d1c6",
+    "hp": 100,
+    "density": 0.0024,
+    "headDensityScale": 1.6,
+    "shaftDensityScale": 0.6,
+    "restitution": 0.5,
+    "friction": 0.4,
+    "frictionAir": 0.004,
+    "resistance": 0,
+    "start": { "x": 0.27, "y": 0.32 },
+    "launch": { "speed": 300, "angle": -1.2, "spin": 1.5, "startAngle": -0.4 },
+    "weapon": {
+      "type": "melee",
+      "strikeParts": ["spearhead"],
+      "basePower": 9,
+      "powerGrowth": 0,
+      "refSpeed": 950,
+      "minImpactSpeed": 380,
+      "cooldown": 0.5,
+      "knockback": 330,
+      "rebound": 0.4,
+      "pierce": 0.5,
+      "axial": 0.45,
+      "aim": { "kp": 40, "kd": 10, "maxAcc": 30, "lead": 0.12, "range": 900, "blockedAfter": 0.4, "rest": 1.0 },
+      "thrust": {
+        "rangeMin": 300, "rangeMax": 620, "window": 0.3, "windup": 0.14, "windBack": 140,
+        "speedMin": 1150, "speedMax": 1450, "keep": 0.2, "lift": 60, "recover": 0.75, "cooldown": 1.2,
+        "backVxMin": 300, "backVxMax": 480, "backVyMin": 450, "backVyMax": 650, "backstepCooldown": 1.6,
+        "unstickAfter": 2.2, "unstickRadius": 60, "unstickVxMin": 220, "unstickVxMax": 380, "unstickVyMin": 800, "unstickVyMax": 1000
+      },
+      "hop": {
+        "first": 1.4, "interval": 1.9, "jitter": 0.3, "maxWait": 1.5, "tMin": 0.55, "tMax": 0.85, "aimError": 45,
+        "maxSpeed": 1900, "keep": 0.15, "spinMin": 1, "spinMax": 3, "standoff": 330, "lead": 0.85,
+        "strikeRange": 380, "strikeInterval": 0.9, "strikeTMin": 0.3, "strikeTMax": 0.45, "strikeAimError": 45,
+        "clearance": 30, "reach": 120
+      },
+      "recoverAfterHit": 1.1,
+      "recoverOnHeavy": 0.6
+    },
+    "deflectSpeed": 520,
+    "nav": {
+      "spinDelay": 0.07,
+      "pursuit": { "from": 520, "full": 900, "accel": 140 },
+      "escape": {
+        "lowFrac": 0.28, "bowAbove": 260, "leaveTime": 0.5, "after": 1.8, "cooldown": 2.2, "vyMin": 1050, "vyMax": 1350,
+        "vxMin": 180, "vxMax": 380, "spinMin": 3, "spinMax": 6, "minTries": 1, "reach": 220, "vxCap": 850
+      }
+    }
   }
 }

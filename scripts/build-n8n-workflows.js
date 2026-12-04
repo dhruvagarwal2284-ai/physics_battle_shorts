@@ -602,7 +602,7 @@ const IG = {
 const lines = [
   (ctx.retry ? '🔁 Retry pass — ' : '✅ Physics Battle Short — ') + ctx.run_date_ist + (ctx.run_slot_ist ? ' ' + ctx.run_slot_ist + ' IST' : ''),
   job.job_id + ' (' + (ref.reused ? 'existing job reused' : 'new battle') + ') · seed ' + job.seed,
-  'Result: ' + (job.winner ? job.winner + ' wins' : 'draw') + ' (' + job.decision + ', ' + job.duration + ' s) · QA passed',
+  'Result: ' + (job.winner ? job.winner + ' wins' : ['complete', 'failed'].includes(job.decision) ? 'challenge' : 'draw') + ' (' + job.decision + ', ' + job.duration + ' s) · QA passed',
   'Upload: ' + note + (u.video_id ? ' · ' + u.visibility + ' · ' + u.url : ''),
 ];
 if (u.video_id) lines.push('Thumbnail: ' + (u.thumbnail || 'not set') + (u.thumbnail === 'failed' && u.thumbnail_error ? ' (' + String(u.thumbnail_error).slice(0, 120) + ')' : ''));
@@ -1034,17 +1034,20 @@ const c = r.body || {};
 if (typeof c.youtube_upload_enabled !== 'boolean') throw new Error('[' + ctx.run_key + '] /automation/config has no boolean youtube_upload_enabled');
 if (!['private', 'unlisted', 'public'].includes(c.youtube_visibility)) throw new Error('[' + ctx.run_key + '] /automation/config has an invalid youtube_visibility: ' + c.youtube_visibility);
 if (typeof c.leaderboard_enabled !== 'boolean') throw new Error('[' + ctx.run_key + '] /automation/config has no boolean leaderboard_enabled (engine too old for the leaderboard?)');
+// leaderboard_due === false: this Sunday ends no season week (e.g. inside a 9-day week 1): nothing to post.
+const due = c.leaderboard_due !== false;
 return [{ json: {
-  leaderboard_enabled: c.leaderboard_enabled,
+  leaderboard_enabled: c.leaderboard_enabled && due,
+  skip_reason: !c.leaderboard_enabled ? 'LEADERBOARD_ENABLED is false' : (!due ? 'no leaderboard this Sunday (not the end of a season week)' : null),
   youtube_upload_enabled: c.youtube_upload_enabled,
   youtube_visibility: c.youtube_visibility,
   telegram_chat_id: c.telegram_configured && c.telegram_chat_id ? String(c.telegram_chat_id) : '',
   engine_version: c.engine_version || null,
 } }];`;
 
-LB.DISABLED = `// LEADERBOARD_ENABLED is false on the engine: nothing is generated or posted (not an error).
+LB.DISABLED = `// LEADERBOARD_ENABLED is false on the engine, or no leaderboard is due this Sunday: nothing is generated or posted (not an error).
 const ctx = $('Run context').first().json;
-return [{ json: { skipped: true, run_key: ctx.run_key, reason: 'LEADERBOARD_ENABLED is false' } }];`;
+return [{ json: { skipped: true, run_key: ctx.run_key, reason: $('Check config').first().json.skip_reason || 'LEADERBOARD_ENABLED is false' } }];`;
 
 LB.CHECK_GENERATE = `const ctx = $('Run context').first().json;
 const r = $json;
@@ -1082,15 +1085,17 @@ if (!b.qa || b.qa.passed !== true) throw new Error('[' + ctx.run_key + '] QA did
 const REQUIRED = ['leaderboard.json', 'metadata.json', 'video.mp4', 'thumbnail.png', 'qa.json'];
 const missing = REQUIRED.filter((f) => !(b.files && b.files[f] === true));
 const slides = Array.isArray(b.slides) ? b.slides : [];
-if (!slides.length || slides.length > 10 || slides.some((s) => s.exists !== true)) missing.push('slides');
+// Season >= 2 snapshots are posted to Instagram as a Reel (video.mp4): no carousel slides.
+const reel = !!(b.metadata && b.metadata.instagram && b.metadata.instagram.type === 'reel');
+if (!reel && (!slides.length || slides.length > 10 || slides.some((s) => s.exists !== true))) missing.push('slides');
 if (missing.length) throw new Error('[' + ctx.run_key + '] Missing deliverables for ' + id + ': ' + missing.join(', '));
 if (!b.metadata || !b.metadata.title) throw new Error('[' + ctx.run_key + '] Metadata missing for ' + id);
 return [{ json: {
   job_id: b.id, id: b.id, week: b.week, total_battles: b.total_battles,
-  standings: (b.standings || []).map((s) => s.rank + '. ' + String(s.weapon).toUpperCase() + ' ' + Math.round(s.win_pct) + '%').join(' · '),
+  standings: (b.standings || []).map((s) => s.rank + '. ' + String(s.weapon).toUpperCase() + ' ' + (reel && s.points != null ? s.points + ' pts' : Math.round(s.win_pct) + '%')).join(' · '),
   title: b.metadata.title, description: b.metadata.description || '', tags: Array.isArray(b.metadata.tags) ? b.metadata.tags : [],
   category_id: /^\\d{1,3}$/.test(String(b.metadata.category_id)) ? String(b.metadata.category_id) : '24',
-  slides: slides.length, qa_checks: b.qa.checks.length,
+  slides: slides.length, qa_checks: b.qa.checks.length, ig_type: reel ? 'reel' : 'carousel',
 } }];`;
 
 LB.CHECK_RECORDED_UPLOAD = `const ctx = $('Run context').first().json;
@@ -1118,11 +1123,12 @@ const record = {
   instagram_status: ig.status, instagram_media_id: ig.media_id || null, instagram_error: ig.error || null,
   execution_id: ctx.execution_id, workflow: $workflow.name, recorded_via: 'n8n',
 };
+const IGK = snap.ig_type === 'reel' ? 'Reel' : 'carousel';
 const IG = {
-  uploaded: () => 'Instagram carousel: posted' + (ig.permalink ? ' · ' + ig.permalink : ''),
-  already_uploaded: () => 'Instagram carousel: already posted earlier' + (ig.permalink ? ' · ' + ig.permalink : ''),
-  not_attempted: () => 'Instagram carousel: not posted (' + (ig.error || 'off') + ')',
-  failed: () => '⚠️ Instagram carousel FAILED: ' + ig.error + ' (YouTube unaffected; a rerun this week tries again, max 3)',
+  uploaded: () => 'Instagram ' + IGK + ': posted' + (ig.permalink ? ' · ' + ig.permalink : ''),
+  already_uploaded: () => 'Instagram ' + IGK + ': already posted earlier' + (ig.permalink ? ' · ' + ig.permalink : ''),
+  not_attempted: () => 'Instagram ' + IGK + ': not posted (' + (ig.error || 'off') + ')',
+  failed: () => '⚠️ Instagram ' + IGK + ' FAILED: ' + ig.error + ' (YouTube unaffected; a rerun this week tries again, max 3)',
   uncertain: () => '⚠️ INSTAGRAM UNCERTAIN: ' + ig.error,
 };
 const lines = [
@@ -1135,6 +1141,24 @@ if (u.video_id) lines.push('Thumbnail: ' + (u.thumbnail || 'not set') + (u.thumb
 lines.push((IG[ig.status] || (() => '⚠️ Instagram step: ' + ig.status + (ig.error ? ' - ' + ig.error : '')))());
 lines.push('n8n execution ' + ctx.execution_id);
 return [{ json: { record, message: lines.join('\\n') } }];`;
+
+// Sunday season report (WS5): an ISOLATED tail after 'Telegram success' (the last leaderboard step,
+// itself best effort). The engine answers 200
+// { ok, text } even when its data is broken; this node never throws either, so the branch can't
+// fail the execution (which would make the error workflow record a failed leaderboard run).
+LB.REPORT_TEXT = `// Never throws: the leaderboard run is already recorded; this only words the Telegram text.
+const r = $json || {};
+let text = '';
+try {
+  const b = typeof r.body === 'string' ? JSON.parse(r.body) : (r.body || {});
+  if (!r.error && r.statusCode === 200 && b && typeof b.text === 'string') text = b.text.trim();
+} catch (e) { text = ''; }
+if (!text) {
+  const why = r.error ? String(r.error.message || r.error.description || JSON.stringify(r.error)) : ('HTTP ' + (r.statusCode || 'no response'));
+  text = 'AZattle Lab weekly report unavailable (' + why.replace(/Bearer [^ ]+/gi, 'Bearer [REDACTED]').slice(0, 120) + '). The leaderboard and publishing are not affected.';
+}
+return [{ json: { text: text.slice(0, 1000) } }];`;
+LB.REPORT_NODES = ['Weekly report summary', 'Report summary text', 'Telegram weekly report'];
 
 function buildLeaderboardWorkflow() {
   x = 0;
@@ -1208,15 +1232,22 @@ function buildLeaderboardWorkflow() {
   add(code('Stop: upload refused', P.STOP_UPLOAD_FAILED));
   add(code('Stop: upload uncertain', P.STOP_UPLOAD_UNCERTAIN));
   add(http('Final upload record', { url: E(`/leaderboard/${SNAP}/upload`) }));
-  // Instagram carousel: the engine hosts the slides on GitHub Pages, waits until they are public
-  // (max 5 min) and posts the carousel; always answers 200 with the outcome; never fails the run.
-  add(http('Post carousel to Instagram', jsonPost(E(`/leaderboard/${SNAP}/instagram/publish`), "={{ JSON.stringify({ run_key: $('Run context').first().json.run_key }) }}", 600000), { credentials: CRED_ENGINE }));
+  // Instagram: Season 1 = carousel (the engine hosts the slides on GitHub Pages, waits until they
+  // are public, max 5 min); Season >= 2 = the same video.mp4 as a Reel (battle Reel publisher).
+  // Always answers 200 with the outcome; never fails the run. (Node name kept for history.)
+  add(http('Post carousel to Instagram', jsonPost(E(`/leaderboard/${SNAP}/instagram/publish`), "={{ JSON.stringify({ run_key: $('Run context').first().json.run_key }) }}", 2400000), { credentials: CRED_ENGINE }));   // 40 min like the battle Reel: S2+ posts a Reel (up to 5 rupload tries of 2-5 min on a slow line); a shorter timeout reported 'error' while the engine was still posting
   add(code('Instagram outcome', P.INSTAGRAM_OUTCOME));
   add(code('Run summary', LB.RUN_SUMMARY));
   add(http('Record run', jsonPost(E('/runs'), '={{ JSON.stringify($json.record) }}'), { credentials: CRED_ENGINE }));
   add(code('Check run recorded', P.CHECK_RUN_RECORDED));
   add(ifTrue('Telegram configured?', "={{ !!$('Check config').first().json.telegram_chat_id }}"));
   add(telegramNode('Telegram success', "={{ $('Check config').first().json.telegram_chat_id }}", "={{ $('Run summary').first().json.message }}"));
+  // Sunday season report (WS5): isolated tail after the final leaderboard step. Every node continues
+  // on failure and nothing of the leaderboard runs after it, so it can't fail or change the run.
+  add(http('Weekly report summary', Object.assign({ url: E('/report/weekly-summary'), options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 120000 } }, engineAuth),
+    { credentials: CRED_ENGINE, onError: 'continueRegularOutput', alwaysOutputData: true }));
+  add(code('Report summary text', LB.REPORT_TEXT, { onError: 'continueRegularOutput', alwaysOutputData: true }));
+  add(telegramNode('Telegram weekly report', "={{ $('Check config').first().json.telegram_chat_id }}", '={{ $json.text }}'));
 
   const connections = {};
   const link = (a, b, out = 0) => {
@@ -1279,6 +1310,9 @@ function buildLeaderboardWorkflow() {
   link('Record run', 'Check run recorded');
   link('Check run recorded', 'Telegram configured?');
   link('Telegram configured?', 'Telegram success', 0);
+  link('Telegram success', 'Weekly report summary');
+  link('Weekly report summary', 'Report summary text');
+  link('Report summary text', 'Telegram weekly report');
 
   for (const n of nodes) if (['Download thumbnail', 'Set thumbnail', 'Record thumbnail', 'Post carousel to Instagram', 'Instagram outcome'].includes(n.name)) n.onError = 'continueRegularOutput';
   return {
@@ -1287,6 +1321,70 @@ function buildLeaderboardWorkflow() {
       callerPolicy: 'workflowsFromSameOwner', timezone: SCHEDULE.timezone, errorWorkflow: ERROR_WF_ID },
     pinData: {}, meta: { templateCredsSetupCompleted: false }, tags: [],
   };
+}
+
+// =====================================================================================
+// SEASON 2 SPECIALS (weekly challenge, community pick, Flail/Spear exhibitions, knockout bracket):
+// the production graph with its own triggers (12:00 + 20:00 IST, retry passes +20/+45 min) and a
+// Run context that asks the engine which special is due (GET /season2/special-due). No special
+// due = the run ends quietly; a special that is not ready (e.g. no community-pick input yet) is
+// reported once (scheduled pass) and skipped by the retry passes. Everything after Run context is
+// the production pipeline: plan (challenges skip the LLM) -> QA gate -> YouTube -> Reel -> record.
+// =====================================================================================
+const SPECIALS_ID = 'pbsSpecials00001';
+const SPECIAL_TIMES = ['12:00', '20:00'];
+const SPECIAL_RETRY_TIMES = ['12:20', '12:45', '20:20', '20:45'];
+P.SPECIAL_RUN_CONTEXT = `// Run key = the special's own key (pbs-ch-*, pbs-cp-*, pbs-exh-*, pbs-ko-*), from the engine's
+// season 2 schedule; retries within 90 min of the special find the same job.
+let retry = false;
+try { retry = $('Retry pass').first().json.retry === true; } catch (e) { retry = false; }
+const r = $json || {};
+if (r.error || r.statusCode !== 200) throw new Error('[pbs-special] Engine unreachable or no season 2 schedule (/season2/special-due): ' + JSON.stringify(r.error || r.body).slice(0, 300));
+const d = r.body || {};
+if (!d.due) return [];                                   // nothing scheduled now: end quietly
+if (!d.ready) {
+  if (retry) return [];                                  // reported by the scheduled pass already
+  throw new Error('[' + d.run_key + '] Special ' + d.special.id + ' (' + d.kind + ') is not ready: ' + d.reason);
+}
+const IST_OFFSET_MS = 330 * 60 * 1000;
+const at = Date.parse(d.special.ist);
+const ist = new Date(at + IST_OFFSET_MS).toISOString();
+return [{ json: {
+  run_key: d.run_key,
+  run_date_ist: ist.slice(0, 10),
+  run_slot_ist: ist.slice(11, 16) + ' ' + d.kind.replace('_', ' '),
+  special_id: d.special.id, special_kind: d.kind,
+  retry,
+  minutes_since_slot: Math.floor((Date.now() - at) / 60000),
+  engine_url: '${ENGINE_URL}',
+  execution_id: String($execution.id),
+  started_at: new Date().toISOString(),
+  health_wait_seconds: 15, health_max_checks: 8,
+  poll_seconds: 15, max_polls: 120,
+  max_failed_jobs_per_run: 3,
+} }];`;
+
+function buildSpecialsWorkflow() {
+  const w = JSON.parse(JSON.stringify(buildProductionWorkflow()));
+  const daily = w.nodes.find((n) => n.name === 'Daily ' + SLOT_LABEL);
+  const SCHED = 'Specials ' + SPECIAL_TIMES.join(' + ') + ' IST';
+  daily.name = SCHED;
+  daily.parameters = { rule: { interval: SPECIAL_TIMES.map((s) => ({ field: 'days', daysInterval: 1, triggerAtHour: Number(s.slice(0, 2)), triggerAtMinute: Number(s.slice(3, 5)) })) } };
+  w.nodes.find((n) => n.name === 'Retry passes').parameters = { rule: { interval: SPECIAL_RETRY_TIMES.map((s) => ({ field: 'days', daysInterval: 1, triggerAtHour: Number(s.slice(0, 2)), triggerAtMinute: Number(s.slice(3, 5)) })) } };
+  w.nodes.find((n) => n.name === 'Run context').parameters.jsCode = P.SPECIAL_RUN_CONTEXT;
+  // the special lookup runs before Run context, so it can't use E() (which reads Run context)
+  w.nodes.push({ id: id('spec-due'), name: 'Special due', type: 'n8n-nodes-base.httpRequest', typeVersion: 4.2, position: [110, 300],
+    parameters: { url: `${ENGINE_URL}/season2/special-due`, options: { response: { response: { fullResponse: true, neverError: true } }, timeout: 60000 } } });
+  for (const n of w.nodes) {
+    n.id = 'spec-' + n.id;                                          // distinct node ids
+    if (n.webhookId) n.webhookId = n.webhookId.slice(0, -4) + '5ec2';  // distinct Wait-node webhooks
+  }
+  // rewire: triggers -> Special due -> Run context
+  const c = w.connections;
+  c[SCHED] = c['Daily ' + SLOT_LABEL]; delete c['Daily ' + SLOT_LABEL];
+  for (const src of ['Manual trigger', SCHED, 'Retry pass']) c[src] = { main: [[{ node: 'Special due', type: 'main', index: 0 }]] };
+  c['Special due'] = { main: [[{ node: 'Run context', type: 'main', index: 0 }]] };
+  return Object.assign(w, { id: SPECIALS_ID, name: 'PBS specials — Season 2 extras ' + SPECIAL_TIMES.join(' + ') + ' IST' + SUFFIX, active: false });
 }
 
 function buildAll() {
@@ -1299,6 +1397,7 @@ function buildAll() {
     'production_error_alert.json': buildErrorWorkflow(),
     'ops_youtube_check.json': buildOpsWorkflow(),
     'leaderboard_weekly.json': buildLeaderboardWorkflow(),
+    'specials_season2.json': buildSpecialsWorkflow(),
   };
 }
 
@@ -1310,4 +1409,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { RETRY_TIMES, RETRY_AFTER_MIN, buildAll, buildProductionWorkflow, buildErrorWorkflow, buildOpsWorkflow, buildLegacyWorkflows, buildLeaderboardWorkflow, CODE: P, CODE_LB: LB, PRODUCTION_ID, ERROR_WF_ID, OPS_WF_ID, LEADERBOARD_ID, LB_SCHEDULE, SCHEDULE, ENGINE_URL };
+module.exports = { RETRY_TIMES, RETRY_AFTER_MIN, buildAll, buildProductionWorkflow, buildErrorWorkflow, buildOpsWorkflow, buildLegacyWorkflows, buildLeaderboardWorkflow, buildSpecialsWorkflow, CODE: P, CODE_LB: LB, PRODUCTION_ID, ERROR_WF_ID, OPS_WF_ID, LEADERBOARD_ID, SPECIALS_ID, SPECIAL_TIMES, SPECIAL_RETRY_TIMES, LB_SCHEDULE, SCHEDULE, ENGINE_URL };

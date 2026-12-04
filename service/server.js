@@ -52,6 +52,7 @@ const { planJsonSchema } = require('./schema');
 const uploads = require('./uploads');
 const { pickScenario } = require('./rotation');
 const season = require('./season');
+const S2 = require('./season2');
 const { createLeaderboardStore } = require('./leaderboard_jobs');
 
 const VERSION = require('../package.json').version;
@@ -119,11 +120,115 @@ function createServer(opts = {}) {
   }
 
   // Which matchup a planner request is for: the one named by the caller, else (for an
-  // automated run with a run key) the rotation pick, else the original matchup.
+  // automated run with a run key) the Season 2 manifest slot, else the rotation pick, else the
+  // original matchup.
   function chooseScenario(explicit, runKey) {
     if (explicit) return explicit;
     if (runKey == null) return 'sword_vs_bow';
-    return pickScenario({ runKey, scenarioIds: registry.listScenarios().map((x) => x.scenario_id), history: store.readHistory(), published: seasonPublished() });
+    const slot = s2Slot(runKey);
+    if (slot && registry.getScenario(slot.scenario_id)) return slot.scenario_id;
+    return pickScenario({ runKey, scenarioIds: registry.listScenarios().filter((x) => !x.exhibition_only).map((x) => x.scenario_id), history: store.readHistory(), published: seasonPublished() });
+  }
+
+  // ---- Season 2 (service/season2.js + data/season2): official slots and specials ----
+  const nowMs = () => (opts.now ? Date.parse(typeof opts.now === 'function' ? opts.now() : opts.now) : Date.now());
+  const S2_LEAD_MS = 10 * 60 * 1000; // a slot may be planned/generated at most 10 min early (n8n fires on time)
+  const IST_MS = 330 * 60 * 1000;
+  /** India date (YYYY-MM-DD) of the Sunday of the week containing `ms` (the weekly leaderboard key). */
+  function istSunday(ms) { const d = new Date(ms + IST_MS); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - d.getUTCDay())).toISOString().slice(0, 10); }
+  const runKeySeed = (rk) => parseInt(require('crypto').createHash('sha256').update(`pbs-special|${rk}`).digest('hex').slice(0, 8), 16) % 2147483646 + 1;
+  function s2Slot(runKey) { try { return runKey ? S2.slotFor(runKey) : null; } catch (e) { log(`season 2 manifest unavailable: ${e.message}`); return null; } }
+  function s2Special(runKey) { try { return runKey ? S2.specialFor(runKey) : null; } catch (e) { return null; } }
+  function s2Champion() { try { return season.defendingChampion(cfg.leaderboardDir, 2); } catch (_) { return null; } }
+  const s2Exclude = () => cfg.leaderboardExclude || new Set();
+  function scenarioForPair(pair) {
+    if (!pair || pair.length !== 2 || !pair[0] || !pair[1]) return null;
+    const key = pair.slice().sort().join('|');
+    const s = registry.listScenarios().find((x) => x.fighters && x.fighters.slice().sort().join('|') === key);
+    return s ? s.scenario_id : null;
+  }
+  function readCommunityPick(sp) {
+    const f = path.join(cfg.root || path.join(__dirname, '..'), sp.input || '');
+    let pick; try { pick = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { return { error: `community pick input ${sp.input} missing or invalid JSON` }; }
+    const v = require('./validate').validatePlan({ scenario_id: pick.scenario_id, arena: pick.arena, abilities: pick.abilities || undefined, seed: 1 }, { prefix: 'community_pick' });
+    if (!v.ok) return { error: `community pick rejected: ${v.errors.map((e) => `${e.path}: ${e.message}`).join('; ')}` };
+    if (registry.getScenario(pick.scenario_id).exhibition_only && !pick.allow_new_fighters) return { error: 'community pick uses an exhibition-only fighter without allow_new_fighters' };
+    return { scenario_id: v.plan.scenario_id, arena: pick.arena ? v.plan.arena : null, abilities: pick.abilities ? v.plan.abilities : null };
+  }
+  /**
+   * {scenario_id, arena?, abilities?, extras?, challenge?} for a special, or {error}. Battle specials
+   * use the Season 2 ruleset (the new weapons were balanced under it); an exhibition picks one of
+   * the new matchup's recommended arenas (seeded by its run key); bracket matches use the open
+   * arena with the higher seed on the left.
+   */
+  function resolveSpecial(sp) {
+    if (sp.kind === 'exhibition') {
+      const champ = s2Champion() || 'sword';
+      const id = scenarioForPair([sp.new_fighter, champ]);
+      if (!id) return { error: `no registered scenario for ${sp.new_fighter} vs ${champ} (new weapon not merged yet?)` };
+      const rec = (registry.getScenario(id).recommended_arenas || []).filter((a) => registry.load().arenas[a]);
+      const arena = rec.length ? rec[runKeySeed(sp.run_key) % rec.length] : null;
+      return { scenario_id: id, arena, extras: { ruleset: 's2' } };
+    }
+    if (sp.kind === 'bracket') {
+      const pair = S2.bracketPair(cfg.leaderboardSourceDir, sp.match, { exclude: s2Exclude() });
+      const id = scenarioForPair(pair);
+      if (!id) return { error: `bracket ${sp.match} pair not decided yet` };
+      // higher seed on the LEFT (rules.bracket.side); for the final, the sf1 winner (seed 1 or 4 side) is listed first
+      const seeds = S2.bracketSeeds(cfg.leaderboardSourceDir, { exclude: s2Exclude() }).seeds;
+      const rank = (w) => { const i = seeds.indexOf(w); return i < 0 ? 99 : i; };
+      const left = rank(pair[0]) <= rank(pair[1]) ? pair[0] : pair[1];
+      return { scenario_id: id, pair, arena: 'open', extras: Object.assign({ ruleset: 's2' }, registry.getScenario(id).fighters[0] !== left ? { swap_sides: true } : {}) };
+    }
+    if (sp.kind === 'community_pick') { const c = readCommunityPick(sp); return c.error ? c : Object.assign(c, { extras: { ruleset: 's2' } }); }
+    if (sp.kind === 'challenge') {
+      const C = require('./challenge');
+      let def; try { def = C.getChallenge(sp.challenge); } catch (e) { return { error: `challenge ${sp.challenge}: ${e.message}` }; }
+      // the S1-champion challenge is fought by the defending champion; the others by their tuned weapon
+      const weapon = def.type === 'ko_time' && s2Champion() && def.allowed_weapons.includes(s2Champion()) && def.records && def.records[s2Champion()] ? s2Champion() : def.weapon;
+      return { scenario_id: C.BASE_SCENARIO[weapon], arena: def.arena, challenge: { id: def.challenge_id, weapon, date: sp.ist.slice(0, 10) } };
+    }
+    return { error: `${sp.kind} is not a battle run key` };
+  }
+  /** 409 text if a scheduled run key is used before its slot (the first S2 battle must not run early). */
+  function tooEarly(runKey) {
+    const slot = s2Slot(runKey), sp = slot ? null : s2Special(runKey);
+    const at = slot ? Date.parse(slot.utc) : sp ? Date.parse(sp.ist) : null;
+    if (at == null || nowMs() >= at - S2_LEAD_MS) return null;
+    return `${slot ? slot.slot_id : sp.id} (${runKey}) is scheduled for ${new Date(at).toISOString()}; it cannot be planned or generated before its slot`;
+  }
+  /** Season 2 plan extras from data/season2/content_config.json, applied only if the engine accepts them. */
+  function s2PlanExtras(slot, plan) {
+    const c = S2.load().config || {};
+    const add = {};
+    if (c.ruleset && c.ruleset.value === 's2' && slot.battle >= (c.ruleset.from_battle || 1)) add.ruleset = 's2';
+    if (c.swap_sides && c.swap_sides.enabled && slot.battle >= (c.swap_sides.from_battle || 1) && slot.swap_sides) add.swap_sides = true;
+    if (c.arena_event && c.arena_event.enabled && slot.battle >= (c.arena_event.from_battle || 1) && slot.arena_event) add.arena_event = slot.arena_event;
+    return withExtras(plan, add, slot.slot_id);
+  }
+  /** Add Season 2 plan fields one by one, each only if validatePlan accepts it (logged otherwise). */
+  function withExtras(plan, add, label) {
+    const out = Object.assign({}, plan);
+    for (const [k, v] of Object.entries(add)) {
+      const t = require('./validate').validatePlan(Object.assign({}, out, { [k]: v }), { fillSeed: false });
+      if (t.ok) out[k] = v; else log(`season 2 ${label}: ${k}=${JSON.stringify(v)} not accepted (${t.errors.map((e) => e.message).join('; ')}); skipped`);
+    }
+    return out;
+  }
+  function s2Content(slot, plan, presentation) {
+    if (!slot) return null;
+    return {
+      season: 2, slot_id: slot.slot_id, battle: slot.battle, manifest_version: S2.load().manifest.manifest_version,
+      planned: { scenario_id: slot.scenario_id, arena: slot.arena, ability_count: slot.ability_count, swap_sides: slot.swap_sides, cold_open_pref: slot.cold_open_pref, vote_prompt: slot.vote_prompt },
+      actual: {
+        scenario_id: plan.scenario_id, arena: plan.arena,
+        ability_count: { fighter_a: (plan.abilities && plan.abilities.fighter_a || []).length, fighter_b: (plan.abilities && plan.abilities.fighter_b || []).length },
+        ruleset: plan.ruleset || 's1', swap_sides: !!plan.swap_sides, arena_event: plan.arena_event || null,
+        cold_open: presentation && presentation.cold_open ? presentation.cold_open.type : null,
+        vote_prompt: presentation && presentation.vote_prompt ? presentation.vote_prompt.type : null,
+        opening_backdrop: !!(presentation && presentation.backdrop),
+      },
+    };
   }
   // Season leaderboard (service/season.js): battles published per roster matchup this season
   // (rotation fills the emptiest matchup first), and the per-job crown of the defending champion.
@@ -134,8 +239,17 @@ function createServer(opts = {}) {
       return sc ? sc.counts : null;
     } catch (e) { log(`season counts unavailable (${e.message}); rotation falls back to least-recent`); return null; }
   }
-  function jobPresentation(plan) {
-    try { return season.presentationFor({ lbRoot: cfg.leaderboardDir, clock, plan }); } catch (e) { log(`presentation unavailable: ${e.message}`); return null; }
+  function jobPresentation(plan, source) {
+    try {
+      const slot = s2Slot(source);
+      if (slot) return S2.presentationForSlot({ slot, plan, sourceDir: cfg.leaderboardSourceDir, champion: s2Champion(), exclude: s2Exclude(), nowIso: new Date(nowMs()).toISOString() });
+      const sp = s2Special(source);
+      if (sp && ['exhibition', 'community_pick', 'bracket'].includes(sp.kind)) {
+        const bracket = sp.kind === 'bracket' ? (() => { const st = S2.bracketSeeds(cfg.leaderboardSourceDir, { exclude: s2Exclude() }); const seedOf = (w) => st.seeds.indexOf(w) + 1; return { round: sp.match === 'final' ? 'final' : 'semifinal', match: sp.match, seeds: { fighter_a: seedOf(plan.fighters[0]), fighter_b: seedOf(plan.fighters[1]) } }; })() : null;
+        return S2.presentationForSpecial({ special: sp, plan, champion: s2Champion(), bracket });
+      }
+      return season.presentationFor({ lbRoot: cfg.leaderboardDir, clock, plan, nowIso: new Date(nowMs()).toISOString() });
+    } catch (e) { log(`presentation unavailable: ${e.message}`); return null; }
   }
   // Recent completed plans of the same matchup (parameter names differ between matchups).
   const historyFor = (scenarioId) => store.recentCombos(200).last.filter((h) => h.scenario_id === scenarioId).slice(-8);
@@ -257,6 +371,36 @@ function createServer(opts = {}) {
       const n = Math.min(200, Math.max(1, Number(url.searchParams.get('limit')) || 20));
       return send(res, 200, store.recentCombos(n));
     }
+    // Season 2 (read-only): rules, schedule, one slot, standings snapshot, bracket, specials.
+    if (m === 'GET' && p === '/season2/rules') return send(res, 200, S2.load().rules);
+    if (m === 'GET' && p === '/season2/manifest') return send(res, 200, S2.load().manifest);
+    if (m === 'GET' && (mm = /^\/season2\/slot\/([\w.:#@-]{1,64})$/.exec(p))) {
+      const slot = s2Slot(mm[1]) || s2Special(mm[1]);
+      return slot ? send(res, 200, slot) : send(res, 404, { error: `no season 2 slot or special for ${mm[1]}` });
+    }
+    if (m === 'GET' && p === '/season2/snapshot') {
+      const asOf = url.searchParams.get('as_of') || new Date(nowMs()).toISOString();
+      if (!Number.isFinite(Date.parse(asOf))) return send(res, 400, { error: 'as_of must be an ISO time' });
+      try { return send(res, 200, S2.snapshot({ sourceDir: cfg.leaderboardSourceDir, asOfIso: new Date(Date.parse(asOf)).toISOString(), exclude: s2Exclude() })); } catch (e) { return send(res, 500, { error: e.message }); }
+    }
+    if (m === 'GET' && p === '/season2/bracket') {
+      try { return send(res, 200, S2.bracketState(cfg.leaderboardSourceDir, { exclude: s2Exclude() })); } catch (e) { return send(res, 500, { error: e.message }); }
+    }
+    if (m === 'GET' && p === '/season2/specials') {
+      try { return send(res, 200, { specials: S2.load().manifest.specials, records: S2.specialRecords(cfg.leaderboardSourceDir, { exclude: s2Exclude() }) }); } catch (e) { return send(res, 500, { error: e.message }); }
+    }
+    // The special (challenge / community pick / exhibition / bracket) due now: its time has come and
+    // it is less than 90 min old (the specials workflow's own run + its +20/+45 min retry passes).
+    if (m === 'GET' && p === '/season2/special-due') {
+      const at = url.searchParams.get('at') ? Date.parse(url.searchParams.get('at')) : nowMs();
+      if (!Number.isFinite(at)) return send(res, 422, { error: 'at must be an ISO time' });
+      let list = [];
+      try { list = (S2.load().manifest.specials || []).filter((s) => s.kind !== 'leaderboard'); } catch (e) { return send(res, 500, { error: e.message }); }
+      const sp = list.find((s) => at >= Date.parse(s.ist) - S2_LEAD_MS && at < Date.parse(s.ist) + 90 * 60e3);
+      if (!sp) return send(res, 200, { due: false });
+      const r = resolveSpecial(sp);
+      return send(res, 200, { due: true, special: sp, run_key: sp.run_key, kind: sp.kind, ready: !r.error, reason: r.error || null, minutes_since: Math.floor((at - Date.parse(sp.ist)) / 60000) });
+    }
     // Ready-made Groq request (prompt + strict JSON schema from the registry + recent
     // history for variety) and an application-generated seed. The caller (n8n) sends
     // `groq_request` to Groq with its OWN credential; the engine never needs the Groq key.
@@ -298,7 +442,27 @@ function createServer(opts = {}) {
       let body;
       try { body = JSON.parse(await readBody(req) || '{}'); } catch (e) { return send(res, 400, { error: `invalid JSON: ${e.message}` }); }
       if (typeof body.run_key !== 'string' || !/^[\w.:#@-]{1,64}$/.test(body.run_key)) return send(res, 400, { error: 'run_key is required (short identifier)' });
-      const scenarioId = chooseScenario(body.scenario_id, body.run_key);
+      const early = tooEarly(body.run_key);
+      if (early) { log(`planner ${body.run_key}: refused, ${early}`); return send(res, 409, { error: early }); }
+      // Season 2: an official slot fixes matchup + arena + ability count (manifest); a special
+      // (exhibition / community pick / bracket) fixes its matchup (and arena/abilities when given).
+      const slot = s2Slot(body.run_key);
+      const special = slot ? null : s2Special(body.run_key);
+      let spec2 = null;
+      if (special) {
+        spec2 = resolveSpecial(special);
+        if (spec2.error) { log(`planner ${body.run_key}: ${spec2.error}`); return send(res, 409, { error: spec2.error }); }
+      }
+      if (slot && body.scenario_id && body.scenario_id !== slot.scenario_id) return send(res, 409, { error: `${slot.slot_id} is ${slot.scenario_id} in the season 2 schedule (got scenario_id ${body.scenario_id})` });
+      if (spec2 && spec2.challenge) {
+        // Weekly challenge: no LLM; the registry definition fixes weapon, arena and rules. The seed
+        // comes from the run key (retries reuse it); the outcome stays unknown until it is rendered.
+        const v = require('./validate').validatePlan({ scenario_id: spec2.scenario_id, arena: spec2.arena, seed: runKeySeed(body.run_key), challenge: spec2.challenge }, { fillSeed: false });
+        if (!v.ok) return send(res, 409, { error: `challenge plan invalid: ${v.errors.map((e) => `${e.path}: ${e.message}`).join('; ')}` });
+        log(`planner ${body.run_key}: challenge ${spec2.challenge.id} (${special.id}), ${spec2.challenge.weapon}, arena ${v.plan.arena}, seed ${v.plan.seed}`);
+        return send(res, 200, { scenario_id: v.plan.scenario_id, run_key: body.run_key, seed: v.plan.seed, seed_basis: 'run_key', plan: v.plan, attempts: [], model: null, ko_check: { tried: [], fallback: false, skipped: true }, season2_special: special.id });
+      }
+      const scenarioId = spec2 ? spec2.scenario_id : chooseScenario(body.scenario_id, body.run_key);
       if (!registry.getScenario(scenarioId)) return send(res, 404, { error: `unknown scenario ${scenarioId}` });
       const s = seedForRunKey(scenarioId, body.run_key);
       if (!s) return send(res, 409, { error: `no unused seed found for run_key ${body.run_key}` });
@@ -306,12 +470,18 @@ function createServer(opts = {}) {
       const note = typeof body.note === 'string' ? body.note.slice(0, 300) : undefined;
       try {
         const variety = arenaVariety();
-        const r = await (opts.planner || generateBattlePlan)({ scenarioId, seed: s.seed, history: historyFor(scenarioId), note, maxAttempts: 3, avoidArenas: variety.avoidArenas, arenaUsage: variety.arenaUsage });
-        const ko = opts.koCheck === false ? { seed: s.seed, basis: s.basis, tried: [], skipped: true } : koSeed(r.plan, scenarioId, body.run_key, s);
-        const plan = Object.assign({}, r.plan, { seed: ko.seed });
+        const fixed = slot ? { arena: slot.arena, abilityCount: slot.ability_count } : spec2 ? { arena: spec2.arena || undefined, abilityCount: 1 } : {};
+        const r = await (opts.planner || generateBattlePlan)(Object.assign({ scenarioId, seed: s.seed, history: historyFor(scenarioId), note, maxAttempts: 3, avoidArenas: variety.avoidArenas, arenaUsage: variety.arenaUsage }, fixed));
+        let base = r.plan;
+        if (spec2 && spec2.abilities) base = Object.assign({}, base, { abilities: spec2.abilities });
+        if (spec2 && spec2.extras) base = withExtras(base, spec2.extras, special.id);
+        if (slot) base = s2PlanExtras(slot, base);
+        const ko = opts.koCheck === false ? { seed: s.seed, basis: s.basis, tried: [], skipped: true } : koSeed(base, scenarioId, body.run_key, s);
+        const plan = Object.assign({}, base, { seed: ko.seed });
         const koNote = ko.skipped ? '' : ko.fallback ? `, KO check: no KO in ${ko.tried.length} seeds (time-out kept)` : ko.tried.length > 1 ? `, KO check: ${ko.tried.length - 1} time-out seed(s) skipped` : ', KO check ok';
-        log(`planner ${body.run_key}: ${scenarioId}${body.scenario_id ? '' : ' (rotation)'}, seed ${ko.seed} (${ko.basis}), arena ${plan.arena} (avoid ${variety.avoidArenas.join('+') || '-'}), ${r.attempts.length} attempt(s), model ${r.model}${koNote}`);
-        return send(res, 200, { scenario_id: scenarioId, run_key: body.run_key, seed: ko.seed, seed_basis: ko.basis, plan, groq_raw: r.raw, attempts: r.attempts, model: r.model, ko_check: { tried: ko.tried, fallback: !!ko.fallback, skipped: !!ko.skipped } });
+        const why = slot ? ` (${slot.slot_id} schedule)` : special ? ` (${special.id})` : body.scenario_id ? '' : ' (rotation)';
+        log(`planner ${body.run_key}: ${scenarioId}${why}, seed ${ko.seed} (${ko.basis}), arena ${plan.arena} (${fixed.arena ? 'fixed' : 'avoid ' + (variety.avoidArenas.join('+') || '-')}), ${r.attempts.length} attempt(s), model ${r.model}${koNote}`);
+        return send(res, 200, Object.assign({ scenario_id: scenarioId, run_key: body.run_key, seed: ko.seed, seed_basis: ko.basis, plan, groq_raw: r.raw, attempts: r.attempts, model: r.model, ko_check: { tried: ko.tried, fallback: !!ko.fallback, skipped: !!ko.skipped } }, slot ? { season2_slot: { slot_id: slot.slot_id, battle: slot.battle } } : {}, special ? { season2_special: special.id } : {}));
       } catch (e) {
         const scrub = (t) => String(t || '').replace(/gsk_[A-Za-z0-9]+/g, '[REDACTED]').slice(0, 600);
         log(`planner ${body.run_key}: failed: ${scrub(e.message)}`);
@@ -328,12 +498,17 @@ function createServer(opts = {}) {
       const v = validateRequest(body);
       if (!v.ok) { log(`validation failed: ${v.errors.map((e) => `${e.path}: ${e.message}`).join('; ')}`); return send(res, 422, { error: 'validation failed', details: v.errors }); }
       if (p === '/validate') return send(res, 200, { valid: true, plan: v.plan, render: v.render });
+      const early = tooEarly(v.source);
+      if (early) { log(`generate ${v.source}: refused, ${early}`); return send(res, 409, { error: early }); }
+      const genSlot = s2Slot(v.source);
+      if (genSlot && v.plan.scenario_id !== genSlot.scenario_id) return send(res, 422, { error: `${genSlot.slot_id} is ${genSlot.scenario_id} in the season 2 schedule (got ${v.plan.scenario_id})` });
+      if (genSlot && v.plan.arena !== genSlot.arena) log(`generate ${v.source}: arena ${v.plan.arena} differs from the schedule (${genSlot.arena}); recorded in battle.json content`);
       const dup = store.findDuplicate(v.plan);
       if (dup && !v.allowDuplicate) {
         return send(res, 409, { error: `duplicate: ${v.plan.scenario_id} seed ${v.plan.seed} was already generated or is in progress`, existing_job_id: dup.job_id, existing_status: dup.status });
       }
       let job;
-      try { job = store.create({ plan: v.plan, render: v.render, source: v.source, presentation: jobPresentation(v.plan) }); } catch (e) {
+      try { const pres = jobPresentation(v.plan, v.source); job = store.create({ plan: v.plan, render: v.render, source: v.source, presentation: pres, content: s2Content(genSlot, v.plan, pres) }); } catch (e) {
         if (e.code === 'QUEUE_FULL') return send(res, 429, { error: e.message });
         throw e;
       }
@@ -462,6 +637,12 @@ function createServer(opts = {}) {
       if (body.date != null && (typeof body.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(body.date))) return send(res, 422, { error: 'date must be YYYY-MM-DD' });
       const sizes = { '1080x1920': { width: 1080, height: 1920 }, '720x1280': { width: 720, height: 1280 } };
       if (body.render_size != null && !sizes[body.render_size]) return send(res, 422, { error: `render_size must be one of ${Object.keys(sizes).join(', ')}` });
+      // A Sunday that ends no season week (e.g. 6 Dec 2026, inside Season 2's 9-day week 1) has no leaderboard.
+      const lbDate = body.date || (/^pbs-lb-(\d{4}-\d{2}-\d{2})$/.exec(body.run_key || '') || [])[1] || null;
+      if (lbDate) {
+        let si = null; try { si = clock.forSnapshot(lbDate); } catch (_) { /* invalid date: the store reports it */ }
+        if (si && si.n >= 2 && !si.due) return send(res, 409, { error: `no leaderboard on ${lbDate}: it is not the end of a season ${si.n} week`, skipped: true });
+      }
       const r = lbStore.generate({ runKey: body.run_key || null, date: body.date || null, render: Object.assign({ fps: 60 }, sizes[body.render_size || '1080x1920']) });
       return send(res, r.status, r.body);
     }
@@ -516,7 +697,7 @@ function createServer(opts = {}) {
       let body = {};
       try { const t = await readBody(req); body = t ? JSON.parse(t) : {}; } catch (e) { return send(res, 400, { error: `invalid JSON: ${e.message}` }); }
       const runKey = body && typeof body.run_key === 'string' && /^[\w.:#@-]{1,64}$/.test(body.run_key) ? body.run_key : null;
-      const out = await require('./leaderboard_instagram').publishCarousel(Object.assign({ dir: s.dir, id: s.id, cfg, runKey, log }, cfg.leaderboardInstagramTestOpts || {}));
+      const out = await require('./leaderboard_instagram').publishLeaderboard(Object.assign({ dir: s.dir, id: s.id, cfg, runKey, log }, cfg.leaderboardInstagramTestOpts || {})); // S1 carousel, S2+ Reel (WS7)
       log(`${s.id} instagram carousel: ${out.status}${out.media_id ? ' ' + out.media_id : ''}${out.reason ? ' (' + out.reason + ')' : ''}${out.error ? ' - ' + out.error : ''}`);
       return send(res, 200, Object.assign({ id: s.id }, out));
     }
@@ -540,9 +721,13 @@ function createServer(opts = {}) {
         // Weekly leaderboard: its own switch; the carousel also needs INSTAGRAM_UPLOAD_ENABLED
         // and the GitHub Pages slide hosting (token never returned).
         leaderboard_enabled: cfg.leaderboardEnabled === true,
+        // false on a Sunday that ends no season week (no leaderboard that week; not an error)
+        leaderboard_due: (() => { try { return clock.forSnapshot(istSunday(nowMs())).due !== false; } catch (_) { return true; } })(),
         leaderboard_pages_configured: !!cfg.pagesGithubToken && !!cfg.pagesGithubRepo && !!cfg.pagesBaseUrl,
       });
     }
+    // Sunday Telegram summary (n8n, after the weekly leaderboard); never throws, 200 'report unavailable' on errors.
+    if (m === 'GET' && p === '/report/weekly-summary') return require('./report_api').handle(req, res, { cfg, send, authorized, log });
     return send(res, 404, { error: `no route ${m} ${p}` });
   }
 

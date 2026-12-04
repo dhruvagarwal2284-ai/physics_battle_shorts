@@ -1,0 +1,131 @@
+{
+  "name": "Spear vs Bow",
+  "left": "spear",
+  "right": "bow",
+  "projectile": "arrow",
+  "duration": 55,
+  "seed": 31,
+  "timing": {
+    "intro": 0.6,
+    "fireStart": 1.8,
+    "outro": 3.5,
+    "cold_open": true,
+    "result_hold": 1.8,
+    "countdown": {
+      "stages": [
+        "3",
+        "2",
+        "1",
+        "FIGHT!"
+      ],
+      "lead": 1,
+      "lead_no_abilities": 0.4,
+      "step": 0.75,
+      "final": 0.45
+    }
+  },
+  "physics": {
+    "gravity": 800,
+    "substeps": 4,
+    "wallRestitution": 0.6,
+    "wallFriction": 0.4
+  },
+  "launchJitter": 0.15,
+  "maxLitter": 10,
+  "damageModel": {
+    "impulseExponent": 0.6,
+    "minFactor": 0.4,
+    "maxFactor": 1.9,
+    "minDamage": 1,
+    "critFactor": 1.5,
+    "critMultiplier": 1.4,
+    "heavyDamage": 10,
+    "maxDamage": 34,
+    "glancingAngle": 0.7,
+    "glancingFactor": 0.65,
+    "solidFactor": 1.15
+  },
+  "fx": {},
+  "overrides": {
+    "spear": {
+      "weapon": {
+        "basePower": 5,
+        "hop": {
+          "interval": 1.9
+        }
+      },
+      "start": {
+        "x": 0.27,
+        "y": 0.36
+      }
+    }
+  },
+  "arena": {
+    "obstacles": [
+      {
+        "type": "wedge",
+        "corner": "bl",
+        "w": 170,
+        "h": 110
+      },
+      {
+        "type": "wedge",
+        "corner": "br",
+        "w": 170,
+        "h": 110
+      },
+      {
+        "type": "ledge",
+        "x": 0.5,
+        "y": 0.6,
+        "w": 190,
+        "h": 26,
+        "angle": 0.12,
+        "bevel": 11,
+        "friction": 0.12,
+        "restitution": 0.5,
+        "keel": 40
+      }
+    ]
+  },
+  "nearMiss": {
+    "arrow": 60,
+    "strike": 70
+  },
+  "heat": {
+    "perHit": 0.07,
+    "max": 4,
+    "perSecond": 0.08,
+    "from": 18
+  },
+  "s2": {
+    "tempo": {
+      "spawn": {
+        "x": 0.35,
+        "y": 0.36,
+        "face": true,
+        "tilt": 0.8,
+        "tiltJ": 0.15
+      },
+      "open": {
+        "firstHop": [
+          0.43,
+          0.59
+        ],
+        "launchScale": 0.35,
+        "airWindow": 1.24,
+        "firstDraw": 0.24,
+        "window": 1.26,
+        "k": {
+          "hop": 0.93,
+          "strike": 0.77,
+          "fire": 0.56,
+          "aim": 0.5,
+          "recover": 0.63,
+          "range": 1.53
+        }
+      }
+    }
+  },
+  "exhibition_only": true
+}

@@ -12,8 +12,11 @@ const registry = require('./registry');
 const SEED_MAX = 4294967295;
 const SIZES = { '1080x1920': [1080, 1920], '720x1280': [720, 1280] };
 const REQUEST_KEYS = ['scenario', 'render', 'source', 'allow_duplicate'];
-const SCENARIO_KEYS = ['scenario_id', 'seed', 'duration', 'arena', 'parameters', 'fighters', 'fighter_a', 'fighter_b', 'abilities', 'title', 'description'];
-const RENDER_KEYS = ['size', 'fps', 'audio', 'music'];
+const SCENARIO_KEYS = ['scenario_id', 'seed', 'duration', 'arena', 'parameters', 'fighters', 'fighter_a', 'fighter_b', 'abilities', 'title', 'description', 'ruleset', 'swap_sides', 'arena_event', 'challenge'];
+// Season 2 plan fields (set by the engine's content planner, never shown to Groq). A default value
+// is left OUT of the normalised plan, so every Season 1 plan / battle.json stays byte-identical.
+const RULESETS = ['s1', 's2'];
+const RENDER_KEYS = ['size', 'fps', 'audio', 'music', 'loudness'];
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -126,6 +129,47 @@ function validatePlan(input, { fillSeed = true, prefix = 'scenario' } = {}) {
     }
   }
 
+  // ruleset: 's1' (default, Season 1 rules) | 's2' (combat tempo + quick first hit; registry.resolve applies it)
+  if (input.ruleset !== undefined && input.ruleset !== null) {
+    if (typeof input.ruleset !== 'string' || !RULESETS.includes(input.ruleset)) err('ruleset', `must be one of ${RULESETS.join(', ')} (got ${JSON.stringify(input.ruleset)})`);
+    else if (input.ruleset !== 's1') plan.ruleset = input.ruleset;
+  }
+  // swap_sides: fighter_a starts on the RIGHT (the whole start layout mirrored; the HUD follows the fighter)
+  if (input.swap_sides !== undefined && input.swap_sides !== null) {
+    if (typeof input.swap_sides !== 'boolean') err('swap_sides', `must be true or false (got ${JSON.stringify(input.swap_sides)})`);
+    else if (input.swap_sides) plan.swap_sides = true;
+  }
+  // arena_event (WS6): null (default, no event) | a registered event id (registry/events), only under
+  // ruleset s2 (its balance) and only in the arenas that event allows.
+  if (input.arena_event !== undefined && input.arena_event !== null) {
+    const ev = typeof input.arena_event === 'string' ? registry.getEvent(input.arena_event) : null;
+    if (!ev) err('arena_event', `unknown arena event ${JSON.stringify(input.arena_event)}; available: ${registry.listEvents().map((e) => e.event_id).join(', ') || 'none'}`);
+    else if (plan.ruleset !== 's2') err('arena_event', `${ev.event_id} needs ruleset "s2"`);
+    else if (plan.arena && !ev.arenas.includes(plan.arena)) err('arena_event', `${ev.event_id} is not allowed in arena ${plan.arena}; allowed: ${ev.arenas.join(', ')}`);
+    else if (plan.arena) plan.arena_event = ev.event_id;
+  }
+
+  // challenge (Season 2 weekly special): the job renders a registered one-weapon challenge
+  // (registry/challenges) instead of a battle; scenario_id = the weapon's base matchup.
+  if (input.challenge !== undefined && input.challenge !== null) {
+    const c = input.challenge;
+    let def = null;
+    if (!isObj(c) || typeof c.id !== 'string') err('challenge', 'must be an object {id, weapon, date}');
+    else {
+      try { def = require('./challenge').getChallenge(c.id); } catch (e) { err('challenge.id', String(e.message || e).split('\n')[0]); }
+      if (def) {
+        const C = require('./challenge');
+        if (typeof c.weapon !== 'string' || !def.allowed_weapons.includes(c.weapon)) err('challenge.weapon', `must be one of ${def.allowed_weapons.join(', ')}`);
+        else if (C.BASE_SCENARIO[c.weapon] !== spec.scenario_id) err('scenario_id', `must be ${C.BASE_SCENARIO[c.weapon]} (the ${c.weapon}'s base matchup) for a challenge`);
+        if (typeof c.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(c.date)) err('challenge.date', 'must be YYYY-MM-DD');
+        if (plan.arena && !def.allowed_arenas.includes(plan.arena)) err('arena', `${plan.arena} is not allowed for ${def.challenge_id}; allowed: ${def.allowed_arenas.join(', ')}`);
+        const hasAbilities = isObj(input.abilities) && Object.values(input.abilities).some((a) => Array.isArray(a) && a.length);
+        if (hasAbilities || plan.arena_event || plan.swap_sides) err('challenge', 'a challenge takes no abilities, arena event or side swap');
+        if (!errors.length) plan.challenge = { id: def.challenge_id, weapon: c.weapon, date: c.date };
+      }
+    }
+  }
+
   // optional human-facing text (never affects the simulation); null = not provided
   if (input.title !== undefined && input.title !== null) { checkText(errors, `${prefix}.title`, input.title, 90); if (typeof input.title === 'string') plan.title = input.title.trim(); }
   if (input.description !== undefined && input.description !== null) { checkText(errors, `${prefix}.description`, input.description, 1000); if (typeof input.description === 'string') plan.description = input.description.trim(); }
@@ -142,7 +186,9 @@ function validateRequest(body) {
   const p = body.scenario !== undefined ? validatePlan(body.scenario) : { ok: false, errors: [] };
   errors.push(...p.errors);
 
-  const render = { size: '1080x1920', fps: 60, audio: true, music: true };
+  // loudness: two-pass normalisation to -14 LUFS / -1 dBTP (Season 2); on for every NEW request.
+  // A job's battle.json without it (Season 1) re-renders with the legacy mix.
+  const render = { size: '1080x1920', fps: 60, audio: true, music: true, loudness: true };
   if (body.render !== undefined) {
     if (!isObj(body.render)) errors.push({ path: 'render', message: 'must be an object' });
     else {
@@ -152,6 +198,7 @@ function validateRequest(body) {
       if (r.fps !== undefined) { if (![30, 60].includes(r.fps)) errors.push({ path: 'render.fps', message: 'must be 30 or 60' }); else render.fps = r.fps; }
       if (r.audio !== undefined) { if (typeof r.audio !== 'boolean') errors.push({ path: 'render.audio', message: 'must be true or false' }); else render.audio = r.audio; }
       if (r.music !== undefined) { if (typeof r.music !== 'boolean') errors.push({ path: 'render.music', message: 'must be true or false' }); else render.music = r.music; }
+      if (r.loudness !== undefined) { if (typeof r.loudness !== 'boolean') errors.push({ path: 'render.loudness', message: 'must be true or false' }); else render.loudness = r.loudness; }
     }
   }
   let source = 'manual';

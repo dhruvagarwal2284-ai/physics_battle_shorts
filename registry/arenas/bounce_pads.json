@@ -22,5 +22,13 @@
         "spring": { "min_speed": 180, "kick": 0.12, "kick_max": 170 } },
       { "type": "ledge", "x": 0.74, "y": 0.42, "w": 160, "h": 24, "angle": -0.1, "bevel": 10, "friction": 0.12, "restitution": 0.5, "keel": 34 }
     ]
+  },
+  "balance_by_scenario_s2": {
+    "hammer_vs_bow": { "hammer_power": 0.7 },
+    "hammer_vs_shield": { "hammer_power": 1.05 },
+    "shield_vs_bow": { "shield_power": 0.85 },
+    "sword_vs_bow": { "sword_power": 0.7 },
+    "sword_vs_hammer": { "sword_power": 0.95 },
+    "sword_vs_shield": { "sword_power": 0.85 }
   }
 }

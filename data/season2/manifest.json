@@ -1,0 +1,1380 @@
+{
+ "season": 2,
+ "manifest_version": 1,
+ "weights_version": 1,
+ "generated_at": "2026-12-04T09:00:00.000Z",
+ "frozen_through_battle": 0,
+ "extra_pair": [],
+ "matchup_counts": {
+  "hammer_vs_bow": 10,
+  "hammer_vs_shield": 10,
+  "shield_vs_bow": 10,
+  "sword_vs_bow": 10,
+  "sword_vs_hammer": 10,
+  "sword_vs_shield": 10
+ },
+ "arena_weights": {
+  "open": 3,
+  "bounce_pads": 3,
+  "spike_pit": 3,
+  "pendulum": 2,
+  "twin_ledges": 2,
+  "ice_rink": 1.25,
+  "center_block": 1.25,
+  "steep_ramps": 0.5
+ },
+ "arena_quotas": {
+  "bounce_pads": 11,
+  "center_block": 5,
+  "ice_rink": 5,
+  "open": 11,
+  "pendulum": 8,
+  "spike_pit": 11,
+  "steep_ramps": 2,
+  "twin_ledges": 7
+ },
+ "arena_exposure": {
+  "bounce_pads": 11,
+  "center_block": 5,
+  "ice_rink": 5,
+  "open": 11,
+  "pendulum": 8,
+  "spike_pit": 11,
+  "steep_ramps": 2,
+  "twin_ledges": 7
+ },
+ "arena_relaxations": [],
+ "two_ability_battles": [
+  4,
+  10,
+  15,
+  21,
+  29,
+  32,
+  38,
+  43,
+  48,
+  55
+ ],
+ "slots": [
+  {
+   "battle": 1,
+   "slot_id": "S2-B001",
+   "run_key": "pbs-2026-12-05-0000",
+   "ist_date": "2026-12-05",
+   "ist_time": "00:00",
+   "utc": "2026-12-04T18:30:00.000Z",
+   "week": 1,
+   "scenario_id": "sword_vs_shield",
+   "fighters": [
+    "sword",
+    "shield"
+   ],
+   "swap_sides": true,
+   "ability_count": 1,
+   "vote_prompt": "comment_pick",
+   "cold_open_pref": "season_opener",
+   "arena": "open",
+   "arena_event": null
+  },
+  {
+   "battle": 2,
+   "slot_id": "S2-B002",
+   "run_key": "pbs-2026-12-05-1600",
+   "ist_date": "2026-12-05",
+   "ist_time": "16:00",
+   "utc": "2026-12-05T10:30:00.000Z",
+   "week": 1,
+   "scenario_id": "hammer_vs_bow",
+   "fighters": [
+    "hammer",
+    "bow"
+   ],
+   "swap_sides": true,
+   "ability_count": 1,
+   "vote_prompt": "who_takes",
+   "cold_open_pref": "who_wins",
+   "arena": "spike_pit",
+   "arena_event": null
+  },
+  {
+   "battle": 3,
+   "slot_id": "S2-B003",
+   "run_key": "pbs-2026-12-06-0000",
+   "ist_date": "2026-12-06",
+   "ist_time": "00:00",
+   "utc": "2026-12-05T18:30:00.000Z",
+   "week": 1,
+   "scenario_id": "sword_vs_bow",
+   "fighters": [
+    "sword",
+    "bow"
+   ],
+   "swap_sides": false,
+   "ability_count": 1,
+   "vote_prompt": "pick_winner",
+   "cold_open_pref": "rematch",
+   "arena": "bounce_pads",
+   "arena_event": null
+  },
+  {
+   "battle": 4,
+   "slot_id": "S2-B004",
+   "run_key": "pbs-2026-12-06-1600",
+   "ist_date": "2026-12-06",
+   "ist_time": "16:00",
+   "utc": "2026-12-06T10:30:00.000Z",
+   "week": 1,
+   "scenario_id": "hammer_vs_shield",
+   "fighters": [
+    "hammer",
+    "shield"
+   ],
+   "swap_sides": true,
+   "ability_count": 2,
+   "vote_prompt": "comment_pick",
+   "cold_open_pref": "who_wins",
+   "arena": "open",
+   "arena_event": null
+  },
+  {
+   "battle": 5,
+   "slot_id": "S2-B005",
+   "run_key": "pbs-2026-12-07-0000",
+   "ist_date": "2026-12-07",
+   "ist_time": "00:00",
+   "utc": "2026-12-06T18:30:00.000Z",
+   "week": 1,
+   "scenario_id": "sword_vs_hammer",
+   "fighters": [
+    "sword",
+    "hammer"
+   ],
+   "swap_sides": true,
+   "ability_count": 1,
+   "vote_prompt": "who_takes",
+   "cold_open_pref": "champion_fights",
+   "arena": "spike_pit",
+   "arena_event": null
+  },
+  {
+   "battle": 6,
+   "slot_id": "S2-B006",
+   "run_key": "pbs-2026-12-07-1600",
+   "ist_date": "2026-12-07",
+   "ist_time": "16:00",
+   "utc": "2026-12-07T10:30:00.000Z",
+   "week": 1,
+   "scenario_id": "shield_vs_bow",
+   "fighters": [
+    "shield",
+    "bow"
+   ],
+   "swap_sides": false,
+   "ability_count": 1,
+   "vote_prompt": "pick_winner",
+   "cold_open_pref": "rematch",
+   "arena": "bounce_pads",
+   "arena_event": null
+  },
+  {
+   "battle": 7,
+   "slot_id": "S2-B007",
+   "run_key": "pbs-2026-12-08-0000",
+   "ist_date": "2026-12-08",
+   "ist_time": "00:00",
+   "utc": "2026-12-07T18:30:00.000Z",
+   "week": 1,
+   "scenario_id": "sword_vs_shield",
+   "fighters": [
+    "sword",
+    "shield"
+   ],
+   "swap_sides": false,
+   "ability_count": 1,
+   "vote_prompt": "comment_pick",
+   "cold_open_pref": "who_wins",
+   "arena": "open",
+   "arena_event": null
+  },
+  {
+   "battle": 8,
+   "slot_id": "S2-B008",
+   "run_key": "pbs-2026-12-08-1600",
+   "ist_date": "2026-12-08",
+   "ist_time": "16:00",
+   "utc": "2026-12-08T10:30:00.000Z",
+   "week": 1,
+   "scenario_id": "hammer_vs_bow",
+   "fighters": [
+    "hammer",
+    "bow"
+   ],
+   "swap_sides": false,
+   "ability_count": 1,
+   "vote_prompt": "who_takes",
+   "cold_open_pref": "champion_fights",
+   "arena": "spike_pit",
+   "arena_event": null
+  },
+  {
+   "battle": 9,
+   "slot_id": "S2-B009",
+   "run_key": "pbs-2026-12-09-0000",
+   "ist_date": "2026-12-09",
+   "ist_time": "00:00",
+   "utc": "2026-12-08T18:30:00.000Z",
+   "week": 1,
+   "scenario_id": "sword_vs_bow",
+   "fighters": [
+    "sword",
+    "bow"
+   ],
+   "swap_sides": true,
+   "ability_count": 1,
+   "vote_prompt": "pick_winner",
+   "cold_open_pref": "who_wins",
+   "arena": "bounce_pads",
+   "arena_event": null
+  },
+  {
+   "battle": 10,
+   "slot_id": "S2-B010",
+   "run_key": "pbs-2026-12-09-1600",
+   "ist_date": "2026-12-09",
+   "ist_time": "16:00",
+   "utc": "2026-12-09T10:30:00.000Z",
+   "week": 1,
+   "scenario_id": "hammer_vs_shield",
+   "fighters": [
+    "hammer",
+    "shield"
+   ],
+   "swap_sides": false,
+   "ability_count": 2,
+   "vote_prompt": "comment_pick",
+   "cold_open_pref": "champion_fights",
+   "arena": "open",
+   "arena_event": null
+  },
+  {
+   "battle": 11,
+   "slot_id": "S2-B011",
+   "run_key": "pbs-2026-12-10-0000",
+   "ist_date": "2026-12-10",
+   "ist_time": "00:00",
+   "utc": "2026-12-09T18:30:00.000Z",
+   "week": 1,
+   "scenario_id": "sword_vs_hammer",
+   "fighters": [
+    "sword",
+    "hammer"
+   ],
+   "swap_sides": false,
+   "ability_count": 1,
+   "vote_prompt": "who_takes",
+   "cold_open_pref": "rematch",
+   "arena": "spike_pit",
+   "arena_event": null
+  },
+  {
+   "battle": 12,
+   "slot_id": "S2-B012",
+   "run_key": "pbs-2026-12-10-1600",
+   "ist_date": "2026-12-10",
+   "ist_time": "16:00",
+   "utc": "2026-12-10T10:30:00.000Z",
+   "week": 1,
+   "scenario_id": "shield_vs_bow",
+   "fighters": [
+    "shield",
+    "bow"
+   ],
+   "swap_sides": true,
+   "ability_count": 1,
+   "vote_prompt": "pick_winner",
+   "cold_open_pref": "who_wins",
+   "arena": "pendulum",
+   "arena_event": null
+  },
+  {
+   "battle": 13,
+   "slot_id": "S2-B013",
+   "run_key": "pbs-2026-12-11-0000",
+   "ist_date": "2026-12-11",
+   "ist_time": "00:00",
+   "utc": "2026-12-10T18:30:00.000Z",
+   "week": 1,
+   "scenario_id": "sword_vs_shield",
+   "fighters": [
+    "sword",
+    "shield"
+   ],
+   "swap_sides": true,
+   "ability_count": 1,
+   "vote_prompt": "comment_pick",
+   "cold_open_pref": "rematch",
+   "arena": "bounce_pads",
+   "arena_event": null
+  },
+  {
+   "battle": 14,
+   "slot_id": "S2-B014",
+   "run_key": "pbs-2026-12-11-1600",
+   "ist_date": "2026-12-11",
+   "ist_time": "16:00",
+   "utc": "2026-12-11T10:30:00.000Z",
+   "week": 1,
+   "scenario_id": "hammer_vs_bow",
+   "fighters": [
+    "hammer",
+    "bow"
+   ],
+   "swap_sides": true,
+   "ability_count": 1,
+   "vote_prompt": "who_takes",
+   "cold_open_pref": "who_wins",
+   "arena": "twin_ledges",
+   "arena_event": null
+  },
+  {
+   "battle": 15,
+   "slot_id": "S2-B015",
+   "run_key": "pbs-2026-12-12-0000",
+   "ist_date": "2026-12-12",
+   "ist_time": "00:00",
+   "utc": "2026-12-11T18:30:00.000Z",
+   "week": 1,
+   "scenario_id": "sword_vs_bow",
+   "fighters": [
+    "sword",
+    "bow"
+   ],
+   "swap_sides": false,
+   "ability_count": 2,
+   "vote_prompt": "pick_winner",
+   "cold_open_pref": "champion_fights",
+   "arena": "spike_pit",
+   "arena_event": null
+  },
+  {
+   "battle": 16,
+   "slot_id": "S2-B016",
+   "run_key": "pbs-2026-12-12-1600",
+   "ist_date": "2026-12-12",
+   "ist_time": "16:00",
+   "utc": "2026-12-12T10:30:00.000Z",
+   "week": 1,
+   "scenario_id": "hammer_vs_shield",
+   "fighters": [
+    "hammer",
+    "shield"
+   ],
+   "swap_sides": true,
+   "ability_count": 1,
+   "vote_prompt": "comment_pick",
+   "cold_open_pref": "rematch",
+   "arena": "pendulum",
+   "arena_event": null
+  },
+  {
+   "battle": 17,
+   "slot_id": "S2-B017",
+   "run_key": "pbs-2026-12-13-0000",
+   "ist_date": "2026-12-13",
+   "ist_time": "00:00",
+   "utc": "2026-12-12T18:30:00.000Z",
+   "week": 1,
+   "scenario_id": "sword_vs_hammer",
+   "fighters": [
+    "sword",
+    "hammer"
+   ],
+   "swap_sides": true,
+   "ability_count": 1,
+   "vote_prompt": "who_takes",
+   "cold_open_pref": "who_wins",
+   "arena": "open",
+   "arena_event": null
+  },
+  {
+   "battle": 18,
+   "slot_id": "S2-B018",
+   "run_key": "pbs-2026-12-13-1600",
+   "ist_date": "2026-12-13",
+   "ist_time": "16:00",
+   "utc": "2026-12-13T10:30:00.000Z",
+   "week": 1,
+   "scenario_id": "shield_vs_bow",
+   "fighters": [
+    "shield",
+    "bow"
+   ],
+   "swap_sides": false,
+   "ability_count": 1,
+   "vote_prompt": "pick_winner",
+   "cold_open_pref": "champion_fights",
+   "arena": "bounce_pads",
+   "arena_event": null
+  },
+  {
+   "battle": 19,
+   "slot_id": "S2-B019",
+   "run_key": "pbs-2026-12-14-0000",
+   "ist_date": "2026-12-14",
+   "ist_time": "00:00",
+   "utc": "2026-12-13T18:30:00.000Z",
+   "week": 2,
+   "scenario_id": "sword_vs_shield",
+   "fighters": [
+    "sword",
+    "shield"
+   ],
+   "swap_sides": false,
+   "ability_count": 1,
+   "vote_prompt": "comment_pick",
+   "cold_open_pref": "who_wins",
+   "arena": "pendulum",
+   "arena_event": null
+  },
+  {
+   "battle": 20,
+   "slot_id": "S2-B020",
+   "run_key": "pbs-2026-12-14-1600",
+   "ist_date": "2026-12-14",
+   "ist_time": "16:00",
+   "utc": "2026-12-14T10:30:00.000Z",
+   "week": 2,
+   "scenario_id": "hammer_vs_bow",
+   "fighters": [
+    "hammer",
+    "bow"
+   ],
+   "swap_sides": false,
+   "ability_count": 1,
+   "vote_prompt": "who_takes",
+   "cold_open_pref": "rematch",
+   "arena": "open",
+   "arena_event": null
+  },
+  {
+   "battle": 21,
+   "slot_id": "S2-B021",
+   "run_key": "pbs-2026-12-15-0000",
+   "ist_date": "2026-12-15",
+   "ist_time": "00:00",
+   "utc": "2026-12-14T18:30:00.000Z",
+   "week": 2,
+   "scenario_id": "sword_vs_bow",
+   "fighters": [
+    "sword",
+    "bow"
+   ],
+   "swap_sides": true,
+   "ability_count": 2,
+   "vote_prompt": "pick_winner",
+   "cold_open_pref": "champion_fights",
+   "arena": "twin_ledges",
+   "arena_event": null
+  },
+  {
+   "battle": 22,
+   "slot_id": "S2-B022",
+   "run_key": "pbs-2026-12-15-1600",
+   "ist_date": "2026-12-15",
+   "ist_time": "16:00",
+   "utc": "2026-12-15T10:30:00.000Z",
+   "week": 2,
+   "scenario_id": "hammer_vs_shield",
+   "fighters": [
+    "hammer",
+    "shield"
+   ],
+   "swap_sides": false,
+   "ability_count": 1,
+   "vote_prompt": "comment_pick",
+   "cold_open_pref": "who_wins",
+   "arena": "spike_pit",
+   "arena_event": null
+  },
+  {
+   "battle": 23,
+   "slot_id": "S2-B023",
+   "run_key": "pbs-2026-12-16-0000",
+   "ist_date": "2026-12-16",
+   "ist_time": "00:00",
+   "utc": "2026-12-15T18:30:00.000Z",
+   "week": 2,
+   "scenario_id": "sword_vs_hammer",
+   "fighters": [
+    "sword",
+    "hammer"
+   ],
+   "swap_sides": false,
+   "ability_count": 1,
+   "vote_prompt": "who_takes",
+   "cold_open_pref": "rematch",
+   "arena": "bounce_pads",
+   "arena_event": null
+  },
+  {
+   "battle": 24,
+   "slot_id": "S2-B024",
+   "run_key": "pbs-2026-12-16-1600",
+   "ist_date": "2026-12-16",
+   "ist_time": "16:00",
+   "utc": "2026-12-16T10:30:00.000Z",
+   "week": 2,
+   "scenario_id": "shield_vs_bow",
+   "fighters": [
+    "shield",
+    "bow"
+   ],
+   "swap_sides": true,
+   "ability_count": 1,
+   "vote_prompt": "pick_winner",
+   "cold_open_pref": "who_wins",
+   "arena": "ice_rink",
+   "arena_event": null
+  },
+  {
+   "battle": 25,
+   "slot_id": "S2-B025",
+   "run_key": "pbs-2026-12-17-0000",
+   "ist_date": "2026-12-17",
+   "ist_time": "00:00",
+   "utc": "2026-12-16T18:30:00.000Z",
+   "week": 2,
+   "scenario_id": "sword_vs_shield",
+   "fighters": [
+    "sword",
+    "shield"
+   ],
+   "swap_sides": true,
+   "ability_count": 1,
+   "vote_prompt": "comment_pick",
+   "cold_open_pref": "champion_fights",
+   "arena": "spike_pit",
+   "arena_event": null
+  },
+  {
+   "battle": 26,
+   "slot_id": "S2-B026",
+   "run_key": "pbs-2026-12-17-1600",
+   "ist_date": "2026-12-17",
+   "ist_time": "16:00",
+   "utc": "2026-12-17T10:30:00.000Z",
+   "week": 2,
+   "scenario_id": "hammer_vs_bow",
+   "fighters": [
+    "hammer",
+    "bow"
+   ],
+   "swap_sides": true,
+   "ability_count": 1,
+   "vote_prompt": "who_takes",
+   "cold_open_pref": "rematch",
+   "arena": "center_block",
+   "arena_event": "rising_spikes"
+  },
+  {
+   "battle": 27,
+   "slot_id": "S2-B027",
+   "run_key": "pbs-2026-12-18-0000",
+   "ist_date": "2026-12-18",
+   "ist_time": "00:00",
+   "utc": "2026-12-17T18:30:00.000Z",
+   "week": 2,
+   "scenario_id": "sword_vs_bow",
+   "fighters": [
+    "sword",
+    "bow"
+   ],
+   "swap_sides": false,
+   "ability_count": 1,
+   "vote_prompt": "pick_winner",
+   "cold_open_pref": "who_wins",
+   "arena": "pendulum",
+   "arena_event": null
+  },
+  {
+   "battle": 28,
+   "slot_id": "S2-B028",
+   "run_key": "pbs-2026-12-18-1600",
+   "ist_date": "2026-12-18",
+   "ist_time": "16:00",
+   "utc": "2026-12-18T10:30:00.000Z",
+   "week": 2,
+   "scenario_id": "hammer_vs_shield",
+   "fighters": [
+    "hammer",
+    "shield"
+   ],
+   "swap_sides": true,
+   "ability_count": 1,
+   "vote_prompt": "comment_pick",
+   "cold_open_pref": "rematch",
+   "arena": "open",
+   "arena_event": null
+  },
+  {
+   "battle": 29,
+   "slot_id": "S2-B029",
+   "run_key": "pbs-2026-12-19-0000",
+   "ist_date": "2026-12-19",
+   "ist_time": "00:00",
+   "utc": "2026-12-18T18:30:00.000Z",
+   "week": 2,
+   "scenario_id": "sword_vs_hammer",
+   "fighters": [
+    "sword",
+    "hammer"
+   ],
+   "swap_sides": true,
+   "ability_count": 2,
+   "vote_prompt": "who_takes",
+   "cold_open_pref": "who_wins",
+   "arena": "bounce_pads",
+   "arena_event": null
+  },
+  {
+   "battle": 30,
+   "slot_id": "S2-B030",
+   "run_key": "pbs-2026-12-19-1600",
+   "ist_date": "2026-12-19",
+   "ist_time": "16:00",
+   "utc": "2026-12-19T10:30:00.000Z",
+   "week": 2,
+   "scenario_id": "shield_vs_bow",
+   "fighters": [
+    "shield",
+    "bow"
+   ],
+   "swap_sides": false,
+   "ability_count": 1,
+   "vote_prompt": "pick_winner",
+   "cold_open_pref": "champion_fights",
+   "arena": "twin_ledges",
+   "arena_event": "rising_spikes"
+  },
+  {
+   "battle": 31,
+   "slot_id": "S2-B031",
+   "run_key": "pbs-2026-12-20-0000",
+   "ist_date": "2026-12-20",
+   "ist_time": "00:00",
+   "utc": "2026-12-19T18:30:00.000Z",
+   "week": 2,
+   "scenario_id": "sword_vs_shield",
+   "fighters": [
+    "sword",
+    "shield"
+   ],
+   "swap_sides": false,
+   "ability_count": 1,
+   "vote_prompt": "comment_pick",
+   "cold_open_pref": "rematch",
+   "arena": "ice_rink",
+   "arena_event": null
+  },
+  {
+   "battle": 32,
+   "slot_id": "S2-B032",
+   "run_key": "pbs-2026-12-20-1600",
+   "ist_date": "2026-12-20",
+   "ist_time": "16:00",
+   "utc": "2026-12-20T10:30:00.000Z",
+   "week": 2,
+   "scenario_id": "hammer_vs_bow",
+   "fighters": [
+    "hammer",
+    "bow"
+   ],
+   "swap_sides": false,
+   "ability_count": 2,
+   "vote_prompt": "who_takes",
+   "cold_open_pref": "champion_fights",
+   "arena": "center_block",
+   "arena_event": null
+  },
+  {
+   "battle": 33,
+   "slot_id": "S2-B033",
+   "run_key": "pbs-2026-12-21-0000",
+   "ist_date": "2026-12-21",
+   "ist_time": "00:00",
+   "utc": "2026-12-20T18:30:00.000Z",
+   "week": 3,
+   "scenario_id": "sword_vs_bow",
+   "fighters": [
+    "sword",
+    "bow"
+   ],
+   "swap_sides": true,
+   "ability_count": 1,
+   "vote_prompt": "pick_winner",
+   "cold_open_pref": "rematch",
+   "arena": "twin_ledges",
+   "arena_event": null
+  },
+  {
+   "battle": 34,
+   "slot_id": "S2-B034",
+   "run_key": "pbs-2026-12-21-1600",
+   "ist_date": "2026-12-21",
+   "ist_time": "16:00",
+   "utc": "2026-12-21T10:30:00.000Z",
+   "week": 3,
+   "scenario_id": "hammer_vs_shield",
+   "fighters": [
+    "hammer",
+    "shield"
+   ],
+   "swap_sides": false,
+   "ability_count": 1,
+   "vote_prompt": "comment_pick",
+   "cold_open_pref": "champion_fights",
+   "arena": "pendulum",
+   "arena_event": null
+  },
+  {
+   "battle": 35,
+   "slot_id": "S2-B035",
+   "run_key": "pbs-2026-12-22-0000",
+   "ist_date": "2026-12-22",
+   "ist_time": "00:00",
+   "utc": "2026-12-21T18:30:00.000Z",
+   "week": 3,
+   "scenario_id": "sword_vs_hammer",
+   "fighters": [
+    "sword",
+    "hammer"
+   ],
+   "swap_sides": false,
+   "ability_count": 1,
+   "vote_prompt": "who_takes",
+   "cold_open_pref": "who_wins",
+   "arena": "spike_pit",
+   "arena_event": null
+  },
+  {
+   "battle": 36,
+   "slot_id": "S2-B036",
+   "run_key": "pbs-2026-12-22-1600",
+   "ist_date": "2026-12-22",
+   "ist_time": "16:00",
+   "utc": "2026-12-22T10:30:00.000Z",
+   "week": 3,
+   "scenario_id": "shield_vs_bow",
+   "fighters": [
+    "shield",
+    "bow"
+   ],
+   "swap_sides": true,
+   "ability_count": 1,
+   "vote_prompt": "pick_winner",
+   "cold_open_pref": "rematch",
+   "arena": "open",
+   "arena_event": "rising_spikes"
+  },
+  {
+   "battle": 37,
+   "slot_id": "S2-B037",
+   "run_key": "pbs-2026-12-23-0000",
+   "ist_date": "2026-12-23",
+   "ist_time": "00:00",
+   "utc": "2026-12-22T18:30:00.000Z",
+   "week": 3,
+   "scenario_id": "sword_vs_shield",
+   "fighters": [
+    "sword",
+    "shield"
+   ],
+   "swap_sides": true,
+   "ability_count": 1,
+   "vote_prompt": "comment_pick",
+   "cold_open_pref": "champion_fights",
+   "arena": "bounce_pads",
+   "arena_event": null
+  },
+  {
+   "battle": 38,
+   "slot_id": "S2-B038",
+   "run_key": "pbs-2026-12-23-1600",
+   "ist_date": "2026-12-23",
+   "ist_time": "16:00",
+   "utc": "2026-12-23T10:30:00.000Z",
+   "week": 3,
+   "scenario_id": "hammer_vs_bow",
+   "fighters": [
+    "hammer",
+    "bow"
+   ],
+   "swap_sides": true,
+   "ability_count": 2,
+   "vote_prompt": "who_takes",
+   "cold_open_pref": "who_wins",
+   "arena": "twin_ledges",
+   "arena_event": null
+  },
+  {
+   "battle": 39,
+   "slot_id": "S2-B039",
+   "run_key": "pbs-2026-12-24-0000",
+   "ist_date": "2026-12-24",
+   "ist_time": "00:00",
+   "utc": "2026-12-23T18:30:00.000Z",
+   "week": 3,
+   "scenario_id": "sword_vs_bow",
+   "fighters": [
+    "sword",
+    "bow"
+   ],
+   "swap_sides": false,
+   "ability_count": 1,
+   "vote_prompt": "pick_winner",
+   "cold_open_pref": "champion_fights",
+   "arena": "spike_pit",
+   "arena_event": null
+  },
+  {
+   "battle": 40,
+   "slot_id": "S2-B040",
+   "run_key": "pbs-2026-12-24-1600",
+   "ist_date": "2026-12-24",
+   "ist_time": "16:00",
+   "utc": "2026-12-24T10:30:00.000Z",
+   "week": 3,
+   "scenario_id": "hammer_vs_shield",
+   "fighters": [
+    "hammer",
+    "shield"
+   ],
+   "swap_sides": true,
+   "ability_count": 1,
+   "vote_prompt": "comment_pick",
+   "cold_open_pref": "rematch",
+   "arena": "pendulum",
+   "arena_event": null
+  },
+  {
+   "battle": 41,
+   "slot_id": "S2-B041",
+   "run_key": "pbs-2026-12-25-0000",
+   "ist_date": "2026-12-25",
+   "ist_time": "00:00",
+   "utc": "2026-12-24T18:30:00.000Z",
+   "week": 3,
+   "scenario_id": "sword_vs_hammer",
+   "fighters": [
+    "sword",
+    "hammer"
+   ],
+   "swap_sides": true,
+   "ability_count": 1,
+   "vote_prompt": "who_takes",
+   "cold_open_pref": "champion_fights",
+   "arena": "open",
+   "arena_event": null
+  },
+  {
+   "battle": 42,
+   "slot_id": "S2-B042",
+   "run_key": "pbs-2026-12-25-1600",
+   "ist_date": "2026-12-25",
+   "ist_time": "16:00",
+   "utc": "2026-12-25T10:30:00.000Z",
+   "week": 3,
+   "scenario_id": "shield_vs_bow",
+   "fighters": [
+    "shield",
+    "bow"
+   ],
+   "swap_sides": false,
+   "ability_count": 1,
+   "vote_prompt": "pick_winner",
+   "cold_open_pref": "rematch",
+   "arena": "center_block",
+   "arena_event": "rising_spikes"
+  },
+  {
+   "battle": 43,
+   "slot_id": "S2-B043",
+   "run_key": "pbs-2026-12-26-0000",
+   "ist_date": "2026-12-26",
+   "ist_time": "00:00",
+   "utc": "2026-12-25T18:30:00.000Z",
+   "week": 3,
+   "scenario_id": "sword_vs_shield",
+   "fighters": [
+    "sword",
+    "shield"
+   ],
+   "swap_sides": false,
+   "ability_count": 2,
+   "vote_prompt": "comment_pick",
+   "cold_open_pref": "champion_fights",
+   "arena": "bounce_pads",
+   "arena_event": null
+  },
+  {
+   "battle": 44,
+   "slot_id": "S2-B044",
+   "run_key": "pbs-2026-12-26-1600",
+   "ist_date": "2026-12-26",
+   "ist_time": "16:00",
+   "utc": "2026-12-26T10:30:00.000Z",
+   "week": 3,
+   "scenario_id": "hammer_vs_bow",
+   "fighters": [
+    "hammer",
+    "bow"
+   ],
+   "swap_sides": false,
+   "ability_count": 1,
+   "vote_prompt": "who_takes",
+   "cold_open_pref": "rematch",
+   "arena": "ice_rink",
+   "arena_event": null
+  },
+  {
+   "battle": 45,
+   "slot_id": "S2-B045",
+   "run_key": "pbs-2026-12-27-0000",
+   "ist_date": "2026-12-27",
+   "ist_time": "00:00",
+   "utc": "2026-12-26T18:30:00.000Z",
+   "week": 3,
+   "scenario_id": "sword_vs_bow",
+   "fighters": [
+    "sword",
+    "bow"
+   ],
+   "swap_sides": true,
+   "ability_count": 1,
+   "vote_prompt": "pick_winner",
+   "cold_open_pref": "who_wins",
+   "arena": "spike_pit",
+   "arena_event": null
+  },
+  {
+   "battle": 46,
+   "slot_id": "S2-B046",
+   "run_key": "pbs-2026-12-27-1600",
+   "ist_date": "2026-12-27",
+   "ist_time": "16:00",
+   "utc": "2026-12-27T10:30:00.000Z",
+   "week": 3,
+   "scenario_id": "hammer_vs_shield",
+   "fighters": [
+    "hammer",
+    "shield"
+   ],
+   "swap_sides": false,
+   "ability_count": 1,
+   "vote_prompt": "comment_pick",
+   "cold_open_pref": "champion_fights",
+   "arena": "bounce_pads",
+   "arena_event": null
+  },
+  {
+   "battle": 47,
+   "slot_id": "S2-B047",
+   "run_key": "pbs-2026-12-28-0000",
+   "ist_date": "2026-12-28",
+   "ist_time": "00:00",
+   "utc": "2026-12-27T18:30:00.000Z",
+   "week": 4,
+   "scenario_id": "sword_vs_hammer",
+   "fighters": [
+    "sword",
+    "hammer"
+   ],
+   "swap_sides": false,
+   "ability_count": 1,
+   "vote_prompt": "who_takes",
+   "cold_open_pref": "rematch",
+   "arena": "steep_ramps",
+   "arena_event": null
+  },
+  {
+   "battle": 48,
+   "slot_id": "S2-B048",
+   "run_key": "pbs-2026-12-28-1600",
+   "ist_date": "2026-12-28",
+   "ist_time": "16:00",
+   "utc": "2026-12-28T10:30:00.000Z",
+   "week": 4,
+   "scenario_id": "shield_vs_bow",
+   "fighters": [
+    "shield",
+    "bow"
+   ],
+   "swap_sides": true,
+   "ability_count": 2,
+   "vote_prompt": "pick_winner",
+   "cold_open_pref": "champion_fights",
+   "arena": "center_block",
+   "arena_event": null
+  },
+  {
+   "battle": 49,
+   "slot_id": "S2-B049",
+   "run_key": "pbs-2026-12-29-0000",
+   "ist_date": "2026-12-29",
+   "ist_time": "00:00",
+   "utc": "2026-12-28T18:30:00.000Z",
+   "week": 4,
+   "scenario_id": "sword_vs_shield",
+   "fighters": [
+    "sword",
+    "shield"
+   ],
+   "swap_sides": true,
+   "ability_count": 1,
+   "vote_prompt": "comment_pick",
+   "cold_open_pref": "who_wins",
+   "arena": "twin_ledges",
+   "arena_event": "rising_spikes"
+  },
+  {
+   "battle": 50,
+   "slot_id": "S2-B050",
+   "run_key": "pbs-2026-12-29-1600",
+   "ist_date": "2026-12-29",
+   "ist_time": "16:00",
+   "utc": "2026-12-29T10:30:00.000Z",
+   "week": 4,
+   "scenario_id": "hammer_vs_bow",
+   "fighters": [
+    "hammer",
+    "bow"
+   ],
+   "swap_sides": true,
+   "ability_count": 1,
+   "vote_prompt": "who_takes",
+   "cold_open_pref": "champion_fights",
+   "arena": "pendulum",
+   "arena_event": null
+  },
+  {
+   "battle": 51,
+   "slot_id": "S2-B051",
+   "run_key": "pbs-2026-12-30-0000",
+   "ist_date": "2026-12-30",
+   "ist_time": "00:00",
+   "utc": "2026-12-29T18:30:00.000Z",
+   "week": 4,
+   "scenario_id": "sword_vs_bow",
+   "fighters": [
+    "sword",
+    "bow"
+   ],
+   "swap_sides": false,
+   "ability_count": 1,
+   "vote_prompt": "pick_winner",
+   "cold_open_pref": "rematch",
+   "arena": "ice_rink",
+   "arena_event": null
+  },
+  {
+   "battle": 52,
+   "slot_id": "S2-B052",
+   "run_key": "pbs-2026-12-30-1600",
+   "ist_date": "2026-12-30",
+   "ist_time": "16:00",
+   "utc": "2026-12-30T10:30:00.000Z",
+   "week": 4,
+   "scenario_id": "hammer_vs_shield",
+   "fighters": [
+    "hammer",
+    "shield"
+   ],
+   "swap_sides": true,
+   "ability_count": 1,
+   "vote_prompt": "comment_pick",
+   "cold_open_pref": "who_wins",
+   "arena": "open",
+   "arena_event": null
+  },
+  {
+   "battle": 53,
+   "slot_id": "S2-B053",
+   "run_key": "pbs-2026-12-31-0000",
+   "ist_date": "2026-12-31",
+   "ist_time": "00:00",
+   "utc": "2026-12-30T18:30:00.000Z",
+   "week": 4,
+   "scenario_id": "sword_vs_hammer",
+   "fighters": [
+    "sword",
+    "hammer"
+   ],
+   "swap_sides": true,
+   "ability_count": 1,
+   "vote_prompt": "who_takes",
+   "cold_open_pref": "champion_fights",
+   "arena": "bounce_pads",
+   "arena_event": null
+  },
+  {
+   "battle": 54,
+   "slot_id": "S2-B054",
+   "run_key": "pbs-2026-12-31-1600",
+   "ist_date": "2026-12-31",
+   "ist_time": "16:00",
+   "utc": "2026-12-31T10:30:00.000Z",
+   "week": 4,
+   "scenario_id": "shield_vs_bow",
+   "fighters": [
+    "shield",
+    "bow"
+   ],
+   "swap_sides": false,
+   "ability_count": 1,
+   "vote_prompt": "pick_winner",
+   "cold_open_pref": "who_wins",
+   "arena": "spike_pit",
+   "arena_event": null
+  },
+  {
+   "battle": 55,
+   "slot_id": "S2-B055",
+   "run_key": "pbs-2027-01-01-0000",
+   "ist_date": "2027-01-01",
+   "ist_time": "00:00",
+   "utc": "2026-12-31T18:30:00.000Z",
+   "week": 4,
+   "scenario_id": "sword_vs_shield",
+   "fighters": [
+    "sword",
+    "shield"
+   ],
+   "swap_sides": false,
+   "ability_count": 2,
+   "vote_prompt": "comment_pick",
+   "cold_open_pref": "rematch",
+   "arena": "steep_ramps",
+   "arena_event": null
+  },
+  {
+   "battle": 56,
+   "slot_id": "S2-B056",
+   "run_key": "pbs-2027-01-01-1600",
+   "ist_date": "2027-01-01",
+   "ist_time": "16:00",
+   "utc": "2027-01-01T10:30:00.000Z",
+   "week": 4,
+   "scenario_id": "hammer_vs_bow",
+   "fighters": [
+    "hammer",
+    "bow"
+   ],
+   "swap_sides": false,
+   "ability_count": 1,
+   "vote_prompt": "who_takes",
+   "cold_open_pref": "champion_fights",
+   "arena": "open",
+   "arena_event": "rising_spikes"
+  },
+  {
+   "battle": 57,
+   "slot_id": "S2-B057",
+   "run_key": "pbs-2027-01-02-0000",
+   "ist_date": "2027-01-02",
+   "ist_time": "00:00",
+   "utc": "2027-01-01T18:30:00.000Z",
+   "week": 4,
+   "scenario_id": "sword_vs_bow",
+   "fighters": [
+    "sword",
+    "bow"
+   ],
+   "swap_sides": true,
+   "ability_count": 1,
+   "vote_prompt": "pick_winner",
+   "cold_open_pref": "who_wins",
+   "arena": "twin_ledges",
+   "arena_event": null
+  },
+  {
+   "battle": 58,
+   "slot_id": "S2-B058",
+   "run_key": "pbs-2027-01-02-1600",
+   "ist_date": "2027-01-02",
+   "ist_time": "16:00",
+   "utc": "2027-01-02T10:30:00.000Z",
+   "week": 4,
+   "scenario_id": "hammer_vs_shield",
+   "fighters": [
+    "hammer",
+    "shield"
+   ],
+   "swap_sides": false,
+   "ability_count": 1,
+   "vote_prompt": "comment_pick",
+   "cold_open_pref": "champion_fights",
+   "arena": "ice_rink",
+   "arena_event": null
+  },
+  {
+   "battle": 59,
+   "slot_id": "S2-B059",
+   "run_key": "pbs-2027-01-03-0000",
+   "ist_date": "2027-01-03",
+   "ist_time": "00:00",
+   "utc": "2027-01-02T18:30:00.000Z",
+   "week": 4,
+   "scenario_id": "sword_vs_hammer",
+   "fighters": [
+    "sword",
+    "hammer"
+   ],
+   "swap_sides": false,
+   "ability_count": 1,
+   "vote_prompt": "who_takes",
+   "cold_open_pref": "rematch",
+   "arena": "center_block",
+   "arena_event": "rising_spikes"
+  },
+  {
+   "battle": 60,
+   "slot_id": "S2-B060",
+   "run_key": "pbs-2027-01-03-1600",
+   "ist_date": "2027-01-03",
+   "ist_time": "16:00",
+   "utc": "2027-01-03T10:30:00.000Z",
+   "week": 4,
+   "scenario_id": "shield_vs_bow",
+   "fighters": [
+    "shield",
+    "bow"
+   ],
+   "swap_sides": true,
+   "ability_count": 1,
+   "vote_prompt": "pick_winner",
+   "cold_open_pref": "who_wins",
+   "arena": "pendulum",
+   "arena_event": null
+  }
+ ],
+ "specials": [
+  {
+   "id": "ch-w1",
+   "kind": "challenge",
+   "challenge": "damage_1000_60s",
+   "ist": "2026-12-12T12:00:00+05:30",
+   "run_key": "pbs-ch-2026-12-12"
+  },
+  {
+   "id": "ch-w2",
+   "kind": "challenge",
+   "challenge": "break_10_structures",
+   "ist": "2026-12-19T12:00:00+05:30",
+   "run_key": "pbs-ch-2026-12-19"
+  },
+  {
+   "id": "ch-w3",
+   "kind": "challenge",
+   "challenge": "survive_hazards",
+   "ist": "2026-12-26T12:00:00+05:30",
+   "run_key": "pbs-ch-2026-12-26"
+  },
+  {
+   "id": "ch-w4",
+   "kind": "challenge",
+   "challenge": "champion_vs_s1_best",
+   "ist": "2027-01-02T12:00:00+05:30",
+   "run_key": "pbs-ch-2027-01-02"
+  },
+  {
+   "id": "cp-w1",
+   "kind": "community_pick",
+   "ist": "2026-12-09T20:00:00+05:30",
+   "run_key": "pbs-cp-2026-12-09",
+   "input": "data/community_pick/2026-12-09.json"
+  },
+  {
+   "id": "cp-w2",
+   "kind": "community_pick",
+   "ist": "2026-12-16T20:00:00+05:30",
+   "run_key": "pbs-cp-2026-12-16",
+   "input": "data/community_pick/2026-12-16.json"
+  },
+  {
+   "id": "cp-w3",
+   "kind": "community_pick",
+   "ist": "2026-12-23T20:00:00+05:30",
+   "run_key": "pbs-cp-2026-12-23",
+   "input": "data/community_pick/2026-12-23.json"
+  },
+  {
+   "id": "cp-w4",
+   "kind": "community_pick",
+   "ist": "2026-12-30T20:00:00+05:30",
+   "run_key": "pbs-cp-2026-12-30",
+   "input": "data/community_pick/2026-12-30.json"
+  },
+  {
+   "id": "exh-flail",
+   "kind": "exhibition",
+   "new_fighter": "flail",
+   "opponent": "champion",
+   "ist": "2026-12-21T20:00:00+05:30",
+   "run_key": "pbs-exh-2026-12-21"
+  },
+  {
+   "id": "exh-spear",
+   "kind": "exhibition",
+   "new_fighter": "spear",
+   "opponent": "champion",
+   "ist": "2026-12-24T20:00:00+05:30",
+   "run_key": "pbs-exh-2026-12-24"
+  },
+  {
+   "id": "ko-sf1",
+   "kind": "bracket",
+   "match": "sf1",
+   "ist": "2026-12-31T20:00:00+05:30",
+   "run_key": "pbs-ko-sf1-2026-12-31"
+  },
+  {
+   "id": "ko-sf2",
+   "kind": "bracket",
+   "match": "sf2",
+   "ist": "2027-01-01T20:00:00+05:30",
+   "run_key": "pbs-ko-sf2-2027-01-01"
+  },
+  {
+   "id": "ko-final",
+   "kind": "bracket",
+   "match": "final",
+   "ist": "2027-01-02T20:00:00+05:30",
+   "run_key": "pbs-ko-final-2027-01-02"
+  },
+  {
+   "id": "lb-w1",
+   "kind": "leaderboard",
+   "ist": "2026-12-13T18:00:00+05:30",
+   "run_key": "pbs-lb-2026-12-13"
+  },
+  {
+   "id": "lb-w2",
+   "kind": "leaderboard",
+   "ist": "2026-12-20T18:00:00+05:30",
+   "run_key": "pbs-lb-2026-12-20"
+  },
+  {
+   "id": "lb-w3",
+   "kind": "leaderboard",
+   "ist": "2026-12-27T18:00:00+05:30",
+   "run_key": "pbs-lb-2026-12-27"
+  },
+  {
+   "id": "lb-w4-finale",
+   "kind": "leaderboard",
+   "ist": "2027-01-03T18:00:00+05:30",
+   "run_key": "pbs-lb-2027-01-03"
+  }
+ ]
+}

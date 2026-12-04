@@ -1,0 +1,143 @@
+{
+  "name": "Flail vs Sword",
+  "left": "flail",
+  "right": "sword",
+  "duration": 55,
+  "seed": 31,
+  "timing": {
+    "intro": 0.6,
+    "fireStart": 1.8,
+    "outro": 3.5,
+    "cold_open": true,
+    "result_hold": 1.8,
+    "countdown": {
+      "stages": [
+        "3",
+        "2",
+        "1",
+        "FIGHT!"
+      ],
+      "lead": 1,
+      "lead_no_abilities": 0.4,
+      "step": 0.75,
+      "final": 0.45
+    }
+  },
+  "physics": {
+    "gravity": 800,
+    "substeps": 4,
+    "wallRestitution": 0.6,
+    "wallFriction": 0.4
+  },
+  "launchJitter": 0.15,
+  "maxLitter": 10,
+  "damageModel": {
+    "impulseExponent": 0.6,
+    "minFactor": 0.4,
+    "maxFactor": 1.9,
+    "minDamage": 1,
+    "critFactor": 1.5,
+    "critMultiplier": 1.4,
+    "heavyDamage": 10,
+    "maxDamage": 34,
+    "glancingAngle": 0.7,
+    "glancingFactor": 0.65,
+    "solidFactor": 1.15
+  },
+  "fx": {},
+  "overrides": {
+    "flail": {
+      "weapon": {
+        "basePower": 9.35,
+        "hop": {
+          "strikeInterval": 1.62,
+          "interval": 3.24
+        }
+      }
+    },
+    "sword": {
+      "start": {
+        "x": 0.73,
+        "y": 0.42
+      },
+      "launch": {
+        "angle": -1.9416,
+        "spin": -3.2,
+        "startAngle": 3.9416
+      },
+      "weapon": {
+        "basePower": 7.5,
+        "hop": {
+          "strikeInterval": 1.62,
+          "interval": 3.42
+        }
+      }
+    }
+  },
+  "arena": {
+    "obstacles": [
+      {
+        "type": "wedge",
+        "corner": "bl",
+        "w": 170,
+        "h": 110
+      },
+      {
+        "type": "wedge",
+        "corner": "br",
+        "w": 170,
+        "h": 110
+      },
+      {
+        "type": "ledge",
+        "x": 0.5,
+        "y": 0.6,
+        "w": 190,
+        "h": 26,
+        "angle": 0.12,
+        "bevel": 11,
+        "friction": 0.12,
+        "restitution": 0.5,
+        "keel": 40
+      }
+    ]
+  },
+  "nearMiss": {
+    "strike": 70
+  },
+  "heat": {
+    "perHit": 0.045,
+    "max": 4,
+    "perSecond": 0.08,
+    "from": 18
+  },
+  "s2": {
+    "tempo": {
+      "spawn": {
+        "x": 0.28,
+        "y": 0.26,
+        "face": false,
+        "tilt": 0.54,
+        "tiltJ": 0.15
+      },
+      "open": {
+        "firstHop": [
+          0.25,
+          0.32
+        ],
+        "launchScale": 0.46,
+        "airWindow": 0.34,
+        "firstDraw": 0.23,
+        "window": 1.29,
+        "k": {
+          "hop": 0.37,
+          "strike": 0.47,
+          "fire": 0.9,
+          "aim": 0.98,
+          "recover": 0.95
+        }
+      }
+    }
+  },
+  "exhibition_only": true
+}

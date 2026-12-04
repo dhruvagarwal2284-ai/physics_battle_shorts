@@ -1,0 +1,43 @@
+{
+  "challenge_id": "damage_1000_60s",
+  "name": "1,000 damage in 60 seconds",
+  "type": "damage",
+  "objective": "Can the {Weapon} deal 1,000 damage to a training dummy in 60 seconds?",
+  "rules": [
+    "The dummy never moves by itself or fights back; it is a free physics body that rocks and slides when hit (on ice it slides far).",
+    "Damage comes only from the weapon's collisions with the dummy, with the same damage formula and fight heat as a normal battle.",
+    "The clock starts when the weapon is released; 1,000 damage before 60 s completes the challenge."
+  ],
+  "weapon": "bow",
+  "allowed_weapons": [
+    "sword",
+    "hammer",
+    "shield",
+    "bow",
+    "flail",
+    "spear"
+  ],
+  "arena": "ice_rink",
+  "allowed_arenas": [
+    "ice_rink",
+    "open",
+    "bounce_pads",
+    "twin_ledges"
+  ],
+  "seed": 7,
+  "limit_s": 60,
+  "goal": 1000,
+  "target": {
+    "kind": "dummy",
+    "hp": 1000,
+    "x": 0.66
+  },
+  "ui": {
+    "header_right": "1000 DMG",
+    "hook": "1000 IN 60 S?"
+  },
+  "packaging": {
+    "title": "Can a {Weapon} deal 1,000 damage in 60 seconds?"
+  },
+  "ruleset": "s1"
+}

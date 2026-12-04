@@ -15,11 +15,12 @@ const { validatePlan, randomSeed } = require('../../service/validate');
 const { planJsonSchema } = require('../../service/schema');
 const { chatJson, GroqError } = require('./client');
 
-function systemPrompt(spec) {
+function systemPrompt(spec, o = {}) {
   const arenas = registry.listArenas().filter((a) => spec.arenas.includes(a.arena_id));
   const params = Object.entries(spec.parameters).map(([k, p]) =>
     `- ${k}: ${p.type} ${p.min}..${p.max}${p.unit ? ' ' + p.unit : ''} (default ${p.default}). ${p.description}`).join('\n');
   const opts = registry.abilityOptions(spec), max = registry.maxAbilities(spec);
+  const exact = Number.isInteger(o.abilityCount) ? o.abilityCount : null;
   const abilLines = [];
   for (const [slot, i] of [['fighter_a', 0], ['fighter_b', 1]]) {
     abilLines.push(`${slot} = ${spec.fighters[i]}: ${opts[slot].length ? '' : 'no registered abilities (use [])'}`);
@@ -40,7 +41,9 @@ function systemPrompt(spec) {
     `Time limit ("duration"): ${spec.duration.min}..${spec.duration.max} s. ${spec.duration.description}`,
     'Parameters:',
     params,
-    `Abilities (optional fantasy moves, 0-${max} per fighter; the engine triggers them itself, on its own physical conditions):`,
+    exact != null
+      ? `Abilities (fantasy moves; the engine triggers them itself, on its own physical conditions): give EACH fighter EXACTLY ${exact} abilit${exact === 1 ? 'y' : 'ies'} from its list (fixed by the season schedule):`
+      : `Abilities (optional fantasy moves, 0-${max} per fighter; the engine triggers them itself, on its own physical conditions):`,
     ...abilLines,
     '',
     'Generate a battle that is visually interesting and physically plausible.',
@@ -49,7 +52,7 @@ function systemPrompt(spec) {
     'produce long periods with no interaction; produce excessive projectile clutter.',
     'Prefer configurations that: create meaningful interaction; allow either fighter to win; create varied geometry interaction;',
     'produce different battle rhythms; preserve uncertainty until late in the simulation.',
-    'Abilities are optional: a plain physics battle (no abilities) is also a good choice sometimes. Vary ability choices between videos.',
+    exact != null ? 'Vary which abilities you choose between videos.' : 'Abilities are optional: a plain physics battle (no abilities) is also a good choice sometimes. Vary ability choices between videos.',
     'Balanced settings are near the defaults. Vary a few parameters at a time, and vary them differently from the recent battles you are shown.',
     '"title": null, or a short neutral title (max 90 characters) that does not state or hint at the winner and makes no claims about the result.',
   ].join('\n');
@@ -78,18 +81,21 @@ function userPrompt({ history, note, arenaUsage }) {
  *                                     choices (schema enum + validator check) so two uploads in a
  *                                     row never share an arena; ignored if nothing would be left
  * @param {object} [o.arenaUsage]      {arena: published videos} for the prompt (prefer fresh ones)
+ * @param {string} [o.arena]           Season 2 content plan: the ONLY arena allowed (schedule-fixed)
+ * @param {number} [o.abilityCount]    Season 2 content plan: exact abilities per fighter
  * @param {number} [o.maxAttempts=3]   retries on invalid output / transient API errors
  * @returns {Promise<{plan, raw, attempts, model, usage}>}
  */
 async function generateBattlePlan(o = {}) {
   const full = registry.getScenario(o.scenarioId || 'sword_vs_bow');
   if (!full) throw new Error(`unknown scenario ${o.scenarioId}`);
-  const spec = withoutArenas(full, o.avoidArenas);
+  const spec = o.arena && full.arenas.includes(o.arena) ? Object.assign({}, full, { arenas: [o.arena] }) : withoutArenas(full, o.avoidArenas);
+  const abilityCount = Number.isInteger(o.abilityCount) ? o.abilityCount : null;
   const seed = o.seed != null ? o.seed : randomSeed();
-  const schema = planJsonSchema(spec, { forLlm: true });
+  const schema = planJsonSchema(spec, { forLlm: true, abilityCount });
   const messages = [
-    { role: 'system', content: systemPrompt(spec) },
-    { role: 'user', content: userPrompt({ history: o.history, note: o.note, arenaUsage: usageFor(spec, o.arenaUsage) }) },
+    { role: 'system', content: systemPrompt(spec, { abilityCount }) },
+    { role: 'user', content: userPrompt({ history: o.history, note: o.note, arenaUsage: o.arena ? null : usageFor(spec, o.arenaUsage) }) },
   ];
   const maxAttempts = o.maxAttempts || 3;
   const attempts = [];
@@ -127,7 +133,12 @@ async function generateBattlePlan(o = {}) {
     // Best-effort (non-strict) output can ignore the enum: the arena rule is checked here too.
     if (v.ok && !spec.arenas.includes(v.plan.arena)) {
       v.ok = false;
-      v.errors = [{ path: 'arena', message: `"${v.plan.arena}" was used by the latest upload; choose one of ${spec.arenas.join(', ')}` }];
+      v.errors = [{ path: 'arena', message: o.arena ? `the season schedule fixes the arena: use "${o.arena}"` : `"${v.plan.arena}" was used by the latest upload; choose one of ${spec.arenas.join(', ')}` }];
+    }
+    if (v.ok && abilityCount != null) {
+      const opts = registry.abilityOptions(spec), max = registry.maxAbilities(spec);
+      const bad = ['fighter_a', 'fighter_b'].filter((k) => v.plan.abilities[k].length !== Math.min(abilityCount, max, opts[k].length));
+      if (bad.length) { v.ok = false; v.errors = bad.map((k) => ({ path: `abilities.${k}`, message: `must contain exactly ${Math.min(abilityCount, max, opts[k].length)} abilities (season schedule)` })); }
     }
     if (v.ok) {
       attempts.push({ attempt: i, ok: true });

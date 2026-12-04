@@ -46,6 +46,29 @@
     // Reels overlays (title, Subscribe/Follow, caption, like/comment/share column), the arena
     // corner is not. Under everything that moves, slightly brighter than the credit.
     seasonTag: { format: 'SEASON {n}', scale: 4, alpha: 0.75, pad: 16 },
+    // ---- Season 2 presentation (battle.json `presentation.*`; each piece is drawn ONLY when its
+    // field is present, so Season 1 jobs render exactly as before). All pixel type, flat colours.
+    // cold_open.text replaces hook.text at the hook's position; one shared rule shrinks any line
+    // to the largest integer scale (<= hook.scale) that fits the arena width minus `margin`.
+    coldOpen: { margin: 44 },
+    // Episode marker ("SEASON 2 · BATTLE 014"): replaces the season tag in the same corner.
+    episode: { scale: 4, minScale: 3, alpha: 0.75 },
+    // Persistent kind tag (EXHIBITION / COMMUNITY PICK / SEMIFINAL 1 / FINAL): a small pixel chip on
+    // the same top row, after the episode marker / season tag, clear of the credit on the right.
+    tag: { scale: 3, gap: 24, creditGap: 20, colors: { exhibition: '#d6d8de', community_pick: '#d6d8de', bracket: '#f5cf57' } },
+    // NEW chip beside a new fighter's header name.
+    newTag: { scale: 3, gap: 14, dy: 16, color: '#f2f2f0' },
+    // Pre-fight card in the empty lower arena (below every spawn position, above the bottom overlay
+    // zone, left of the right-hand button column): record tags in team colours with up to 2 badges
+    // each, then the vote prompt. Drawn under everything that moves; fades out after the cold open.
+    preFight: { top: 1196, xMin: 150, xMax: 930, scale: 4, minScale: 3, badgeScale: 3, lineGap: 10, blockGap: 18, voteScale: 5, voteGap: 26, until: 2.2, fade: 0.4,
+      badge: { champion: '#f5cf57', rematch: '#c8cbd2' } },
+    // Loop-friendly ending (presentation.loop): the result band comes in earlier, stays readable,
+    // then the frame dissolves into the frame-0 composition (cover) so a replay continues seamlessly.
+    // extraHold is added to the result hold by engine/battle.js only for loop jobs.
+    loop: { bandDelay: 0.55, fade: 0.35, extraHold: 0.3 },
+    // Platform overlay zones (YouTube Shorts / Reels UI) new S2 elements must avoid.
+    safe: { top: 120, bottom: 1555, right: 930, rightFromY: 960 },
   };
 
   return { LAYOUT };

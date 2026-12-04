@@ -1,0 +1,34 @@
+# Physics Battle Shorts engine (node service/server.js on 127.0.0.1:3810).
+# Template: setup.sh fills @USER@ @HOME@ @APP_DIR@ @NODE_BIN@ and installs it to /etc/systemd/system/.
+# Replaces the PC's logon task \PhysicsBattleShorts\PhysicsBattleShorts-Engine (scripts/windows/start-engine.ps1).
+# Logs: journalctl -u pbs-engine (stdout/stderr); the engine's own log stays in output/engine.log (UTC times).
+# A job running when the service stops is marked failed on the next start (never resumed): don't restart
+# it inside a protected window (23:55-00:30, 15:55-16:30, Sunday 17:55-18:30 IST) or while a retry pass runs.
+
+[Unit]
+Description=Physics Battle Shorts engine (127.0.0.1:3810)
+Wants=network-online.target
+After=network-online.target
+# never give up restarting (the PC supervisor stopped after 5 crashes; unattended, we keep trying every 30 s)
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=@USER@
+WorkingDirectory=@APP_DIR@
+Environment=HOME=@HOME@
+Environment=NODE_ENV=production
+# IPv4 first: same as start-engine.ps1 (the PC's IPv6 route to Google/Groq timed out). Harmless on Oracle (IPv4 VCN).
+Environment=NODE_OPTIONS=--dns-result-order=ipv4first
+Environment=TZ=Asia/Kolkata
+# .env in WorkingDirectory is read by service/config.js itself (real env beats .env: don't add ENGINE_*/OUTPUT_DIR here).
+ExecStart=@NODE_BIN@ service/server.js
+Restart=always
+RestartSec=30
+TimeoutStopSec=30
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

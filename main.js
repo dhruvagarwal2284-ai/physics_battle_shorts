@@ -72,7 +72,7 @@ function describe(sm) {
 }
 
 async function cmdGenerate(opts) {
-  let id = opts.scenario, scenario, defs, seedDefault;
+  let id = opts.scenario, scenario, defs, seedDefault, planLoudness = false;
   if (opts.plan && opts.plan !== true) {
     // Headless from a JSON battle plan (the same format POST /generate accepts under "scenario").
     const { validatePlan } = require('./service/validate');
@@ -86,6 +86,8 @@ async function cmdGenerate(opts) {
     // re-render looks like the original video. Presentation only; the simulation never reads it.
     if (raw.presentation && typeof raw.presentation === 'object') scenario.presentation = raw.presentation;
     id = v.plan.scenario_id; seedDefault = v.plan.seed;
+    // A battle.json without render.loudness is a Season 1 job: re-render it with the legacy mix.
+    planLoudness = !!(raw.render && raw.render.loudness === true);
   } else {
     if (!id || id === true) throw new UserError('Missing --scenario (see: node main.js list)');
     ({ scenario, defs } = loadScenario(id));
@@ -98,6 +100,9 @@ async function cmdGenerate(opts) {
   const fps = parseIntOpt(opts.fps, 'fps', 60);
   const { width, height } = parseSize(opts.size);
   const out = path.resolve(opts.output && opts.output !== true ? opts.output : path.join(ROOT, 'output', `${id}.mp4`));
+  // --loudness / --no-loudness override; default: off, or the plan's render.loudness with --plan.
+  const audioOn = !(opts.audio === 'off' || opts['no-audio'] === true);
+  const loudness = audioOn && (opts['no-loudness'] === true ? false : opts.loudness === true || planLoudness);
 
   console.log(`Scenario: ${scenario.name}   seed: ${seed}   ${width}x${height} @ ${fps}fps`);
   const t0 = Date.now();
@@ -110,6 +115,7 @@ async function cmdGenerate(opts) {
       scenario, defs, seed, fps, width, height, out,
       audio: !(opts.audio === 'off' || opts['no-audio'] === true),
       music: !(opts.music === 'off' || opts['no-music'] === true),
+      loudness,
       workers: opts.workers ? parseIntOpt(opts.workers, 'workers') : undefined,
       onPhase: (p, info) => {
         if (p === 'simulated') { bar('simulating').done(); console.log(`Result:   ${describe(info.summary)}`); }
@@ -129,6 +135,11 @@ async function cmdGenerate(opts) {
   const i = r.validation.info;
   console.log(`Video:    ${i.width}x${i.height}  ${i.fps}fps  ${i.codec}  ${i.duration.toFixed(2)}s  ${i.frames} frames` +
     (i.audio ? `  + ${i.audio.codec} audio` : ''));
+  if (r.loudness) {
+    const L = r.loudness;
+    console.log(`Loudness: ${L.input.I} -> ${L.output.I} LUFS, TP ${L.output.TP} dBTP, LRA ${L.output.LRA} LU, ` +
+      `${L.normalization_type}${L.limiter ? `, limiter ${L.limiter.ceiling_db} dB` : ''}, ${L.output.clipped_samples} clipped samples`);
+  }
   console.log(`Saved:    ${out}`);
   console.log(`Complete. (${((Date.now() - t0) / 1000).toFixed(1)}s, ${r.workers} render workers)`);
   return 0;
@@ -184,13 +195,18 @@ function cmdList() {
 }
 
 const USAGE = `Usage:
-  node main.js generate --scenario <id> [--seed N] [--output file.mp4] [--size 1080x1920] [--fps 60] [--no-audio] [--no-music]
+  node main.js generate --scenario <id> [--seed N] [--output file.mp4] [--size 1080x1920] [--fps 60] [--no-audio] [--no-music] [--loudness|--no-loudness]
   node main.js simulate --scenario <id> [--seed N]
   node main.js report   --scenario <id> [--from 1 --count 12 | --seed N] [--json]
   node main.js stills   --scenario <id> --frames 0,600,1200 [--out dir]
-  node main.js list`;
+  node main.js list
+  node main.js challenge list|run|sweep ...   (see: node main.js challenge)
+  node main.js community-pick --date YYYY-MM-DD --scenario <id> --votes-note "..." [...]`;
 
 async function main(argv) {
+  // WS8: challenge mode + community pick admin input (scripts/challenge-cli.js; same ERROR/exit-2 rules).
+  if (argv[0] === 'challenge') return require('./scripts/challenge-cli').main(argv.slice(1));
+  if (argv[0] === 'community-pick') return require('./scripts/challenge-cli').main(['pick', ...argv.slice(1)]);
   const { command, opts } = parseArgs(argv);
   switch (command) {
     case 'generate': return cmdGenerate(opts);

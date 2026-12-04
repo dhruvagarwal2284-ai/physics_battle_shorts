@@ -87,7 +87,8 @@
       "display_name": "Lunge",
       "description": "From mid range the sword dashes straight at where the bow is going: one strong velocity impulse, briefly reduced gravity so the dash flies flat, and its normal hop is held until the dash is over. Any damage comes from the physical impact.",
       "allowed_weapons": [
-        "sword"
+        "sword",
+        "spear"
       ],
       "trigger": {
         "type": "ON_COOLDOWN_READY",
@@ -388,7 +389,9 @@
       "allowed_weapons": [
         "sword",
         "hammer",
-        "shield"
+        "shield",
+        "flail",
+        "spear"
       ],
       "trigger": {
         "type": "ON_HEAVY_HIT",
@@ -455,7 +458,8 @@
       "description": "At close range the fighter springs up into a fast spin: an upward impulse with strong spin, and a radial gust around it that shoves the enemy and enemy arrows away. Any blows landed while spinning are normal physical hits.",
       "allowed_weapons": [
         "sword",
-        "hammer"
+        "hammer",
+        "flail"
       ],
       "trigger": {
         "type": "ON_COOLDOWN_READY",
@@ -614,7 +618,9 @@
         "sword",
         "bow",
         "hammer",
-        "shield"
+        "shield",
+        "flail",
+        "spear"
       ],
       "trigger": {
         "type": "ON_LOW_HEALTH",

@@ -19,5 +19,13 @@
       { "type": "pendulum", "x": 0.5, "length": 560, "log": { "w": 209, "h": 55 }, "density": 0.018, "amplitude": [0.6, 0.78], "restitution": 0.35, "friction": 0.3,
         "hazard": { "label": "LOG", "min_speed": 330, "ref_speed": 900, "damage": 3, "max_damage": 6, "cooldown": 1.0, "knockback": 100 } }
     ]
+  },
+  "balance_by_scenario_s2": {
+    "hammer_vs_bow": { "hammer_power": 0.75 },
+    "hammer_vs_shield": { "hammer_power": 1 },
+    "shield_vs_bow": { "shield_power": 0.85 },
+    "sword_vs_bow": { "sword_power": 0.7 },
+    "sword_vs_hammer": { "sword_power": 1 },
+    "sword_vs_shield": { "sword_power": 1 }
   }
 }

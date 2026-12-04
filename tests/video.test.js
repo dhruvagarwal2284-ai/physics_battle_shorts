@@ -49,6 +49,10 @@ test('browser simulation is bit-identical to Node in the hazard / material arena
     { scenario_id: 'shield_vs_bow', arena: 'ice_rink', seed: 11 },
     { scenario_id: 'sword_vs_hammer', arena: 'pendulum', seed: 4 },
     { scenario_id: 'sword_vs_hammer', arena: 'pendulum', seed: 138, kit: true },
+    // Season 2 ruleset (tempo + opening), both start sides (WS1)
+    { scenario_id: 'hammer_vs_bow', arena: 'spike_pit', seed: 21, ruleset: 's2' },
+    { scenario_id: 'sword_vs_shield', arena: 'pendulum', seed: 9, ruleset: 's2', swap_sides: true, kit: true },
+    { scenario_id: 'sword_vs_bow', arena: 'open', seed: 131, ruleset: 's2', swap_sides: true },
   ];
   const browser = await launchBrowser();
   try {
@@ -56,7 +60,7 @@ test('browser simulation is bit-identical to Node in the hazard / material arena
     for (const c of cases) {
       const spec = registry.getScenario(c.scenario_id), opts = registry.abilityOptions(spec);
       const abilities = c.kit ? { fighter_a: opts.fighter_a.slice(0, 2), fighter_b: opts.fighter_b.slice(0, 2) } : { fighter_a: [], fighter_b: [] };
-      const v = validatePlan({ scenario_id: c.scenario_id, seed: c.seed, arena: c.arena, duration: 55, abilities });
+      const v = validatePlan({ scenario_id: c.scenario_id, seed: c.seed, arena: c.arena, duration: 55, abilities, ruleset: c.ruleset, swap_sides: c.swap_sides });
       assert.ok(v.ok, JSON.stringify(v.errors));
       const r = registry.resolve(v.plan);
       if (!page) ({ page } = await openPage(browser, { scenario: r.scenario, defs: r.defs, seed: c.seed, fps: 60, width: 108, height: 192 }));

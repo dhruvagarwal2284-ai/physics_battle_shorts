@@ -561,7 +561,8 @@ test('leaderboard workflow: video id recorded right after upload; thumbnail, Ins
   }
   const ig = byName(lbWf, 'Post carousel to Instagram');
   assert.match(ig.parameters.url, /\/leaderboard\/\{\{ \$\('Snapshot ref'\)\.first\(\)\.json\.id \}\}\/instagram\/publish$/);
-  assert.ok(ig.parameters.options.timeout >= 360000 && ig.parameters.options.timeout <= 600000, 'covers the 5 min Pages wait');
+  // Covers the 5 min Pages wait (S1 carousel) and a Reel's rupload retries (S2+), like the battle Reel's 40 min.
+  assert.ok(ig.parameters.options.timeout >= 360000 && ig.parameters.options.timeout <= 2400000, 'covers the Pages wait and Reel retries');
   const back = [];
   for (const [from, list] of Object.entries(E)) for (const e of list) if (reachable(lbWf, e.to).has(from)) back.push(from, e.to);
   for (const n of new Set(back)) assert.ok(['Engine health', 'Health check', 'Engine healthy?', 'Wait for engine', 'Snapshot status', 'Snapshot state', 'Snapshot finished?', 'Wait for snapshot'].includes(n), `unexpected loop through ${n}`);
@@ -588,7 +589,12 @@ test('leaderboard nodes: config, generate, QA gate and summary stop or report co
   assert.throws(() => run(LBC.CHECK_CONFIG, { json: { statusCode: 200, body: { youtube_upload_enabled: false, youtube_visibility: 'private' } }, nodes: base }), /leaderboard_enabled/);
   const c = run(LBC.CHECK_CONFIG, { json: { statusCode: 200, body: { youtube_upload_enabled: false, youtube_visibility: 'private', leaderboard_enabled: false } }, nodes: base })[0].json;
   assert.equal(c.leaderboard_enabled, false);
-  assert.equal(run(LBC.DISABLED, { nodes: base })[0].json.skipped, true);
+  assert.equal(run(LBC.DISABLED, { nodes: Object.assign({ 'Check config': c }, base) })[0].json.skipped, true);
+  // a Sunday that ends no season week: enabled but not due -> the same quiet skip, with the reason
+  const nd = run(LBC.CHECK_CONFIG, { json: { statusCode: 200, body: { youtube_upload_enabled: true, youtube_visibility: 'public', leaderboard_enabled: true, leaderboard_due: false } }, nodes: base })[0].json;
+  assert.equal(nd.leaderboard_enabled, false);
+  assert.match(run(LBC.DISABLED, { nodes: Object.assign({ 'Check config': nd }, base) })[0].json.reason, /no leaderboard this Sunday/);
+  assert.equal(run(LBC.CHECK_CONFIG, { json: { statusCode: 200, body: { youtube_upload_enabled: true, youtube_visibility: 'public', leaderboard_enabled: true } }, nodes: base })[0].json.leaderboard_enabled, true, 'an older engine without leaderboard_due still runs');
   assert.throws(() => run(LBC.CHECK_GENERATE, { json: { statusCode: 409, body: { error: 'leaderboard lb_20261101 failed 3 times' } }, nodes: base }), /not generated: .*failed 3 times/);
   assert.throws(() => run(LBC.CHECK_GENERATE, { json: { error: { message: 'ECONNREFUSED' } }, nodes: base }), /unreachable/);
   assert.throws(() => run(LBC.CHECK_GENERATE, { json: { statusCode: 200, body: { id: '../x' } }, nodes: base }), /request failed/);
@@ -629,4 +635,103 @@ test('n8n setup imports the leaderboard workflow INACTIVE and never publishes it
   assert.match(src, /wf\.active = false/);
   assert.doesNotMatch(src, /publish:workflow', `--id=\$\{gen\.(LEADERBOARD_ID|PRODUCTION_ID)/);
   assert.ok(gen.buildAll()['leaderboard_weekly.json'], 'generated with the other workflows (stale check above covers the file)');
+});
+
+// ================================================================= Sunday season report (WS5)
+test('leaderboard workflow: the weekly report tail is isolated after the last leaderboard step', () => {
+  const TAIL = LBC.REPORT_NODES;
+  assert.deepEqual(TAIL, ['Weekly report summary', 'Report summary text', 'Telegram weekly report']);
+  const E = edges(lbWf);
+  const into = Object.entries(E).flatMap(([from, l]) => l.filter((e) => TAIL.includes(e.to) && !TAIL.includes(from)).map((e) => [from, e.to]));
+  assert.deepEqual(into, [['Telegram success', 'Weekly report summary']], 'entered only after the leaderboard Telegram');
+  for (const n of TAIL) {
+    for (const e of E[n] || []) assert.ok(TAIL.includes(e.to), `${n} -> ${e.to} leaves the tail`);
+    const node = byName(lbWf, n);
+    assert.equal(node.onError, 'continueRegularOutput', `${n} continues on failure (execution never fails here)`);
+    assert.equal(node.disabled, undefined);
+  }
+  assert.deepEqual([...reachable(lbWf, 'Weekly report summary')].sort(), TAIL.slice().sort());
+  // the run is recorded (and its Telegram sent) before the tail; nothing leads back
+  assert.ok(paths(lbWf, 'Record run', 'Weekly report summary').length >= 1);
+  for (const n of ['Record run', 'Check run recorded', 'Telegram success', 'YouTube upload', 'Post carousel to Instagram']) assert.equal(reachable(lbWf, 'Weekly report summary').has(n), false, n);
+  const h = byName(lbWf, 'Weekly report summary');
+  assert.equal(h.type, 'n8n-nodes-base.httpRequest');
+  assert.equal(h.parameters.method, undefined, 'GET (default): it cannot write any record');
+  assert.equal(h.parameters.sendBody, undefined);
+  assert.match(h.parameters.url, /\/report\/weekly-summary$/);
+  assert.equal(h.credentials.httpHeaderAuth.name, 'Physics Engine API');
+  assert.ok(h.parameters.options.timeout >= 110000 && h.parameters.options.timeout <= 180000, 'outlasts the engine\'s 100 s deadline');
+  assert.equal(h.parameters.options.response.response.neverError, true);
+  const t = byName(lbWf, 'Telegram weekly report');
+  assert.equal(t.parameters.text, '={{ $json.text }}');
+  assert.equal(t.parameters.chatId, byName(lbWf, 'Telegram success').parameters.chatId);
+  // no leaderboard node refers to a tail node
+  for (const n of lbWf.nodes.filter((q) => !TAIL.includes(q.name))) {
+    const src = JSON.stringify(n.parameters);
+    for (const tn of TAIL) assert.equal(src.includes(`$('${tn}')`), false, `${n.name} references ${tn}`);
+  }
+  // only the leaderboard workflow carries the tail
+  for (const wf of [prod, errWf, gen.buildOpsWorkflow()]) for (const tn of TAIL) assert.equal(byName(wf, tn), undefined, `${tn} only in the leaderboard workflow`);
+});
+
+test('weekly report text node: never throws; engine text or a redacted "unavailable" line', () => {
+  const ok = run(LBC.REPORT_TEXT, { json: { statusCode: 200, body: { ok: true, text: '  AZattle Lab · Season 2 week 1 report\nPosts 2/2  ' } } })[0].json;
+  assert.equal(ok.text, 'AZattle Lab · Season 2 week 1 report\nPosts 2/2');
+  const fromString = run(LBC.REPORT_TEXT, { json: { statusCode: 200, body: JSON.stringify({ ok: false, text: 'AZattle Lab weekly report unavailable (x).' }) } })[0].json;
+  assert.match(fromString.text, /unavailable \(x\)/);
+  const bad = [
+    { error: { message: 'connect ECONNREFUSED 127.0.0.1:3810' } },
+    { statusCode: 401, body: { error: 'unauthorized' } },
+    { statusCode: 500, body: '<html>oops' },
+    { statusCode: 200, body: '{not json' },
+    { statusCode: 200, body: { ok: true } },
+    { error: { message: 'Authorization: Bearer abc.DEF-123 rejected' } },
+    {},
+    null,
+  ];
+  for (const j of bad) {
+    const out = run(LBC.REPORT_TEXT, { json: j });
+    assert.equal(out.length, 1);
+    assert.match(out[0].json.text, /^AZattle Lab weekly report unavailable \(.*\)\. The leaderboard and publishing are not affected\.$/, JSON.stringify(j));
+    assert.equal(out[0].json.text.includes('abc.DEF-123'), false, 'bearer value redacted');
+  }
+  const long = run(LBC.REPORT_TEXT, { json: { statusCode: 200, body: { text: 'x'.repeat(5000) } } })[0].json;
+  assert.equal(long.text.length, 1000, 'Telegram-safe length');
+});
+
+// ================================================================= Season 2 specials workflow
+test('specials workflow: 12:00 + 20:00 IST triggers (+20/+45 retries), the engine says which special is due, then the production pipeline', () => {
+  const sp = gen.buildSpecialsWorkflow();
+  assert.equal(sp.id, gen.SPECIALS_ID); assert.equal(sp.active, false);
+  assert.equal(sp.settings.timezone, 'Asia/Kolkata'); assert.equal(sp.settings.errorWorkflow, errWf.id);
+  const hours = (n) => byName(sp, n).parameters.rule.interval.map((i) => `${String(i.triggerAtHour).padStart(2, '0')}:${String(i.triggerAtMinute).padStart(2, '0')}`);
+  assert.deepEqual(hours('Specials 12:00 + 20:00 IST'), ['12:00', '20:00']);
+  assert.deepEqual(hours('Retry passes'), ['12:20', '12:45', '20:20', '20:45']);
+  for (const t of ['Manual trigger', 'Specials 12:00 + 20:00 IST', 'Retry pass']) assert.deepEqual(edges(sp)[t], [{ to: 'Special due', out: 0 }], t);
+  assert.deepEqual(edges(sp)['Special due'], [{ to: 'Run context', out: 0 }]);
+  assert.match(byName(sp, 'Special due').parameters.url, /\/season2\/special-due$/);
+  // same pipeline after Run context: no upload before the QA gate, same node set as production
+  const prodNames = prod.nodes.map((n) => n.name).filter((n) => !/^Daily /.test(n)).sort();
+  assert.deepEqual(sp.nodes.map((n) => n.name).filter((n) => !/^Specials |^Special due$/.test(n)).sort(), prodNames);
+  for (const p2 of paths(sp, 'Run context', 'YouTube upload')) assert.ok(p2.includes('QA gate'), p2.join(' > '));
+  // distinct node ids and Wait webhooks from production (both are imported into one n8n)
+  assert.equal(new Set(sp.nodes.map((n) => n.id)).size, sp.nodes.length);
+  const prodIds = new Set(prod.nodes.map((n) => n.id)), prodHooks = new Set(prod.nodes.map((n) => n.webhookId).filter(Boolean));
+  for (const n of sp.nodes) { assert.ok(!prodIds.has(n.id), n.name); if (n.webhookId) assert.ok(!prodHooks.has(n.webhookId), n.name); }
+  // the file on disk is the generator output
+  assert.equal(fs.readFileSync(path.join(ROOT, 'n8n', 'specials_season2.json'), 'utf8'), JSON.stringify(sp, null, 2) + '\n');
+});
+
+test('specials run context: nothing due = quiet end; not ready = one alert (retries stay quiet); due = the special run key', () => {
+  const js = gen.CODE.SPECIAL_RUN_CONTEXT;
+  const due = (body, retry) => run(js, { json: { statusCode: 200, body }, nodes: retry ? { 'Retry pass': { retry: true } } : {}, now: Date.parse('2026-12-12T06:40:00.000Z') });
+  assert.deepEqual(due({ due: false }), []);
+  assert.deepEqual(due({ due: false }, true), []);
+  const notReady = { due: true, ready: false, reason: 'community pick input data/community_pick/2026-12-09.json missing or invalid JSON', run_key: 'pbs-cp-2026-12-09', kind: 'community_pick', special: { id: 'cp-w1', ist: '2026-12-09T20:00:00+05:30' } };
+  assert.throws(() => due(notReady), /\[pbs-cp-2026-12-09\] Special cp-w1 \(community_pick\) is not ready: community pick input/);
+  assert.deepEqual(due(notReady, true), []);
+  const ok = due({ due: true, ready: true, run_key: 'pbs-ch-2026-12-12', kind: 'challenge', special: { id: 'ch-w1', ist: '2026-12-12T12:00:00+05:30' } })[0].json;
+  assert.equal(ok.run_key, 'pbs-ch-2026-12-12'); assert.equal(ok.run_date_ist, '2026-12-12'); assert.equal(ok.run_slot_ist, '12:00 challenge');
+  assert.equal(ok.minutes_since_slot, 10); assert.equal(ok.retry, false); assert.equal(ok.max_failed_jobs_per_run, 3);
+  assert.throws(() => run(js, { json: { error: { message: 'ECONNREFUSED' } } }), /Engine unreachable/);
 });

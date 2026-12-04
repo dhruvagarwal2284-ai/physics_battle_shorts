@@ -1,0 +1,6 @@
+# /etc/cron.d/pbs-monitor  (installed by go-live.sh, removed by rollback.sh). Template: @USER@ @APP_DIR@ @NODE_BIN@.
+# Every 5 min: read-only checks (engine /health, n8n /healthz, disk, last slot posted, stuck uploads, systemd).
+# Telegram alerts only if /etc/pbs/monitor.env (chmod 600, owner @USER@) holds TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID.
+SHELL=/bin/sh
+PATH=/usr/local/bin:/usr/bin:/bin
+*/5 * * * * @USER@ @NODE_BIN@ @APP_DIR@/scripts/server/pbs-monitor.js --notify --secrets-file /etc/pbs/monitor.env >> @APP_DIR@/output/service-logs/monitor.log 2>&1

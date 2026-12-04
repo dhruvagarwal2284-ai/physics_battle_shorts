@@ -1,0 +1,123 @@
+{
+  "scenario_id": "spear_vs_bow",
+  "name": "Spear vs Bow",
+  "version": 1,
+  "base": "scenarios/spear_vs_bow.json",
+  "fighters": [
+    "spear",
+    "bow"
+  ],
+  "projectiles": [
+    "arrow"
+  ],
+  "arenas": [
+    "center_block",
+    "open",
+    "twin_ledges",
+    "steep_ramps",
+    "spike_pit",
+    "bounce_pads",
+    "ice_rink",
+    "pendulum"
+  ],
+  "default_arena": "open",
+  "recommended_arenas": [
+    "open",
+    "center_block",
+    "twin_ledges",
+    "spike_pit",
+    "pendulum"
+  ],
+  "duration": {
+    "min": 40,
+    "max": 55,
+    "default": 55,
+    "unit": "s",
+    "description": "Time limit of the fight in seconds. Most fights end earlier by knockout; if the limit is reached, the fighter with more HP wins on time. The video adds ~0.6 s intro and ~3.5 s outro."
+  },
+  "seed": {
+    "min": 0,
+    "max": 4294967295,
+    "description": "Unsigned 32-bit integer. Same seed + same configuration = identical battle and video."
+  },
+  "parameters": {
+    "spear_power": {
+      "type": "number",
+      "min": 4.6,
+      "max": 5.4,
+      "default": 5,
+      "maps_to": "overrides.spear.weapon.basePower",
+      "description": "Base damage of a clean spear-point hit before the physical impact factor (speed, angle, mass) is applied."
+    },
+    "spear_hop_interval": {
+      "type": "number",
+      "min": 1.615,
+      "max": 2.185,
+      "default": 1.9,
+      "unit": "s",
+      "maps_to": "overrides.spear.weapon.hop.interval",
+      "description": "Seconds between the spear's long-range leaps toward its opponent. Lower = more aggressive pursuit."
+    },
+    "bow_arrow_damage": {
+      "type": "number",
+      "min": 6,
+      "max": 7.8,
+      "default": 6.8,
+      "maps_to": "overrides.bow.weapon.damage",
+      "description": "Base damage of an arrow hit before the physical impact factor is applied."
+    },
+    "bow_aim_error": {
+      "type": "number",
+      "min": 0.02,
+      "max": 0.06,
+      "default": 0.035,
+      "unit": "rad",
+      "maps_to": "overrides.bow.weapon.aim.error",
+      "description": "Base aiming error of the bow in radians. Lower = more accurate."
+    },
+    "bow_burst_chance": {
+      "type": "number",
+      "min": 0.15,
+      "max": 0.55,
+      "default": 0.35,
+      "maps_to": "overrides.bow.weapon.rhythm.pBurst",
+      "description": "Probability that the bow switches from calm single shots to a quick 2-4 arrow burst."
+    },
+    "bow_max_volley": {
+      "type": "integer",
+      "min": 1,
+      "max": 3,
+      "default": 2,
+      "maps_to": "overrides.bow.weapon.maxVolley",
+      "description": "Maximum arrows per shot as the fight heats up (volleys grow with total hits)."
+    },
+    "heat_per_hit": {
+      "type": "number",
+      "min": 0.04,
+      "max": 0.1,
+      "default": 0.07,
+      "maps_to": "heat.perHit",
+      "description": "How much every damaging hit (by either side) raises the damage of all later hits. Higher = faster escalation, shorter fights."
+    }
+  },
+  "qa": {
+    "min_damaging_hits": 3,
+    "min_video_duration": 8,
+    "max_video_duration": 179
+  },
+  "metadata": {
+    "title": "Spear 🔱 VS 🏹 Bow",
+    "description": "Spear vs Bow battle simulation (exhibition). Nobody picks the winner in advance; the same seed always replays the same fight.",
+    "tags": [
+      "spear vs bow",
+      "bow vs spear",
+      "who would win",
+      "weapon battle",
+      "battle simulation",
+      "spear",
+      "bow",
+      "shorts"
+    ]
+  },
+  "exhibition_only": true
+}

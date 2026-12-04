@@ -1,0 +1,67 @@
+{
+  "challenge_id": "champion_vs_s1_best",
+  "name": "Champion vs the Season 1 record",
+  "type": "ko_time",
+  "objective": "Can the reigning champion, the {Weapon}, knock out a 100 HP training dummy faster than its own fastest Season 1 knockout ({RECORD} s)?",
+  "rules": [
+    "The dummy has 100 HP, the same as every fighter, but it never fights back or dodges; it rocks and slides when hit.",
+    "Damage comes only from the weapon's collisions, with the same damage formula and fight heat as a Season 2 battle.",
+    "The record is the {Weapon}'s fastest knockout in a published Season 1 battle ({RECORD} s from release to KO); a faster knockout completes the challenge."
+  ],
+  "weapon": "hammer",
+  "allowed_weapons": [
+    "sword",
+    "hammer",
+    "shield",
+    "bow"
+  ],
+  "arena": "open",
+  "allowed_arenas": [
+    "open",
+    "center_block",
+    "twin_ledges",
+    "steep_ramps"
+  ],
+  "seed": 3,
+  "limit_s": 60,
+  "goal": 100,
+  "target": {
+    "kind": "dummy",
+    "hp": 100,
+    "x": 0.66
+  },
+  "champion": {
+    "weapon": "hammer",
+    "from": "Season 1 champion (output/leaderboards/2026-11-29/leaderboard.json, live, read-only); the CLI takes --weapon if the crown changes"
+  },
+  "ui": {
+    "header_right": "{RECORD} S",
+    "hook": "BEAT {RECORD} S?"
+  },
+  "packaging": {
+    "title": "Can the champion {Weapon} beat its Season 1 best of {RECORD} s?"
+  },
+  "ruleset": "s2",
+  "records": {
+    "sword": {
+      "value": 21.37,
+      "source": "battle_20261122_1616207927 (sword_vs_shield, steep_ramps, YouTube KIFQEZ5TnKk)",
+      "measured": "fastest DEFEATED-minus-FIGHT time (frames / 60) of a published Season 1 battle won by this weapon (59 published battles, 1-29 Nov 2026)"
+    },
+    "hammer": {
+      "value": 21.18,
+      "source": "battle_20261102_1458984840 (hammer_vs_shield, bounce_pads, YouTube 9lCsu_W7w3w)",
+      "measured": "fastest DEFEATED-minus-FIGHT time (frames / 60) of a published Season 1 battle won by this weapon (59 published battles, 1-29 Nov 2026)"
+    },
+    "shield": {
+      "value": 12.1,
+      "source": "battle_20261127_969751507 (hammer_vs_shield, bounce_pads, YouTube bhvz5D6_Fvw)",
+      "measured": "fastest DEFEATED-minus-FIGHT time (frames / 60) of a published Season 1 battle won by this weapon (59 published battles, 1-29 Nov 2026)"
+    },
+    "bow": {
+      "value": 27.4,
+      "source": "battle_20261105_1757523336 (shield_vs_bow, twin_ledges, YouTube 2HrtNN3YVE4)",
+      "measured": "fastest DEFEATED-minus-FIGHT time (frames / 60) of a published Season 1 battle won by this weapon (59 published battles, 1-29 Nov 2026)"
+    }
+  }
+}

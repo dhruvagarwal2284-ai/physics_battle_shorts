@@ -12,6 +12,7 @@ const registry = require('./registry');
  * @param {object} spec        registry scenario
  * @param {object} [o]
  * @param {boolean} [o.forLlm] seed omitted (the application supplies it; no LLM tokens spent on it)
+ * @param {number} [o.abilityCount] exact abilities per fighter (Season 2 content plan); default 0..max
  */
 function planJsonSchema(spec, o = {}) {
   const params = {};
@@ -31,8 +32,11 @@ function planJsonSchema(spec, o = {}) {
   const abProps = {};
   for (const slot of ['fighter_a', 'fighter_b']) {
     const weapon = spec.fighters[slot === 'fighter_a' ? 0 : 1];
+    const exact = Number.isInteger(o.abilityCount) ? Math.min(o.abilityCount, max, opts[slot].length) : null;
     abProps[slot] = opts[slot].length
-      ? { type: 'array', items: { type: 'string', enum: opts[slot] }, maxItems: max, description: `Abilities for ${weapon} (0-${max}, no duplicates).` }
+      ? (exact != null
+        ? { type: 'array', items: { type: 'string', enum: opts[slot] }, minItems: exact, maxItems: exact, description: `Exactly ${exact} abilit${exact === 1 ? 'y' : 'ies'} for ${weapon} (no duplicates).` }
+        : { type: 'array', items: { type: 'string', enum: opts[slot] }, maxItems: max, description: `Abilities for ${weapon} (0-${max}, no duplicates).` })
       : { type: 'array', items: { type: 'string', enum: ['none'] }, maxItems: 0, description: `${weapon} has no registered abilities: empty array.` };
   }
   props.abilities = { type: 'object', properties: abProps, required: ['fighter_a', 'fighter_b'], additionalProperties: false,

@@ -1,0 +1,70 @@
+{
+  "season": 2,
+  "rules_version": 2,
+  "frozen_at": "2026-12-04T09:00:00.000Z",
+  "frozen_note": "Frozen before Battle 01 (5 Dec 2026 00:00 IST). Never edit after Battle 01; any change needs a new season. tests/season2.test.js pins the sha256 of this file.",
+  "restart_note": "Rules v1 (season from 29 Nov 2026) were voided on 4 Dec 2026: its two posts (29 Nov 16:00, 30 Nov 00:00) came from the old engine and were deleted from YouTube and Instagram. Season 2 restarted with these rules.",
+  "timezone": "Asia/Kolkata",
+  "start_ist": "2026-12-04T18:00:00+05:30",
+  "end_ist": "2027-01-03T18:00:00+05:30",
+  "opening_week_end_ist": "2026-12-11T18:00:00+05:30",
+  "weeks": [
+    { "week": 1, "end_ist": "2026-12-13T18:00:00+05:30", "leaderboard_run_key": "pbs-lb-2026-12-13", "note": "9 days, so every leaderboard stays on a Sunday 18:00" },
+    { "week": 2, "end_ist": "2026-12-20T18:00:00+05:30", "leaderboard_run_key": "pbs-lb-2026-12-20" },
+    { "week": 3, "end_ist": "2026-12-27T18:00:00+05:30", "leaderboard_run_key": "pbs-lb-2026-12-27" },
+    { "week": 4, "end_ist": "2027-01-03T18:00:00+05:30", "leaderboard_run_key": "pbs-lb-2027-01-03", "finale": true }
+  ],
+  "roster": {
+    "weapons": ["bow", "hammer", "shield", "sword"],
+    "matchups": ["hammer_vs_bow", "hammer_vs_shield", "shield_vs_bow", "sword_vs_bow", "sword_vs_hammer", "sword_vs_shield"],
+    "note": "Frozen for the whole official table. Any other registered scenario (e.g. exhibition_only Flail/Spear) never counts."
+  },
+  "slots": {
+    "first_ist": "2026-12-05T00:00:00+05:30",
+    "last_ist": "2027-01-03T16:00:00+05:30",
+    "daily_times_ist": ["00:00", "16:00"],
+    "count": 60,
+    "run_key_format": "pbs-YYYY-MM-DD-HHMM (IST date and slot time)",
+    "slot_id_format": "S2-B### (battle number, 001-060)"
+  },
+  "matchup_counts": {
+    "per_matchup_formula": "10 each (60 slots / 6 matchups); every weapon plays 30.",
+    "two_ability_rule": "10 battles use two abilities per fighter: 2 in four matchups and 1 in the two matchups of a disjoint pair chosen by sha256('pbs-season-2|extra-pairing') mod 3, so every weapon has exactly 5."
+  },
+  "gameplay": {
+    "ruleset": "s2 (faster neutral escalation, first hit within ~1 s) for every official battle from Battle 01.",
+    "starting_side": "Each matchup alternates which fighter starts on the left (manifest swap_sides).",
+    "arena_event": "Rising spikes in the manifest's event slots (from week 2, one-ability battles in open / center_block / steep_ramps / twin_ledges only)."
+  },
+  "official_battle": "A manifest slot's run key whose NEWEST job with a YouTube upload status 'uploaded' and a video id not in service/leaderboard_exclude.json. Results come from that job's result.json.",
+  "scoring": { "win": 3, "loss": 0, "draw": 1, "draws_possible": false, "draw_note": "KO-only battles cannot draw. A battle that ends on the 170 s safety cap is decided on HP (result.json winner) and scores as a win/loss; a result.json with winner null would score a draw, but the engine never produces it today." },
+  "tiebreakers": [
+    { "order": 1, "id": "h2h_points", "rule": "Points earned in official battles between the tied weapons only (higher first)." },
+    { "order": 2, "id": "h2h_win_difference", "rule": "Wins minus losses in official battles between the tied weapons only (higher first)." },
+    { "order": 3, "id": "median_ko_duration", "rule": "Median fight duration (result.json duration, seconds) of the weapon's KO wins in official battles; shorter ranks higher; a weapon with no KO win ranks after those with one." },
+    { "order": 4, "id": "deterministic_final", "rule": "sha256('pbs-season-2|' + weapon) hex ascending (only if every rule above is still equal)." }
+  ],
+  "records": {
+    "record": "Official wins-losses in Season 2 battles with a LOWER battle number that were published when the job was created (never the current battle).",
+    "streak": "Consecutive official wins, in battle-number order, up to the latest published battle before the current one. Badge when 3 or more.",
+    "rematch": "REMATCH badge for the fighter that lost the previous published meeting of the two weapons (any season).",
+    "champion": "CHAMPION badge + crown for the Season 1 champion (#1 of the published Season 1 finale)."
+  },
+  "bracket": {
+    "qualify": "All four roster weapons.",
+    "seed_through_battle": 54,
+    "seeding": "Official standings including battles 1-54 (the last slot before 31 Dec 20:00); seeds 1v4 and 2v3. Frozen when the semifinal 1 job is created.",
+    "matches": [
+      { "id": "sf1", "run_key": "pbs-ko-sf1-2026-12-31", "ist": "2026-12-31T20:00:00+05:30", "pair": "seed1 v seed4" },
+      { "id": "sf2", "run_key": "pbs-ko-sf2-2027-01-01", "ist": "2027-01-01T20:00:00+05:30", "pair": "seed2 v seed3" },
+      { "id": "final", "run_key": "pbs-ko-final-2027-01-02", "ist": "2027-01-02T20:00:00+05:30", "pair": "winner sf1 v winner sf2" }
+    ],
+    "side": "The higher seed starts on the LEFT (swap_sides when the scenario lists it second).",
+    "champion": "The final's winner is the Season 2 champion and wears the crown in Season 3. Bracket results never change the points table.",
+    "regular_season_no1": "#1 of the official standings after battle 60 (all 60 slots) = 'Regular-season No. 1'. A separate honour from the champion."
+  },
+  "specials": {
+    "note": "Extra posts outside the official table: weekly challenges (Sat 12:00, pbs-ch-*), community picks (Wed 20:00, pbs-cp-*), Flail/Spear exhibitions (pbs-exh-*), bracket (pbs-ko-*). None of them count for standings, records, crown or bracket qualification. Posted by the 'PBS specials' n8n workflow.",
+    "spacing": "At least 2 h from any other post."
+  }
+}

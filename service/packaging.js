@@ -21,7 +21,7 @@
 'use strict';
 
 const TITLE_MAX = 60;
-const EMOJI = { sword: '⚔️', bow: '🏹', hammer: '🔨', shield: '🛡️' };
+const EMOJI = { sword: '⚔️', bow: '🏹', hammer: '🔨', shield: '🛡️', flail: '⛓️', spear: '🔱' }; // flail/spear: Season 2 exhibition fighters
 const cap = (s) => String(s).charAt(0).toUpperCase() + String(s).slice(1);
 // Words that describe how a fight goes or ends. Never allowed in a title.
 const OUTCOME_WORDS = /\b(wins?|won|winner|winning|beats?|beaten|defeats?|defeated|loses?|lost|losing|comeback|decided|close call|behind|ahead|leads?|flips?|survives?|survived|KO|knock ?out|last second|final hit|clutch|upset|destroy(s|ed)?|crush(es|ed)?|dominat\w*|one-?shot|barely|nobody expected|shocking|insane ending)\b/i;
@@ -128,17 +128,17 @@ function buildTags(f) {
 // English so every upload feeds the same hashtag pages. A weapon without a translation here
 // means no localization for that video in that language.
 const L10N = {
-  es: { sword: 'Espada', bow: 'Arco', hammer: 'Martillo', shield: 'Escudo', prompt: '¿Quién gana? Comenta tu elección antes de que termine la pelea 👇' },
-  pt: { sword: 'Espada', bow: 'Arco', hammer: 'Martelo', shield: 'Escudo', prompt: 'Quem vence? Comente seu palpite antes da luta acabar 👇' },
-  fr: { sword: 'Épée', bow: 'Arc', hammer: 'Marteau', shield: 'Bouclier', prompt: 'Qui gagne ? Donne ton pronostic en commentaire avant la fin du combat 👇' },
-  de: { sword: 'Schwert', bow: 'Bogen', hammer: 'Hammer', shield: 'Schild', prompt: 'Wer gewinnt? Schreib deinen Tipp in die Kommentare, bevor der Kampf endet 👇' },
-  it: { sword: 'Spada', bow: 'Arco', hammer: 'Martello', shield: 'Scudo', prompt: 'Chi vince? Scrivi il tuo pronostico prima che finisca lo scontro 👇' },
-  ru: { sword: 'Меч', bow: 'Лук', hammer: 'Молот', shield: 'Щит', prompt: 'Кто победит? Напиши свой выбор в комментариях до конца боя 👇' },
-  id: { sword: 'Pedang', bow: 'Busur', hammer: 'Palu', shield: 'Perisai', prompt: 'Siapa yang menang? Tulis pilihanmu di komentar sebelum pertarungan selesai 👇' },
-  tr: { sword: 'Kılıç', bow: 'Yay', hammer: 'Çekiç', shield: 'Kalkan', prompt: 'Kim kazanır? Dövüş bitmeden tahminini yorumlara yaz 👇' },
-  hi: { sword: 'तलवार', bow: 'धनुष', hammer: 'हथौड़ा', shield: 'ढाल', prompt: 'कौन जीतेगा? लड़ाई खत्म होने से पहले कमेंट में अपना जवाब लिखें 👇' },
-  ja: { sword: '剣', bow: '弓', hammer: 'ハンマー', shield: '盾', prompt: 'どっちが勝つ？決着の前にコメントで予想してね 👇' },
-  ko: { sword: '검', bow: '활', hammer: '망치', shield: '방패', prompt: '누가 이길까? 싸움이 끝나기 전에 댓글로 예상해 줘 👇' },
+  es: { sword: 'Espada', bow: 'Arco', hammer: 'Martillo', shield: 'Escudo', flail: 'Mangual', spear: 'Lanza', prompt: '¿Quién gana? Comenta tu elección antes de que termine la pelea 👇' },
+  pt: { sword: 'Espada', bow: 'Arco', hammer: 'Martelo', shield: 'Escudo', flail: 'Mangual', spear: 'Lança', prompt: 'Quem vence? Comente seu palpite antes da luta acabar 👇' },
+  fr: { sword: 'Épée', bow: 'Arc', hammer: 'Marteau', shield: 'Bouclier', flail: 'Fléau', spear: 'Lance', prompt: 'Qui gagne ? Donne ton pronostic en commentaire avant la fin du combat 👇' },
+  de: { sword: 'Schwert', bow: 'Bogen', hammer: 'Hammer', shield: 'Schild', flail: 'Flegel', spear: 'Speer', prompt: 'Wer gewinnt? Schreib deinen Tipp in die Kommentare, bevor der Kampf endet 👇' },
+  it: { sword: 'Spada', bow: 'Arco', hammer: 'Martello', shield: 'Scudo', flail: 'Mazzafrusto', spear: 'Lancia', prompt: 'Chi vince? Scrivi il tuo pronostico prima che finisca lo scontro 👇' },
+  ru: { sword: 'Меч', bow: 'Лук', hammer: 'Молот', shield: 'Щит', flail: 'Кистень', spear: 'Копьё', prompt: 'Кто победит? Напиши свой выбор в комментариях до конца боя 👇' },
+  id: { sword: 'Pedang', bow: 'Busur', hammer: 'Palu', shield: 'Perisai', flail: 'Gada Rantai', spear: 'Tombak', prompt: 'Siapa yang menang? Tulis pilihanmu di komentar sebelum pertarungan selesai 👇' },
+  tr: { sword: 'Kılıç', bow: 'Yay', hammer: 'Çekiç', shield: 'Kalkan', flail: 'Zincirli Topuz', spear: 'Mızrak', prompt: 'Kim kazanır? Dövüş bitmeden tahminini yorumlara yaz 👇' },
+  hi: { sword: 'तलवार', bow: 'धनुष', hammer: 'हथौड़ा', shield: 'ढाल', flail: 'फ्लेल', spear: 'भाला', prompt: 'कौन जीतेगा? लड़ाई खत्म होने से पहले कमेंट में अपना जवाब लिखें 👇' },
+  ja: { sword: '剣', bow: '弓', hammer: 'ハンマー', shield: '盾', flail: 'フレイル', spear: '槍', prompt: 'どっちが勝つ？決着の前にコメントで予想してね 👇' },
+  ko: { sword: '검', bow: '활', hammer: '망치', shield: '방패', flail: '플레일', spear: '창', prompt: '누가 이길까? 싸움이 끝나기 전에 댓글로 예상해 줘 👇' },
 };
 
 function buildLocalizations(f, hashtags) {

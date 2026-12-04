@@ -45,8 +45,21 @@ function load() {
     if (errs.length) throw new Error(`data/abilities.json: ${errs.join('; ')}`);
     abilities[a.id] = a;
   }
-  cache = { scenarios, arenas, defs, abilities };
+  cache = { scenarios, arenas, defs, abilities, events: loadEvents(arenas) };
   return cache;
+}
+/** WS6: timed arena events (registry/events/<id>.json), checked by the engine's own validator. */
+function loadEvents(arenas) {
+  const { validateEventDef } = require('../engine/arena_events');
+  const events = {};
+  for (const f of listJson(path.join(REG_DIR, 'events'))) {
+    const ev = readJson(f);
+    const errs = validateEventDef(ev);
+    for (const a of ev.arenas || []) if (!arenas[a]) errs.push(`unknown arena ${a}`);
+    if (errs.length) throw new Error(`${path.relative(ROOT, f)}: ${errs.join('; ')}`);
+    events[ev.event_id] = ev;
+  }
+  return events;
 }
 function reload() { cache = null; return load(); }
 
@@ -68,9 +81,53 @@ function listObjects() {
  * `balance_by_scenario[scenario_id]` when the arena declares per-matchup balance,
  * otherwise its plain `balance` (applies to every scenario that has those parameters).
  */
-function arenaBalance(arena, scenarioId) {
+function arenaBalance(arena, scenarioId, ruleset) {
+  // Season 2 rules change the fight's tempo, so they carry their own per-matchup balance
+  // (`balance_by_scenario_s2`, tuned on s2 sweeps). It never falls back to the s1 values.
+  if (ruleset === 's2') return (arena.balance_by_scenario_s2 || {})[scenarioId] || {};
   if (arena.balance_by_scenario) return arena.balance_by_scenario[scenarioId] || {};
   return arena.balance || {};
+}
+
+/**
+ * Season 2 ruleset ('s2'): a global elapsed-time combat tempo, identical for both fighters
+ * (engine/battle.js `tempoK`). It never reads HP, damage or who leads: only the fight clock and
+ * how long ago ANY damage happened (the neutral lull rule). Values are multipliers on the
+ * weapons' own timings, so every weapon keeps its character and its physics.
+ *   phases  : boundaries (s of fight time) between opening | escalation | high intensity
+ *   ramp    : seconds over which one phase's multipliers blend into the next
+ *   k       : [opening, escalation, high] multipliers
+ *     hop      melee long-range hop interval and ranged reposition hop interval (decision frequency)
+ *     strike   melee close-range strike interval (decision frequency)
+ *     range    melee strike range (engagement willingness: commits to a close strike from further out)
+ *     pursuit  melee long-range pursuit force (movement commitment)
+ *     aim      melee hop aim scatter (movement commitment)
+ *     recover  recovery after a landed / heavy hit (attack readiness)
+ *     fire     ranged calm-shot wait and draw (attack readiness)
+ *     pause    ranged reposition pause length (passive intervals)
+ *   lull    : when no damage at all for `after` s, both fighters' multipliers are scaled by lull.k
+ *   open    : first-hit timing (first hop / first draw), see battle.js
+ *   spawn   : start layout (left fighter's hub fraction; the right one is its mirror)
+ * Per-matchup overrides live in the scenario file's `s2` block, per-arena ones in the arena's `s2`.
+ */
+const S2_DEFAULTS = {
+  tempo: {
+    phases: [5, 12], ramp: 2, minGap: 0.4,
+    k: {
+      hop: [1, 0.8, 0.6], strike: [1, 0.85, 0.7], range: [1, 1.15, 1.3], pursuit: [1, 1.6, 2.4],
+      aim: [1, 0.9, 0.8], recover: [1, 0.85, 0.7], fire: [1, 0.85, 0.75], pause: [1, 0.7, 0.45],
+    },
+    lull: { after: 2.5, k: { hop: 0.6, strike: 0.7, pursuit: 2, pause: 0.5, fire: 0.75, range: 1.2 } },
+    open: { firstHop: [0.12, 0.3], fireAfter: 0.05, firstDraw: 0.35, airFirstHop: true },
+    spawn: { x: 0.32, y: 0.3, jx: 0.02, jy: 0.01 },
+  },
+  heat: { perSecond: 0.07, from: 10 },
+};
+const isPlain = (v) => v && typeof v === 'object' && !Array.isArray(v);
+function merge(a, b) {
+  const out = Object.assign({}, a);
+  for (const k of Object.keys(b || {})) out[k] = isPlain(b[k]) && isPlain(a && a[k]) ? merge(a[k], b[k]) : JSON.parse(JSON.stringify(b[k]));
+  return out;
 }
 
 function listArenas() {
@@ -85,6 +142,7 @@ function listScenarios() {
     duration: s.duration, seed: s.seed, parameters: s.parameters,
     abilities: abilityOptions(s),
     max_abilities_per_fighter: maxAbilities(s),
+    exhibition_only: s.exhibition_only === true,
   }));
 }
 function getScenario(id) { return load().scenarios[id] || null; }
@@ -153,11 +211,25 @@ function resolve(req) {
   if (!spec) throw new Error(`unknown scenario ${req.scenario_id}`);
   const { scenario, defs } = loadScenario(path.basename(spec.base, '.json'));
   const arena = load().arenas[req.arena];
-  scenario.arena = JSON.parse(JSON.stringify(arena.arena));
+  const s2 = req.ruleset === 's2';
+  const s2Scen = scenario.s2 || {}, s2Arena = arena.s2 || {};
+  delete scenario.s2; // Season 2 data only reaches the engine through the fields set below
+  // An arena may swap in a Season 2 layout (e.g. a geometry fix) without touching its s1 layout.
+  scenario.arena = JSON.parse(JSON.stringify(s2 && s2Arena.arena ? s2Arena.arena : arena.arena));
   scenario.arenaId = req.arena;
   scenario.duration = req.duration;   // paces the fight (escalation); not a time limit:
   scenario.until_ko = true;            // every produced battle is fought until someone reaches 0 HP
   scenario.seed = req.seed;
+  if (s2) {
+    scenario.ruleset = 's2';
+    scenario.tempo = merge(merge(S2_DEFAULTS.tempo, s2Scen.tempo), s2Arena.tempo);
+    // Neutral escalation for the faster rules (clock + total hits; registered heat_per_hit still applies).
+    scenario.heat = merge(merge(merge(scenario.heat || {}, S2_DEFAULTS.heat), s2Scen.heat), s2Arena.heat);
+    if (s2Scen.overrides) scenario.overrides = merge(scenario.overrides || {}, s2Scen.overrides);
+  }
+  if (req.swap_sides) scenario.swap_sides = true;
+  // WS6: plan.arena_event (validated: only in the event's allowed arenas) -> the engine's event config.
+  if (req.arena_event) scenario.arena_event = require('../engine/arena_events').forArena(load().events[req.arena_event], req.arena);
   scenario.overrides = JSON.parse(JSON.stringify(scenario.overrides || {}));
   for (const [name, p] of Object.entries(spec.parameters)) {
     const v = req.parameters[name];
@@ -173,7 +245,7 @@ function resolve(req) {
   // (`balance_by_scenario`), because the same parameter name (e.g. sword_power) means a
   // different thing against a bow than against a hammer.
   const effective = Object.assign({}, req.parameters);
-  for (const [name, factor] of Object.entries(arenaBalance(arena, spec.scenario_id))) {
+  for (const [name, factor] of Object.entries(arenaBalance(arena, spec.scenario_id, req.ruleset))) {
     const p = spec.parameters[name];
     if (!p || effective[name] === undefined) continue;
     const v = p.type === 'integer' ? Math.round(effective[name] * factor) : Math.round(effective[name] * factor * 10000) / 10000;
@@ -189,4 +261,8 @@ function resolve(req) {
   return { scenario, defs, spec, effective };
 }
 
-module.exports = { REG_DIR, load, reload, listObjects, listArenas, listScenarios, getScenario, listAbilities, getAbility, abilityOptions, maxAbilities, arenaBalance, resolve };
+/** WS6: registered timed arena events (registry/events). */
+function listEvents() { return Object.values(load().events); }
+function getEvent(id) { return load().events[id] || null; }
+
+module.exports = { REG_DIR, load, reload, listObjects, listArenas, listScenarios, getScenario, listAbilities, getAbility, abilityOptions, maxAbilities, arenaBalance, resolve, listEvents, getEvent };

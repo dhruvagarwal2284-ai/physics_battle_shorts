@@ -55,5 +55,13 @@
         "keel": 34
       }
     ]
+  },
+  "balance_by_scenario_s2": {
+    "hammer_vs_bow": { "hammer_power": 0.75 },
+    "hammer_vs_shield": { "hammer_power": 0.85 },
+    "shield_vs_bow": { "shield_power": 0.85 },
+    "sword_vs_bow": { "sword_power": 0.75 },
+    "sword_vs_hammer": { "sword_power": 1 },
+    "sword_vs_shield": { "sword_power": 0.75 }
   }
 }

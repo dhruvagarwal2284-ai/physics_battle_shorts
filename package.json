@@ -20,7 +20,8 @@
     "instagram:check": "node scripts/instagram-cli.js check",
     "leaderboard:stats": "node service/leaderboard_cli.js stats",
     "leaderboard:preview": "node service/leaderboard_cli.js preview",
-    "pages:check": "node scripts/pages-check.js"
+    "pages:check": "node scripts/pages-check.js",
+    "report": "node scripts/report/report.js"
   },
   "license": "UNLICENSED",
   "type": "commonjs",

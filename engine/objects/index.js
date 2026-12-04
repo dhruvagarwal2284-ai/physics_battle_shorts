@@ -7,4 +7,7 @@ module.exports = {
   arrow: require('./arrow'),
   hammer: require('./hammer'),
   shield: require('./shield'),
+  // Season 2 exhibition fighters (not on the official roster; see registry exhibition_only).
+  flail: require('./flail'),
+  spear: require('./spear'),
 };

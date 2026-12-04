@@ -1,0 +1,56 @@
+{
+  "challenge_id": "break_10_structures",
+  "name": "Break 10 crates",
+  "type": "break",
+  "objective": "Can the {Weapon} break 10 stacked crates in 60 seconds?",
+  "rules": [
+    "Ten wooden crates stand in four stacks; they never move by themselves, but they topple and slide when hit.",
+    "Each crate breaks after 30 damage from the weapon's collisions (same damage formula and fight heat as a normal battle).",
+    "The weapon goes for the nearest crate left; 10 broken before 60 s completes the challenge."
+  ],
+  "weapon": "hammer",
+  "allowed_weapons": [
+    "sword",
+    "hammer",
+    "shield",
+    "flail",
+    "spear"
+  ],
+  "arena": "open",
+  "allowed_arenas": [
+    "open"
+  ],
+  "seed": 11,
+  "limit_s": 60,
+  "goal": 10,
+  "target": {
+    "kind": "crate",
+    "hp": 30,
+    "stacks": [
+      {
+        "x": 0.24,
+        "n": 2
+      },
+      {
+        "x": 0.41,
+        "n": 3
+      },
+      {
+        "x": 0.58,
+        "n": 3
+      },
+      {
+        "x": 0.75,
+        "n": 2
+      }
+    ]
+  },
+  "ui": {
+    "header_right": "10 CRATES",
+    "hook": "10 IN 60 S?"
+  },
+  "packaging": {
+    "title": "Can a {Weapon} break 10 crates in 60 seconds?"
+  },
+  "ruleset": "s1"
+}

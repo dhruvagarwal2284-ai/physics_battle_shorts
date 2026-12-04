@@ -1,0 +1,9 @@
+@APP_DIR@/output/service-logs/monitor.log {
+    su @USER@ @USER@
+    weekly
+    rotate 8
+    compress
+    missingok
+    notifempty
+    copytruncate
+}

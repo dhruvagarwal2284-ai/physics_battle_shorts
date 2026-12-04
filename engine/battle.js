@@ -20,12 +20,12 @@
 // Units: pixels in the 1080x1920 logical layout, seconds, px/s, px/s^2.
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('./rng'), require('./damage'), require('./detmath'), require('./events'), require('./fx'), require('./abilities'), require('./arena'));
+    module.exports = factory(require('./rng'), require('./damage'), require('./detmath'), require('./events'), require('./fx'), require('./abilities'), require('./arena'), require('./arena_events'), require('./challenge'));
   } else {
     const PBS = (root.PBS = root.PBS || {});
-    PBS.battle = factory(PBS.rng, PBS.damage, PBS.detmath, PBS.events, PBS.fx, PBS.abilities, PBS.arena);
+    PBS.battle = factory(PBS.rng, PBS.damage, PBS.detmath, PBS.events, PBS.fx, PBS.abilities, PBS.arena, PBS.arenaEvents, PBS.challenge);
   }
-})(typeof self !== 'undefined' ? self : this, function (RNG, DMG, DetMath, Events, FX, Abilities, Arena) {
+})(typeof self !== 'undefined' ? self : this, function (RNG, DMG, DetMath, Events, FX, Abilities, Arena, ArenaEvents, Challenge) {
   'use strict';
 
   // Bit-identical trig in Node and Chromium (see detmath.js).
@@ -98,7 +98,10 @@
    * @param {number} [p.fps=60]
    */
   function createBattle(p) {
-    const { Matter, scenario, objects, layout } = p;
+    const { Matter, scenario, layout } = p;
+    // WS8 challenge mode (scenario.challenge, engine/challenge.js): adds the passive target objects.
+    const CHC = scenario.challenge && Challenge ? scenario.challenge : null;
+    const objects = CHC ? Object.assign({}, p.objects, Challenge.objects) : p.objects;
     const { Engine, Body, Bodies, Composite, Events: MEvents, Common } = Matter;
     const fps = p.fps || 60;
     const seed = (p.seed != null ? p.seed : scenario.seed) >>> 0;
@@ -108,6 +111,11 @@
     const phys = scenario.physics;
     const timing = scenario.timing;
     const dmgModel = scenario.damageModel || {};
+    // Season 2 (opt-in via plan.ruleset 's2' -> registry.resolve sets scenario.tempo): the elapsed-time
+    // combat tempo + quick first engagement. Absent => every s1 code path below is untouched.
+    const TEMPO = scenario.tempo || null;
+    // plan.swap_sides: fighter_a (scenario.left) starts on the RIGHT; the whole start layout is mirrored.
+    const SWAP = !!scenario.swap_sides;
     const substeps = phys.substeps || 4;
     const dt = 1 / fps / substeps;
     const g = phys.gravity; // px/s^2
@@ -154,7 +162,8 @@
     // Arena materials / hazards / seeded mirror (engine/arena.js). Only set up when the arena
     // uses them, with its OWN seeded stream, so every original arena stays bit-identical.
     const arenaDef = scenario.arena || {};
-    const HZ = Arena && Arena.usesFeatures(arenaDef) ? { rng: RNG.createRng((seed ^ 0x27d4eb2f) >>> 0), pendulums: [], surfaces: [], taken: {}, creditedTo: {}, padBounces: 0 } : null;
+    // WS6: a timed arena event (plan.arena_event -> scenario.arena_event) uses the same hazard machinery.
+    const HZ = Arena && (Arena.usesFeatures(arenaDef) || (scenario.arena_event && ArenaEvents) || (CHC && CHC.type === 'survive')) ? { rng: RNG.createRng((seed ^ 0x27d4eb2f) >>> 0), pendulums: [], surfaces: [], taken: {}, creditedTo: {}, padBounces: 0 } : null;
     let obstacleDefs = arenaDef.obstacles || [];
     if (HZ) {
       HZ.mirrored = arenaDef.mirror === 'seeded' ? HZ.rng.next() < 0.5 : false;
@@ -236,7 +245,8 @@
         place(t);
         const xs = body.vertices.map((v) => v.x);
         if (Math.min(...xs) < inner.x0 + 4 || Math.max(...xs) > inner.x1 - 4) return false;
-        return !combatants.some((c) => c.body.parts.some((p, i) => i > 0 && Matter.Collision.collides(body, p)));
+        return !combatants.some((c) => c.body.parts.some((p, i) => i > 0 && Matter.Collision.collides(body, p))
+          || (c.extra && c.extra.bodies.some((eb) => Matter.Collision.collides(body, eb))));
       };
       const [aMin, aMax] = o.amplitude, mags = [];
       for (let a = aMin; a <= aMax + 1e-9; a += 0.02) mags.push(a);
@@ -307,10 +317,62 @@
           spin: L.spin * (1 + rng.range(-jit, jit)),
         },
       };
+      if (TEMPO) tempoSpawn(c, side);
+      // swap_sides: mirror the finished start pose (centre of mass, angle) and the launch across the
+      // arena's vertical centre line. Every fighter is symmetric about its own long axis, so this is
+      // the exact mirror image of the unswapped start; the seeded draws are the same in both.
+      if (SWAP) {
+        Body.setPosition(body, { x: 2 * cxA - body.position.x, y: body.position.y });
+        Body.setAngle(body, Math.PI - body.angle);
+        c.launch.angle = Math.PI - c.launch.angle;
+        c.launch.spin = -c.launch.spin;
+      }
+      c.startSide = SWAP ? (side === 'left' ? 'right' : 'left') : side;
       body.plugin.pbs = { type: 'combatant', ref: c };
       for (const part of body.parts) part.plugin = Object.assign({}, part.plugin, { pbs: body.plugin.pbs });
       Composite.add(world, body);
+      // WS2 multi-body fighters (flail): extra chain/ball bodies + constraints, placed after the start pose.
+      if (obj.attach) c.extra = obj.attach(Matter, c, (x) => Composite.add(world, x), def);
       return c;
+    }
+
+    /**
+     * Season 2 start (TEMPO only): put the fighter's HUB (not its centre of mass) on the spawn
+     * point, left = spawn.x, right = its mirror (1 - x), both at the same height, with a small seeded
+     * jitter. Then the first-engagement timing: the melee fighter's first hop comes after
+     * open.firstHop s (seeded) and may be taken in the air; the ranged fighter's first draw takes
+     * open.firstDraw s. Only timings and the start pose change; the hop itself is the normal AI hop
+     * (same aim error, same physics), so nothing guarantees a hit.
+     */
+    let spawnCoin = null; // Season 2 spawn.dy: which side starts higher (one seeded draw per battle)
+    function tempoSpawn(c, side) {
+      const S = TEMPO.spawn || {}, O = TEMPO.open || {}, w = c.def.weapon;
+      if (S.dy && spawnCoin == null) spawnCoin = rng.next() < 0.5 ? 1 : -1;
+      const dy = S.dy ? S.dy * spawnCoin * (side === 'left' ? 1 : -1) : 0;
+      // Facing (spawn.face): the weapon axis points at the opponent's side, tilted up by spawn.tilt
+      // (+ seeded spawn.tiltJ); the right fighter gets the mirror image (pi - angle). Set before the
+      // hub is placed, because setAngle turns the compound about its centre of mass.
+      if (S.face) {
+        const a = -(S.tilt || 0) + rng.range(-1, 1) * (S.tiltJ || 0);
+        Body.setAngle(c.body, side === 'left' ? a : Math.PI - a);
+      }
+      if (S.x != null) {
+        const fx = side === 'left' ? S.x : 1 - S.x;
+        const tx = inner.x0 + wW * (fx + rng.range(-1, 1) * (S.jx || 0));
+        const ty = inner.y0 + wH * (S.y + dy + rng.range(-1, 1) * (S.jy || 0));
+        const h = hubWorld(c);
+        Body.translate(c.body, { x: tx - h.x, y: ty - h.y });
+        // Spawn clearance: a high, upward-tilted start must not put the weapon inside the ceiling or
+        // a side wall (frame 0 would show it clipped and the solver would kick it out). Shift the
+        // whole body back inside by its overshoot + 2 px; same rule for both sides (mirror-exact).
+        const bb = c.body.bounds, m = 2;
+        const sx = Math.max(0, inner.x0 + m - bb.min.x) - Math.max(0, bb.max.x - (inner.x1 - m));
+        const sy = Math.max(0, inner.y0 + m - bb.min.y) - Math.max(0, bb.max.y - (inner.y1 - m));
+        if (sx || sy) Body.translate(c.body, { x: sx, y: sy });
+      }
+      if (w.type === 'melee' && w.hop && O.firstHop) { c.hopNext = rng.range(O.firstHop[0], O.firstHop[1]); c.airFirstHop = !!O.airFirstHop; }
+      if (w.type === 'ranged' && O.firstDraw != null) c.rhythm.wait = O.firstDraw;
+      if (w.type === 'ranged' && w.hop && O.rangedFirstHop != null) c.hopNext = O.rangedFirstHop;
     }
 
     const left = makeCombatant('left', scenario.left);
@@ -319,6 +381,11 @@
     left.enemy = right; right.enemy = left;
     // Swinging logs (pendulum arenas): placed now, clear of the fighters' spawn.
     if (HZ) for (const o of HZ.pendulumDefs || []) HZ.pendulums.push(makePendulum(o));
+    // WS6 arena event (engine/arena_events.js): rising spike rows, built after the fighters, own seeded stream.
+    const AEV = HZ && scenario.arena_event && ArenaEvents ? ArenaEvents.create({
+      Matter, world, inner, cfg: scenario.arena_event, rng: RNG.createRng((seed ^ 0x3c6ef372) >>> 0), wallOpts,
+      surfaces: HZ.surfaces, emit: (t, d) => emit(t, d),
+    }) : null;
 
     const projectiles = [];
     const ctl = { hitStop: 0 }; // frames remaining
@@ -330,7 +397,10 @@
     // How long the video runs after the KO / time-up (presentation only: the result is final
     // by then). `timing.outro` still sets the time limit and the escalation window, so a
     // shorter `result_hold` changes nothing in the fight, only where the video ends.
-    const RESULT_HOLD = timing.result_hold != null ? timing.result_hold : timing.outro;
+    const RESULT_HOLD = (timing.result_hold != null ? timing.result_hold : timing.outro)
+      // Loop-friendly ending (battle.json presentation.loop, WS3): a little longer hold for the
+      // dissolve back to the opening frame. End timing only; the fight itself never reads it.
+      + (scenario.presentation && scenario.presentation.loop === true && layout.loop ? layout.loop.extraHold || 0 : 0);
     const state = {
       seed, fps, frame: 0, time: 0, clock: -CD.preFrames / fps, simTime: 0, fightStart: CD.releaseFrame / fps,
       intro: timing.intro, pre: CD.preFrames / fps, countdown: CD,
@@ -348,6 +418,54 @@
     state.fx = director.fx;
     state.events = bus.log;
     const emit = bus.emit;
+    state.swapSides = SWAP; // presentation: the HUD shows each fighter on the side it starts
+    // WS8: challenge runtime (targets, progressive spikes, end rules); own seeded stream.
+    const CH = CHC ? Challenge.create({
+      Matter, world, state, emit: (t, d) => emit(t, d), EV, CAT, cfg: CHC, combatants, left, right, defs, inner, rng: RNG.createRng((seed ^ 0x6a09e667) >>> 0),
+      hubWorld: (c) => hubWorld(c), HZ, wallOpts, resultHold: RESULT_HOLD, intro: timing.intro,
+    }) : null;
+
+    // ---- Season 2 combat tempo (TEMPO only) ----
+    // One global rule for both fighters, from elapsed FIGHT time only: opening -> escalation ->
+    // high intensity (boundaries tempo.phases, blended over tempo.ramp s), times a neutral lull
+    // factor while nobody at all has taken damage for tempo.lull.after s. It never reads HP,
+    // damage totals, hit counts per side or who leads, and it never touches damage: it only scales
+    // the AI's own timings (see S2_DEFAULTS in service/registry.js). Without TEMPO it is exactly 1,
+    // and x * 1 === x, so s1 battles are bit-identical.
+    const tempo = TEMPO ? { lastDamage: 0 } : null;
+    const fightT = () => state.clock - timing.intro;
+    if (TEMPO) {
+      const mark = (e) => { if (e.amount > 0 && (e.type !== EV.ABILITY_HIT || e.direct)) tempo.lastDamage = fightT(); };
+      for (const t of [EV.HIT, EV.CRITICAL_HIT, EV.HAZARD_HIT, EV.ABILITY_HIT]) if (t) bus.on(t, mark);
+    }
+    function tempoPhase() {
+      if (!TEMPO) return null;
+      const t = fightT(), [b1, b2] = TEMPO.phases || [7, 15];
+      return t < b1 ? 'opening' : t < b2 ? 'escalation' : 'high';
+    }
+    function tempoK(name) {
+      if (!TEMPO) return 1;
+      const ks = TEMPO.k && TEMPO.k[name];
+      let v = 1;
+      if (ks) {
+        const t = fightT(), [b1, b2] = TEMPO.phases || [7, 15], r = Math.max(1e-6, TEMPO.ramp || 0);
+        v = t < b1 ? ks[0] : t < b1 + r ? lerp(ks[0], ks[1], (t - b1) / r) : t < b2 ? ks[1] : t < b2 + r ? lerp(ks[1], ks[2], (t - b2) / r) : ks[2];
+      }
+      const Lu = TEMPO.lull;
+      if (Lu && Lu.k && Lu.k[name] != null && fightT() - tempo.lastDamage >= Lu.after) v *= Lu.k[name];
+      // First engagement window (the first open.window s of the fight): a committed, quicker opening.
+      const O = TEMPO.open;
+      if (O && O.k && O.k[name] != null && fightT() < (O.window || 0)) v *= O.k[name];
+      return v;
+    }
+    // Season 2 opening: a melee fighter may take open.airHops (default 1) extra hops in mid-air
+    // during the first open.airWindow s (after a missed first lunge it need not land first).
+    function airOpen(c) {
+      const O = TEMPO && TEMPO.open;
+      if (!O || !O.airWindow) return false;
+      return fightT() < O.airWindow && (c.airHops || 0) < (O.airHops != null ? O.airHops : 1);
+    }
+    const FIRE_START = TEMPO && TEMPO.open && TEMPO.open.fireAfter != null ? timing.intro + TEMPO.open.fireAfter : timing.fireStart;
     // Hazard credit: an ability impulse from the opponent (e.g. a shockwave) also knocks.
     if (HZ) {
       bus.on(EV.ABILITY_HIT, (e) => {
@@ -356,6 +474,7 @@
         if (t && by && t !== by) t.knockedBy = by;
       });
       state.hazards = { mirrored: HZ.mirrored, pendulums: HZ.pendulums, surfaces: HZ.surfaces };
+      if (AEV) state.arenaEvent = AEV.view; // WS6: what the renderer draws (phase, lift, zones)
     }
 
     // ---- fantasy abilities (engine/abilities.js): only created when configured, so
@@ -460,7 +579,7 @@
         const stun = target.def.weapon.stunOnHeavy;
         if (stun) target.stun = Math.max(target.stun, stun); // too rattled to aim: it just tumbles
         const rec = target.def.weapon.recoverOnHeavy;
-        if (rec) target.recover = Math.max(target.recover, rec); // knocked off balance: no attack for a moment
+        if (rec) target.recover = Math.max(target.recover, rec * tempoK('recover')); // knocked off balance: no attack for a moment
       }
       // Any clean hit on the bow spoils the arrow it was drawing.
       const flinch = target.def.weapon.flinch;
@@ -470,6 +589,7 @@
     }
 
     function afterDamage(attacker, target) {
+      if (CH && target.hp <= 0 && CH.onZero(attacker, target)) return; // WS8: a crate broke, the round goes on
       if (target.hp <= 0) ko(attacker, target);
       else if (!target.lowHealth && target.hp / target.maxHp <= director.lowHealthFraction) {
         target.lowHealth = true;
@@ -520,7 +640,7 @@
     /** Centre of a fighter's striking parts (e.g. the blade), for abilities that act from the weapon. */
     function strikePoint(c) {
       const names = c.def.weapon.strikeParts || [];
-      const parts = c.body.parts.filter((p) => p !== c.body && names.includes(p.label));
+      const parts = (c.extra ? c.body.parts.concat(c.extra.bodies) : c.body.parts).filter((p) => p !== c.body && names.includes(p.label));
       if (!parts.length) return hubWorld(c);
       return { x: parts.reduce((s, p) => s + p.position.x, 0) / parts.length, y: parts.reduce((s, p) => s + p.position.y, 0) / parts.length };
     }
@@ -542,6 +662,8 @@
       }
       if ((ra.type === 'combatant' && rb.type === 'wall') || (rb.type === 'combatant' && ra.type === 'wall')) {
         const c = ra.type === 'combatant' ? ra.ref : rb.ref;
+        // A flail's chain links / ball touching a surface: plain physics only (no ground, pad, hazard).
+        if (c.extra && (ra.type === 'combatant' ? q.pa : q.pb).parent !== c.body) return;
         const n = ra.type === 'combatant' ? q.n : { x: -q.n.x, y: -q.n.y }; // combatant -> wall
         // A landing: floor-like surface (push-off normal points up), after time in the air.
         if (abil && -n.y > 0.5) abil.onLanding(c, { speed: q.speed, airTime: state.simTime - c.lastGround, pt: q.pt });
@@ -595,7 +717,7 @@
      * damage always makes the opponent the winner.
      */
     function hazardContact(c, myPart, s, q, n) {
-      if (!c.alive || state.phase !== 'fight' || !isVulnerable(c, myPart)) return;
+      if (!c.alive || state.phase !== 'fight' || !isVulnerable(c, myPart) || c.noHazard) return;
       const key = 'hz:' + s.id;
       if ((c.cooldowns[key] || 0) > 0) return;
       const raw = Arena.hazardDamage(s.hazard, q.speed, c.def.resistance);
@@ -611,10 +733,10 @@
       if (credit) { ht.credited += amount; credit.damageDealt += amount; HZ.creditedTo[credit.name] = (HZ.creditedTo[credit.name] || 0) + amount; }
       else ht.uncredited += amount;
       if (s.hazard.knockback) knock(c, -n.x, -n.y, s.hazard.knockback);
-      emit(EV.HAZARD_HIT, {
+      emit(EV.HAZARD_HIT, Object.assign({
         hazard: s.type === 'pendulum' ? 'pendulum' : s.material, label: s.hazard.label, surface: s.id, target: c.name, amount,
         credited_to: credit ? credit.name : null, speed: Math.round(q.speed), x: q.pt.x, y: q.pt.y, hpLeft: c.hp,
-      });
+      }, s.event ? { event: s.event } : null));
       afterDamage(credit || c.enemy, c);
     }
 
@@ -633,11 +755,16 @@
         att.cooldowns[key] = w.cooldown;
         // Direct hits count fully; glancing blows (mostly sliding) much less.
         const directness = q.rel > 1 ? q.speed / q.rel : 1;
+        // WS2: a flail strikes with its ball body / is struck on its handle (their own masses); a
+        // spear's point rule (`axial`) and piercing (`pierce`) apply only to weapons that declare them.
+        const sPart = sgn > 0 ? q.pa : q.pb, tPart = sgn > 0 ? q.pb : q.pa;
+        const mA = att.extra ? sPart.parent.mass : att.body.mass, mT = tgt.extra ? tPart.parent.mass : tgt.body.mass;
         const dealt = dealDamage(att, tgt, {
           source: 'melee', base: att.power, impactSpeed: q.speed,
-          attackerMass: att.body.mass, targetMass: tgt.body.mass,
-          refImpulse: DMG.reducedMass(att.body.mass, tgt.body.mass) * w.refSpeed,
-          multiplier: 0.45 + 0.55 * directness, resistance: tgt.def.resistance,
+          attackerMass: mA, targetMass: mT,
+          refImpulse: DMG.reducedMass(mA, mT) * w.refSpeed,
+          multiplier: w.axial ? (0.45 + 0.55 * directness) * att.obj.axialFactor(att, q.n, w.axial) : 0.45 + 0.55 * directness,
+          resistance: w.pierce ? (tgt.def.resistance || 0) * (1 - w.pierce) : tgt.def.resistance,
         }, q.pt);
         if (dealt > 0) {
           landed = true;
@@ -647,10 +774,11 @@
           // Extra hit impulse on top of Matter's own contact response (n: A -> B).
           const k = clamp(q.speed / w.refSpeed, 0.4, 1.4);
           knock(tgt, q.n.x * sgn, q.n.y * sgn, w.knockback * k);
-          knock(att, -q.n.x * sgn, -q.n.y * sgn, w.knockback * k * (w.rebound != null ? w.rebound : 0.5));
+          if (att.extra && sPart.parent !== att.body) { const rb2 = sPart.parent, v2 = velOf(rb2), kr = w.knockback * k * (w.rebound != null ? w.rebound : 0.5); setVel(rb2, v2.x - q.n.x * sgn * kr, v2.y - q.n.y * sgn * kr); }
+          else knock(att, -q.n.x * sgn, -q.n.y * sgn, w.knockback * k * (w.rebound != null ? w.rebound : 0.5));
           // After a landed swing the sword needs a moment before it can attack again
           // (a window for the bow to get away and shoot).
-          if (w.recoverAfterHit) att.recover = Math.max(att.recover, w.recoverAfterHit);
+          if (w.recoverAfterHit) att.recover = Math.max(att.recover, w.recoverAfterHit * tempoK('recover'));
         }
       }
       if (!landed && !hits.length && !isVulnerable(a, q.pa) && !isVulnerable(b, q.pb) && q.speed > 220) {
@@ -693,7 +821,7 @@
           proj.pendingEmbed = { target: tgt, pt: q.pt, dir };
         } else {
           // Weapon part, or a weak/grazing touch: the arrow glances off physically.
-          const cv = pointVel(tgt.body, q.pt.x, q.pt.y);
+          const cv = pointVel(tgt.extra ? otherPart.parent : tgt.body, q.pt.x, q.pt.y);
           const swing = Math.hypot(cv.x, cv.y);
           const deflect = swing > (tgt.def.deflectSpeed || 520);
           emit(deflect ? EV.DEFLECT : EV.BLOCK, { by: tgt.name, x: q.pt.x, y: q.pt.y, speed: q.speed, swing });
@@ -938,7 +1066,8 @@
     // ---- behaviour (impulses only) ----
     // Resting on the swinging log counts as standing (it moves, so the speed test alone misses it).
     const grounded = (c) => state.simTime - c.lastGround < 0.3 || Math.hypot(velOf(c.body).x, velOf(c.body).y) < 140 || !!(HZ && HZ.pendulums.length && standingOnLog(c));
-    const distance = () => { const a = hubWorld(left), b = hubWorld(right); return Math.hypot(a.x - b.x, a.y - b.y); };
+    // WS8: left.enemy === right except in a crate challenge (the nearest unbroken crate).
+    const distance = () => { const a = hubWorld(left), b = hubWorld(left.enemy); return Math.hypot(a.x - b.x, a.y - b.y); };
 
     /**
      * Sword: a seeded ballistic hop at the bow, then physics takes over.
@@ -950,9 +1079,9 @@
     function swordHop(c, H) {
       const me = c.body.position, tgt = hubWorld(c.enemy);
       const d = distance();
-      const close = d < H.strikeRange;
+      const close = d < H.strikeRange * tempoK('range');
       const T = close ? rng.range(H.strikeTMin, H.strikeTMax) : rng.range(H.tMin, H.tMax);
-      const err = close ? H.strikeAimError : H.aimError * (0.6 + d / 900);
+      const err = (close ? H.strikeAimError : H.aimError * (0.6 + d / 900)) * tempoK('aim');
       const ev = velOf(c.enemy.body), eAir = !grounded(c.enemy);
       const lead = H.lead != null ? H.lead : 0.6;
       let ax = tgt.x + ev.x * T * lead + rng.range(-1, 1) * err;
@@ -1074,7 +1203,7 @@
       const me = c.body.position, t = hubWorld(c.enemy);
       const dx = t.x - me.x, dy = t.y - me.y, d = Math.hypot(dx, dy) || 1;
       if (d < P.from) return;
-      const k = Math.min(1, (d - P.from) / (P.full - P.from)) * P.accel; // px/s^2
+      const k = Math.min(1, (d - P.from) / (P.full - P.from)) * P.accel * tempoK('pursuit'); // px/s^2
       const v = velOf(c.body);
       setVel(c.body, v.x + (dx / d) * k * h, v.y + (dy / d) * k * h);
     }
@@ -1217,9 +1346,9 @@
     function nextRhythm(c, R) {
       const x = rng.next();
       const prev = c.rhythm.mode;
-      if (prev === 'burst' || (prev === 'calm' && x < R.pAfterCalmPause)) c.rhythm = { mode: 'pause', left: 1, wait: rng.range(R.pauseMin, R.pauseMax) };
+      if (prev === 'burst' || (prev === 'calm' && x < R.pAfterCalmPause)) c.rhythm = { mode: 'pause', left: 1, wait: rng.range(R.pauseMin, R.pauseMax) * tempoK('pause') };
       else if (prev === 'pause' && x < R.pBurstAfterPause || prev === 'calm' && x < R.pAfterCalmPause + R.pBurst) c.rhythm = { mode: 'burst', left: rng.int(R.burstMin, R.burstMax), wait: R.burstGap };
-      else c.rhythm = { mode: 'calm', left: rng.int(1, 3), wait: rng.range(R.calmMin, R.calmMax) };
+      else c.rhythm = { mode: 'calm', left: rng.int(1, 3), wait: rng.range(R.calmMin, R.calmMax) * tempoK('fire') };
     }
 
     function updateWeapons(hs) {
@@ -1240,14 +1369,20 @@
             // Stuck low under the bow for a while? One physical escape impulse.
             const E = c.def.nav && c.def.nav.escape;
             if (E && c.recover <= 0 && trapCheck(c, E, hs)) { swordEscape(c, E); continue; }
+            // WS2 spear: its own thrust / spacing step this frame (the generic hop is skipped).
+            if (c.obj.act && c.recover <= 0 && c.obj.act(aiApi(), c, hs, d)) continue;
             // Closer => more frequent attempts; recovery after a landed hit / heavy hit blocks it.
-            const interval = d < H.strikeRange ? H.strikeInterval : H.interval;
-            if (c.recover <= 0 && c.hopTimer >= c.hopNext && (grounded(c) || c.hopTimer >= c.hopNext + (H.maxWait || 2))) {
+            // (Season 2: tempoK scales the strike range and both intervals; exactly 1 otherwise.)
+            const interval = d < H.strikeRange * tempoK('range') ? H.strikeInterval * tempoK('strike') : H.interval * tempoK('hop');
+            if (c.recover <= 0 && c.hopTimer >= c.hopNext && (grounded(c) || c.airFirstHop || airOpen(c) || c.hopTimer >= c.hopNext + (H.maxWait || 2))) {
+              if (TEMPO && !grounded(c) && !c.airFirstHop) c.airHops = (c.airHops || 0) + 1;
+              c.airFirstHop = false;
               if (c.nav && c.nav.stuck > 0) c.nav.tries += 1; // a normal attempt made while stuck low
               // A step off the swinging log is re-tried at the quicker strike rhythm if it fails.
-              const steppedOff = swordHop(c, H);
+              const steppedOff = c.obj.hop ? c.obj.hop(aiApi(), c, H) : swordHop(c, H); // WS2 flail: hop + whip
               c.hopTimer = 0;
               c.hopNext = (steppedOff ? H.strikeInterval : interval) * (1 + rng.range(-1, 1) * (H.jitter || 0));
+              if (TEMPO && TEMPO.minGap) c.hopNext = Math.max(c.hopNext, TEMPO.minGap); // never a hop-spam
             }
           } else {
             const threatened = d < H.evadeRange;
@@ -1256,11 +1391,11 @@
               bowHop(c, H, threatened);
               if (threatened) c.cooldowns.evade = H.evadeCooldown;
               c.hopTimer = 0;
-              c.hopNext = H.interval * (1 + rng.range(-1, 1) * (H.jitter || 0));
+              c.hopNext = H.interval * tempoK('hop') * (1 + rng.range(-1, 1) * (H.jitter || 0));
             }
           }
         }
-        if (w.type !== 'ranged' || state.clock < timing.fireStart) continue;
+        if (w.type !== 'ranged' || state.clock < FIRE_START) continue;
         // Draw the next arrow (interrupted by being hit: stun resets the draw).
         if (c.stun > 0) { c.fireTimer = 0; c.drawPull = 0; continue; }
         c.fireTimer += hs;
@@ -1278,6 +1413,21 @@
         }
       }
       trackNearMisses();
+    }
+
+    // ---- WS2: behaviour hooks for the exhibition fighters (flail / spear, engine/objects/*.js) ----
+    // A small, lazily built view of the engine's impulse helpers; never created for other fighters.
+    let AI_API = null;
+    function aiApi() {
+      if (AI_API) return AI_API;
+      AI_API = {
+        state, inner, g, rng, EV, emit: (t, d) => emit(t, d),
+        velOf, setVel, spinOf, setSpin, hubWorld: (c) => hubWorld(c), grounded: (c) => grounded(c), distance: () => distance(),
+        liftOff: (c, vy) => liftOff(c, vy), swordHop: (c, H) => swordHop(c, H),
+        // add fields to the LUNGE event the shared hop just logged for this fighter (e.g. the flail's whip)
+        amendLunge: (c, extra) => { const e = bus.log[bus.log.length - 1]; if (e && e.type === EV.LUNGE && e.by === c.name) Object.assign(e, extra); },
+      };
+      return AI_API;
     }
 
     /**
@@ -1318,6 +1468,7 @@
           const py = b.position.y + lx * Math.sin(b.angle) + ly * Math.cos(b.angle);
           s.minD = Math.min(s.minD, Math.hypot(px - h.x, py - h.y) - c.enemy.obj.hub.r);
         }
+        if (c.extra && c.extra.ball) { const bp = c.extra.ball.position; s.minD = Math.min(s.minD, Math.hypot(bp.x - h.x, bp.y - h.y) - c.enemy.obj.hub.r - c.extra.ball.circleRadius); } // WS2 flail: the ball
         if (state.simTime > s.until) {
           if (!s.hit && s.minD > 0 && s.minD < nm.strike) emit(EV.NEAR_MISS, { kind: 'strike', by: c.name, target: c.enemy.name, dist: Math.round(s.minD), x: h.x, y: h.y });
           c.strike = null;
@@ -1326,9 +1477,12 @@
     }
 
     function release() {
+      // Season 2 may soften the start toss (open.launchScale), so both fighters reach the ground sooner.
+      const ls = TEMPO && TEMPO.open && TEMPO.open.launchScale != null ? TEMPO.open.launchScale : 1;
       for (const c of combatants) {
-        setVel(c.body, Math.cos(c.launch.angle) * c.launch.speed, Math.sin(c.launch.angle) * c.launch.speed);
-        setSpin(c.body, c.launch.spin);
+        setVel(c.body, Math.cos(c.launch.angle) * c.launch.speed * ls, Math.sin(c.launch.angle) * c.launch.speed * ls);
+        setSpin(c.body, c.launch.spin * ls);
+        if (c.extra && c.obj.release) c.obj.release(aiApi(), c, Math.cos(c.launch.angle) * c.launch.speed * ls, Math.sin(c.launch.angle) * c.launch.speed * ls);
       }
     }
 
@@ -1369,9 +1523,11 @@
         // Round over: let the loser drop for a moment, then hold the final physical frame.
         if (state.phase === 'ko' && state.clock - state.koClock > (timing.holdAfter != null ? timing.holdAfter : 0.9)) n = 0;
         for (let s = 0; s < n; s++) {
-          for (const c of combatants) { aimTorque(c, dt); pursuit(c, dt); applyPendingSpin(c); }
+          for (const c of combatants) { aimTorque(c, dt); pursuit(c, dt); applyPendingSpin(c); if (c.obj.substep) c.obj.substep(aiApi(), c, dt); }
           if (abil) abil.substep(dt);
           for (const pr of projectiles) alignArrow(pr);
+          if (AEV) AEV.substep(state.simTime, state.phase === 'fight'); // WS6: kinematic spike rows
+          if (CH) CH.substep(state.simTime, state.phase === 'fight'); // WS8: challenge spike stages
           queue.length = 0;
           Engine.update(engine, dt * 1000);
           state.simTime += dt;
@@ -1400,6 +1556,7 @@
         // Fight to the finish (`until_ko`, set for every produced battle): the planned duration only
         // paces the fight (escalation), the fight itself runs until someone reaches 0 HP. A safety
         // cap (YouTube Shorts max 3 min) still ends a fight that can't finish, on HP.
+        if (CH) CH.frame(); // WS8: challenge progress + time limit
         if (state.phase === 'fight' && state.clock >= state.maxDuration - timing.outro && (!scenario.until_ko || state.clock >= hardCap())) decide();
       }
       director.update(h);
@@ -1429,6 +1586,18 @@
         counts: bus.log.reduce((m, e) => { m[e.type] = (m[e.type] || 0) + 1; return m; }, {}),
       };
       if (abil) out.abilities = abil.summary();
+      // Season 2 / swapped battles only (s1 summaries keep exactly their old fields): first
+      // engagement times in seconds after the release (= the first video frame with a cold open).
+      if (TEMPO) {
+        const at = (pred) => { const e = bus.log.find(pred); return e ? +((e.frame - CD.releaseFrame) / fps).toFixed(3) : null; };
+        const isHit = (e) => e.type === EV.HIT || e.type === EV.CRITICAL_HIT;
+        out.ruleset = 's2';
+        out.first_action_s = at((e) => e.type === EV.LUNGE || e.type === EV.FIRE);
+        out.first_hit_s = at(isHit);
+        out.first_clear_hit_s = at((e) => isHit(e) && e.cls !== 'glancing');
+        out.first_damage_s = at((e) => e.amount > 0 && (isHit(e) || e.type === EV.HAZARD_HIT || (e.type === EV.ABILITY_HIT && e.direct)));
+      }
+      if (SWAP) out.swap_sides = true;
       if (HZ) {
         const taken = {}, credited = {};
         for (const c of combatants) {
@@ -1439,10 +1608,21 @@
         const tot = (k) => Object.values(taken).reduce((s, t) => s + t[k], 0);
         out.hazards = { mirrored: HZ.mirrored, taken, credited_to: credited, credited: tot('credited'), uncredited: tot('uncredited'), hits: tot('hits'), pad_bounces: HZ.padBounces };
       }
+      if (CH) out.challenge = CH.summary(); // WS8
+      if (AEV) {
+        // WS6: event battles only. Event damage = HAZARD_HIT events tagged with the event id.
+        const eh = bus.log.filter((e) => e.type === EV.HAZARD_HIT && e.event === AEV.view.id);
+        out.arena_event = Object.assign(AEV.summary(), {
+          hits: eh.length, damage: eh.reduce((s, e) => s + e.amount, 0),
+          credited: eh.filter((e) => e.credited_to).reduce((s, e) => s + e.amount, 0),
+          max_hit: eh.reduce((m, e) => Math.max(m, e.amount), 0),
+          first_hit_s: eh.length ? +((eh[0].frame - CD.releaseFrame) / fps).toFixed(3) : null,
+        });
+      }
       return out;
     }
 
-    return { state, step, totalFrames, summary, hubWorld, velOf, spinOf, bus, CAT };
+    return { state, step, totalFrames, summary, hubWorld, velOf, spinOf, bus, CAT, tempoK, tempoPhase };
   }
 
   /** Run a battle headlessly to completion (used by tests and the CLI pre-pass). */

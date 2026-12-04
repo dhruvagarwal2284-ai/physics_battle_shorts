@@ -196,6 +196,19 @@ const SFX = {
     addTone(mix, t, { f0: 150, f1: 260 + 60 * k, dur: 0.16, amp: 0.08 + 0.06 * k, decay: 14, type: 'tri', vibrato: 0.04 });
     addTone(mix, t, { f0: 80, f1: 60, dur: 0.08, amp: 0.08 * k, decay: 30 });
   },
+  // ---- WS2 exhibition weapons (only their own LUNGE events reach these) ----
+  thrust(mix, t, r, e) {
+    // Spear thrust: a short tight air hiss (faster thrust = a little louder) + a dry wooden tick.
+    const k = Math.min(1, Math.max(0, ((e.speed || 1300) - 1100) / 400));
+    addNoise(mix, t, r, { dur: 0.13, amp: 0.1 + 0.05 * k, attack: 0.02, decay: 20, lp: 0.45, hp: 0.97 });
+    addTone(mix, t, { f0: r.range(560, 620), f1: 420, dur: 0.04, amp: 0.05, decay: 60, type: 'tri' });
+  },
+  chainWhirl(mix, t, r, e) {
+    // Flail whip: a low swoosh plus a quick rattle of small chain links.
+    const k = Math.min(1, Math.max(0, ((e.swing || 700) - 500) / 400));
+    addNoise(mix, t, r, { dur: 0.22, amp: 0.08 + 0.04 * k, attack: 0.06, decay: 10, lp: 0.25, hp: 0.95 });
+    for (let i = 0; i < 4; i++) addTone(mix, t + 0.03 + i * 0.035, { f0: r.range(1700, 2300), dur: 0.03, amp: 0.025, decay: 90, type: 'square' });
+  },
   // ---- presentation cues (quiet, short) ----
   ready(mix, t, r) {
     // Two rising square blips: "ability ready".
@@ -245,6 +258,8 @@ function synthesize(events, o) {
       case 'COUNTDOWN': (e.final ? SFX.countGo : SFX.countTick)(mix, t, r); break;
       case 'HAZARD_HIT': (e.hazard === 'pendulum' ? SFX.logHit : SFX.spikeHit)(mix, t, r, e); break;
       case 'PAD_BOUNCE': if (allow('pad', t, 0.1)) SFX.padBounce(mix, t, r, e); break;
+      // WS2: spear thrusts and flail whips (no S1 fighter's LUNGE carries kind 'thrust' or `swing`).
+      case 'LUNGE': if (e.kind === 'thrust') SFX.thrust(mix, t, r, e); else if (e.swing != null && allow('whip', t, 0.25)) SFX.chainWhirl(mix, t, r, e); break;
       case 'ABILITY_READY': if (allow('ready', t, 0.4)) SFX.ready(mix, t, r); break;
       // Abilities: the event carries the registered sound name (unknown names are ignored).
       case 'ABILITY_TRIGGERED': if (e.sfx && SFX[e.sfx] && allow('ab:' + e.ability, t, 0.1)) SFX[e.sfx](mix, t, r, e); break;
@@ -268,6 +283,11 @@ function synthesize(events, o) {
 
 // Music level under the SFX, and how far it ducks on an impact (hits stay the loudest thing).
 const MUSIC_GAIN = 0.3;
+// Loudness-normalised renders (render.loudness, Season 2): the mix is brought up ~+8 dB and the
+// impact transients go through a peak limiter, which costs them some punch. A lower music bed
+// (-3.5 dB vs legacy) gives the hits that headroom back: measured over all 6 matchups, impact
+// contrast vs the music under it at 0.2 is 0.3-1.5 dB better than at 0.3. Legacy renders keep 0.3.
+const MUSIC_GAIN_LOUDNESS = 0.2;
 const DUCK = { depth: 0.55, attack: 0.008, release: 0.32 };
 const DUCK_ON = new Set(['HIT', 'CRITICAL_HIT', 'HEAVY_IMPACT', 'DEFEATED', 'TIME_UP', 'ABILITY_TRIGGERED', 'HAZARD_HIT']);
 
@@ -285,7 +305,9 @@ function mixMusic(mix, events, o) {
       if (s0 + i >= 0 && g < gain[s0 + i]) gain[s0 + i] = g;
     }
   }
-  for (let i = 0; i < n; i++) mix[i] += m[i] * MUSIC_GAIN * gain[i];
+  // o.musicGain: only set for loudness-normalised renders (see MUSIC_GAIN_LOUDNESS); absent = legacy mix.
+  const mg = typeof o.musicGain === 'number' ? o.musicGain : MUSIC_GAIN;
+  for (let i = 0; i < n; i++) mix[i] += m[i] * mg * gain[i];
 }
 
 function writeWav(file, samples) {
@@ -299,4 +321,4 @@ function writeWav(file, samples) {
   fs.writeFileSync(file, buf);
 }
 
-module.exports = { SR, synthesize, writeWav };
+module.exports = { SR, synthesize, writeWav, MUSIC_GAIN, MUSIC_GAIN_LOUDNESS };

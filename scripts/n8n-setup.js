@@ -41,7 +41,7 @@ const LINKED = [
 const die = (m) => { console.error(`ERROR: ${m}`); process.exit(2); };
 // Imported in this order (the failure workflow first: the others name it as their errorWorkflow).
 // All are imported INACTIVE; only the failure workflow is published (step 4).
-const WORKFLOW_FILES = ['production_error_alert.json', 'production_daily.json', 'ops_youtube_check.json', 'leaderboard_weekly.json'];
+const WORKFLOW_FILES = ['production_error_alert.json', 'production_daily.json', 'ops_youtube_check.json', 'leaderboard_weekly.json', 'specials_season2.json'];
 // --only=a.json,b.json imports just those files (e.g. add the weekly leaderboard + the updated
 // failure workflow WITHOUT re-importing production_daily.json, which an import would deactivate).
 function selectedFiles() {
@@ -103,7 +103,7 @@ async function setup() {
   if (!cfg.apiKey) die('ENGINE_API_KEY is not set in .env');
   // The files on disk must match the generator (tests enforce this too).
   const built = gen.buildAll();
-  for (const f of ['production_daily.json', 'production_error_alert.json', 'ops_youtube_check.json', 'leaderboard_weekly.json']) {
+  for (const f of WORKFLOW_FILES) {
     if (fs.readFileSync(path.join(ROOT, 'n8n', f), 'utf8') !== JSON.stringify(built[f], null, 2) + '\n') die(`n8n/${f} is stale: run node scripts/build-n8n-workflows.js first`);
   }
 

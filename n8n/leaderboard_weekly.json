@@ -178,7 +178,7 @@
         300
       ],
       "parameters": {
-        "jsCode": "const ctx = $('Run context').first().json;\nconst r = $json;\nif (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not read /automation/config (' + (r.statusCode || 'no response') + '): ' + JSON.stringify(r.error || r.body).slice(0, 300));\nconst c = r.body || {};\nif (typeof c.youtube_upload_enabled !== 'boolean') throw new Error('[' + ctx.run_key + '] /automation/config has no boolean youtube_upload_enabled');\nif (!['private', 'unlisted', 'public'].includes(c.youtube_visibility)) throw new Error('[' + ctx.run_key + '] /automation/config has an invalid youtube_visibility: ' + c.youtube_visibility);\nif (typeof c.leaderboard_enabled !== 'boolean') throw new Error('[' + ctx.run_key + '] /automation/config has no boolean leaderboard_enabled (engine too old for the leaderboard?)');\nreturn [{ json: {\n  leaderboard_enabled: c.leaderboard_enabled,\n  youtube_upload_enabled: c.youtube_upload_enabled,\n  youtube_visibility: c.youtube_visibility,\n  telegram_chat_id: c.telegram_configured && c.telegram_chat_id ? String(c.telegram_chat_id) : '',\n  engine_version: c.engine_version || null,\n} }];"
+        "jsCode": "const ctx = $('Run context').first().json;\nconst r = $json;\nif (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not read /automation/config (' + (r.statusCode || 'no response') + '): ' + JSON.stringify(r.error || r.body).slice(0, 300));\nconst c = r.body || {};\nif (typeof c.youtube_upload_enabled !== 'boolean') throw new Error('[' + ctx.run_key + '] /automation/config has no boolean youtube_upload_enabled');\nif (!['private', 'unlisted', 'public'].includes(c.youtube_visibility)) throw new Error('[' + ctx.run_key + '] /automation/config has an invalid youtube_visibility: ' + c.youtube_visibility);\nif (typeof c.leaderboard_enabled !== 'boolean') throw new Error('[' + ctx.run_key + '] /automation/config has no boolean leaderboard_enabled (engine too old for the leaderboard?)');\n// leaderboard_due === false: this Sunday ends no season week (e.g. inside a 9-day week 1): nothing to post.\nconst due = c.leaderboard_due !== false;\nreturn [{ json: {\n  leaderboard_enabled: c.leaderboard_enabled && due,\n  skip_reason: !c.leaderboard_enabled ? 'LEADERBOARD_ENABLED is false' : (!due ? 'no leaderboard this Sunday (not the end of a season week)' : null),\n  youtube_upload_enabled: c.youtube_upload_enabled,\n  youtube_visibility: c.youtube_visibility,\n  telegram_chat_id: c.telegram_configured && c.telegram_chat_id ? String(c.telegram_chat_id) : '',\n  engine_version: c.engine_version || null,\n} }];"
       }
     },
     {
@@ -225,7 +225,7 @@
         300
       ],
       "parameters": {
-        "jsCode": "// LEADERBOARD_ENABLED is false on the engine: nothing is generated or posted (not an error).\nconst ctx = $('Run context').first().json;\nreturn [{ json: { skipped: true, run_key: ctx.run_key, reason: 'LEADERBOARD_ENABLED is false' } }];"
+        "jsCode": "// LEADERBOARD_ENABLED is false on the engine, or no leaderboard is due this Sunday: nothing is generated or posted (not an error).\nconst ctx = $('Run context').first().json;\nreturn [{ json: { skipped: true, run_key: ctx.run_key, reason: $('Check config').first().json.skip_reason || 'LEADERBOARD_ENABLED is false' } }];"
       }
     },
     {
@@ -408,7 +408,7 @@
         300
       ],
       "parameters": {
-        "jsCode": "// Only a complete snapshot whose QA passed and whose deliverables all exist may continue.\nconst ctx = $('Run context').first().json;\nconst id = $('Snapshot ref').first().json.id;\nconst r = $json;\nif (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not fetch leaderboard ' + id + ': ' + JSON.stringify(r.error || r.body).slice(0, 300));\nconst b = r.body || {};\nif (b.status !== 'complete') throw new Error('[' + ctx.run_key + '] Leaderboard ' + id + ' did not complete (' + b.status + '): ' + b.error + (b.qa && b.qa.failed ? ' | QA: ' + b.qa.failed.join('; ') : ''));\nif (!b.qa || b.qa.passed !== true) throw new Error('[' + ctx.run_key + '] QA did not pass for ' + id + ': ' + JSON.stringify(b.qa && b.qa.failed));\nconst REQUIRED = ['leaderboard.json', 'metadata.json', 'video.mp4', 'thumbnail.png', 'qa.json'];\nconst missing = REQUIRED.filter((f) => !(b.files && b.files[f] === true));\nconst slides = Array.isArray(b.slides) ? b.slides : [];\nif (!slides.length || slides.length > 10 || slides.some((s) => s.exists !== true)) missing.push('slides');\nif (missing.length) throw new Error('[' + ctx.run_key + '] Missing deliverables for ' + id + ': ' + missing.join(', '));\nif (!b.metadata || !b.metadata.title) throw new Error('[' + ctx.run_key + '] Metadata missing for ' + id);\nreturn [{ json: {\n  job_id: b.id, id: b.id, week: b.week, total_battles: b.total_battles,\n  standings: (b.standings || []).map((s) => s.rank + '. ' + String(s.weapon).toUpperCase() + ' ' + Math.round(s.win_pct) + '%').join(' · '),\n  title: b.metadata.title, description: b.metadata.description || '', tags: Array.isArray(b.metadata.tags) ? b.metadata.tags : [],\n  category_id: /^\\d{1,3}$/.test(String(b.metadata.category_id)) ? String(b.metadata.category_id) : '24',\n  slides: slides.length, qa_checks: b.qa.checks.length,\n} }];"
+        "jsCode": "// Only a complete snapshot whose QA passed and whose deliverables all exist may continue.\nconst ctx = $('Run context').first().json;\nconst id = $('Snapshot ref').first().json.id;\nconst r = $json;\nif (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not fetch leaderboard ' + id + ': ' + JSON.stringify(r.error || r.body).slice(0, 300));\nconst b = r.body || {};\nif (b.status !== 'complete') throw new Error('[' + ctx.run_key + '] Leaderboard ' + id + ' did not complete (' + b.status + '): ' + b.error + (b.qa && b.qa.failed ? ' | QA: ' + b.qa.failed.join('; ') : ''));\nif (!b.qa || b.qa.passed !== true) throw new Error('[' + ctx.run_key + '] QA did not pass for ' + id + ': ' + JSON.stringify(b.qa && b.qa.failed));\nconst REQUIRED = ['leaderboard.json', 'metadata.json', 'video.mp4', 'thumbnail.png', 'qa.json'];\nconst missing = REQUIRED.filter((f) => !(b.files && b.files[f] === true));\nconst slides = Array.isArray(b.slides) ? b.slides : [];\n// Season >= 2 snapshots are posted to Instagram as a Reel (video.mp4): no carousel slides.\nconst reel = !!(b.metadata && b.metadata.instagram && b.metadata.instagram.type === 'reel');\nif (!reel && (!slides.length || slides.length > 10 || slides.some((s) => s.exists !== true))) missing.push('slides');\nif (missing.length) throw new Error('[' + ctx.run_key + '] Missing deliverables for ' + id + ': ' + missing.join(', '));\nif (!b.metadata || !b.metadata.title) throw new Error('[' + ctx.run_key + '] Metadata missing for ' + id);\nreturn [{ json: {\n  job_id: b.id, id: b.id, week: b.week, total_battles: b.total_battles,\n  standings: (b.standings || []).map((s) => s.rank + '. ' + String(s.weapon).toUpperCase() + ' ' + (reel && s.points != null ? s.points + ' pts' : Math.round(s.win_pct) + '%')).join(' · '),\n  title: b.metadata.title, description: b.metadata.description || '', tags: Array.isArray(b.metadata.tags) ? b.metadata.tags : [],\n  category_id: /^\\d{1,3}$/.test(String(b.metadata.category_id)) ? String(b.metadata.category_id) : '24',\n  slides: slides.length, qa_checks: b.qa.checks.length, ig_type: reel ? 'reel' : 'carousel',\n} }];"
       }
     },
     {
@@ -995,7 +995,7 @@
               "neverError": true
             }
           },
-          "timeout": 600000
+          "timeout": 2400000
         },
         "method": "POST",
         "url": "={{ $('Run context').first().json.engine_url }}/leaderboard/{{ $('Snapshot ref').first().json.id }}/instagram/publish",
@@ -1036,7 +1036,7 @@
         300
       ],
       "parameters": {
-        "jsCode": "const ctx = $('Run context').first().json;\nconst snap = $('QA gate').first().json;\nconst ref = $('Snapshot ref').first().json;\nconst r = $('Final upload record').first().json;\nif (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not read the final upload record of ' + snap.id);\nconst u = r.body || {};\nlet ig = { status: 'not_attempted', error: 'Instagram step did not run' };\ntry { ig = $('Instagram outcome').first().json.instagram; } catch (e) { /* keep default */ }\nlet note;\nif (u.status === 'uploaded') note = (u.uploaded_at && u.uploaded_at >= ctx.started_at) ? 'uploaded' : 'already uploaded earlier (not uploaded again)';\nelse if (u.status === 'skipped') note = 'skipped (YOUTUBE_UPLOAD_ENABLED is false)';\nelse throw new Error('[' + ctx.run_key + '] Unexpected final upload state \"' + u.status + '\" for ' + snap.id);\nconst record = {\n  run_key: ctx.run_key, status: 'success', stage: 'done', job_id: snap.id, job_reused: ref.reused,\n  upload_status: u.status, youtube_video_id: u.video_id || null, visibility: u.visibility || null, thumbnail: u.thumbnail || null,\n  instagram_status: ig.status, instagram_media_id: ig.media_id || null, instagram_error: ig.error || null,\n  execution_id: ctx.execution_id, workflow: $workflow.name, recorded_via: 'n8n',\n};\nconst IG = {\n  uploaded: () => 'Instagram carousel: posted' + (ig.permalink ? ' · ' + ig.permalink : ''),\n  already_uploaded: () => 'Instagram carousel: already posted earlier' + (ig.permalink ? ' · ' + ig.permalink : ''),\n  not_attempted: () => 'Instagram carousel: not posted (' + (ig.error || 'off') + ')',\n  failed: () => '⚠️ Instagram carousel FAILED: ' + ig.error + ' (YouTube unaffected; a rerun this week tries again, max 3)',\n  uncertain: () => '⚠️ INSTAGRAM UNCERTAIN: ' + ig.error,\n};\nconst lines = [\n  '🏆 Weapon Leaderboard — Week ' + snap.week + ' (' + ctx.run_date_ist + ')',\n  snap.id + ' (' + (ref.reused ? 'existing snapshot reused' : 'new snapshot') + ') · ' + snap.total_battles + ' battles · QA passed',\n  'Standings: ' + snap.standings,\n  'Upload: ' + note + (u.video_id ? ' · ' + u.visibility + ' · ' + u.url : ''),\n];\nif (u.video_id) lines.push('Thumbnail: ' + (u.thumbnail || 'not set') + (u.thumbnail === 'failed' && u.thumbnail_error ? ' (' + String(u.thumbnail_error).slice(0, 120) + ')' : ''));\nlines.push((IG[ig.status] || (() => '⚠️ Instagram step: ' + ig.status + (ig.error ? ' - ' + ig.error : '')))());\nlines.push('n8n execution ' + ctx.execution_id);\nreturn [{ json: { record, message: lines.join('\\n') } }];"
+        "jsCode": "const ctx = $('Run context').first().json;\nconst snap = $('QA gate').first().json;\nconst ref = $('Snapshot ref').first().json;\nconst r = $('Final upload record').first().json;\nif (r.error || r.statusCode !== 200) throw new Error('[' + ctx.run_key + '] Could not read the final upload record of ' + snap.id);\nconst u = r.body || {};\nlet ig = { status: 'not_attempted', error: 'Instagram step did not run' };\ntry { ig = $('Instagram outcome').first().json.instagram; } catch (e) { /* keep default */ }\nlet note;\nif (u.status === 'uploaded') note = (u.uploaded_at && u.uploaded_at >= ctx.started_at) ? 'uploaded' : 'already uploaded earlier (not uploaded again)';\nelse if (u.status === 'skipped') note = 'skipped (YOUTUBE_UPLOAD_ENABLED is false)';\nelse throw new Error('[' + ctx.run_key + '] Unexpected final upload state \"' + u.status + '\" for ' + snap.id);\nconst record = {\n  run_key: ctx.run_key, status: 'success', stage: 'done', job_id: snap.id, job_reused: ref.reused,\n  upload_status: u.status, youtube_video_id: u.video_id || null, visibility: u.visibility || null, thumbnail: u.thumbnail || null,\n  instagram_status: ig.status, instagram_media_id: ig.media_id || null, instagram_error: ig.error || null,\n  execution_id: ctx.execution_id, workflow: $workflow.name, recorded_via: 'n8n',\n};\nconst IGK = snap.ig_type === 'reel' ? 'Reel' : 'carousel';\nconst IG = {\n  uploaded: () => 'Instagram ' + IGK + ': posted' + (ig.permalink ? ' · ' + ig.permalink : ''),\n  already_uploaded: () => 'Instagram ' + IGK + ': already posted earlier' + (ig.permalink ? ' · ' + ig.permalink : ''),\n  not_attempted: () => 'Instagram ' + IGK + ': not posted (' + (ig.error || 'off') + ')',\n  failed: () => '⚠️ Instagram ' + IGK + ' FAILED: ' + ig.error + ' (YouTube unaffected; a rerun this week tries again, max 3)',\n  uncertain: () => '⚠️ INSTAGRAM UNCERTAIN: ' + ig.error,\n};\nconst lines = [\n  '🏆 Weapon Leaderboard — Week ' + snap.week + ' (' + ctx.run_date_ist + ')',\n  snap.id + ' (' + (ref.reused ? 'existing snapshot reused' : 'new snapshot') + ') · ' + snap.total_battles + ' battles · QA passed',\n  'Standings: ' + snap.standings,\n  'Upload: ' + note + (u.video_id ? ' · ' + u.visibility + ' · ' + u.url : ''),\n];\nif (u.video_id) lines.push('Thumbnail: ' + (u.thumbnail || 'not set') + (u.thumbnail === 'failed' && u.thumbnail_error ? ' (' + String(u.thumbnail_error).slice(0, 120) + ')' : ''));\nlines.push((IG[ig.status] || (() => '⚠️ Instagram step: ' + ig.status + (ig.error ? ' - ' + ig.error : '')))());\nlines.push('n8n execution ' + ctx.execution_id);\nreturn [{ json: { record, message: lines.join('\\n') } }];"
       }
     },
     {
@@ -1145,6 +1145,82 @@
         "operation": "sendMessage",
         "chatId": "={{ $('Check config').first().json.telegram_chat_id }}",
         "text": "={{ $('Run summary').first().json.message }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      }
+    },
+    {
+      "id": "pbs-weekly-report-summary",
+      "name": "Weekly report summary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        11000,
+        300
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 120000
+        },
+        "url": "={{ $('Run context').first().json.engine_url }}/report/weekly-summary",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "pbsEngineApiKey01",
+          "name": "Physics Engine API"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "pbs-report-summary-text",
+      "name": "Report summary text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        11220,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Never throws: the leaderboard run is already recorded; this only words the Telegram text.\nconst r = $json || {};\nlet text = '';\ntry {\n  const b = typeof r.body === 'string' ? JSON.parse(r.body) : (r.body || {});\n  if (!r.error && r.statusCode === 200 && b && typeof b.text === 'string') text = b.text.trim();\n} catch (e) { text = ''; }\nif (!text) {\n  const why = r.error ? String(r.error.message || r.error.description || JSON.stringify(r.error)) : ('HTTP ' + (r.statusCode || 'no response'));\n  text = 'AZattle Lab weekly report unavailable (' + why.replace(/Bearer [^ ]+/gi, 'Bearer [REDACTED]').slice(0, 120) + '). The leaderboard and publishing are not affected.';\n}\nreturn [{ json: { text: text.slice(0, 1000) } }];"
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "id": "pbs-telegram-weekly-report",
+      "name": "Telegram weekly report",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        11440,
+        300
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "pbsTelegramCred01",
+          "name": "Telegram account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $('Check config').first().json.telegram_chat_id }}",
+        "text": "={{ $json.text }}",
         "additionalFields": {
           "appendAttribution": false
         }
@@ -1712,6 +1788,39 @@
         [
           {
             "node": "Telegram success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram success": {
+      "main": [
+        [
+          {
+            "node": "Weekly report summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weekly report summary": {
+      "main": [
+        [
+          {
+            "node": "Report summary text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Report summary text": {
+      "main": [
+        [
+          {
+            "node": "Telegram weekly report",
             "type": "main",
             "index": 0
           }

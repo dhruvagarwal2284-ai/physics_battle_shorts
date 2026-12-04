@@ -1,0 +1,155 @@
+{
+  "name": "Spear vs Hammer",
+  "left": "spear",
+  "right": "hammer",
+  "duration": 55,
+  "seed": 31,
+  "timing": {
+    "intro": 0.6,
+    "fireStart": 1.8,
+    "outro": 3.5,
+    "cold_open": true,
+    "result_hold": 1.8,
+    "countdown": {
+      "stages": [
+        "3",
+        "2",
+        "1",
+        "FIGHT!"
+      ],
+      "lead": 1,
+      "lead_no_abilities": 0.4,
+      "step": 0.75,
+      "final": 0.45
+    }
+  },
+  "physics": {
+    "gravity": 800,
+    "substeps": 4,
+    "wallRestitution": 0.6,
+    "wallFriction": 0.4
+  },
+  "launchJitter": 0.15,
+  "maxLitter": 10,
+  "damageModel": {
+    "impulseExponent": 0.6,
+    "minFactor": 0.4,
+    "maxFactor": 1.9,
+    "minDamage": 1,
+    "critFactor": 1.5,
+    "critMultiplier": 1.4,
+    "heavyDamage": 10,
+    "maxDamage": 34,
+    "glancingAngle": 0.7,
+    "glancingFactor": 0.65,
+    "solidFactor": 1.15
+  },
+  "fx": {},
+  "overrides": {
+    "spear": {
+      "weapon": {
+        "basePower": 6.15,
+        "hop": {
+          "strikeInterval": 1.62,
+          "interval": 3.42
+        },
+        "thrust": {
+          "cooldown": 1.68
+        }
+      },
+      "launch": {
+        "startAngle": -1.4
+      },
+      "start": {
+        "x": 0.23,
+        "y": 0.32
+      }
+    },
+    "hammer": {
+      "start": {
+        "x": 0.445,
+        "y": 0.42
+      },
+      "launch": {
+        "angle": -1.9416,
+        "spin": -2.6,
+        "startAngle": 3.9416
+      },
+      "weapon": {
+        "hop": {
+          "strikeInterval": 1.62,
+          "interval": 3.24
+        },
+        "basePower": 13.3
+      }
+    }
+  },
+  "arena": {
+    "obstacles": [
+      {
+        "type": "wedge",
+        "corner": "bl",
+        "w": 170,
+        "h": 110
+      },
+      {
+        "type": "wedge",
+        "corner": "br",
+        "w": 170,
+        "h": 110
+      },
+      {
+        "type": "ledge",
+        "x": 0.5,
+        "y": 0.6,
+        "w": 190,
+        "h": 26,
+        "angle": 0.12,
+        "bevel": 11,
+        "friction": 0.12,
+        "restitution": 0.5,
+        "keel": 40
+      }
+    ]
+  },
+  "nearMiss": {
+    "strike": 70
+  },
+  "heat": {
+    "perHit": 0.045,
+    "max": 4,
+    "perSecond": 0.08,
+    "from": 18
+  },
+  "s2": {
+    "tempo": {
+      "spawn": {
+        "x": 0.3,
+        "y": 0.46,
+        "face": false,
+        "tilt": 1.16,
+        "tiltJ": 0.15,
+        "dy": 0.06
+      },
+      "open": {
+        "firstHop": [
+          0.39,
+          0.79
+        ],
+        "launchScale": 0.97,
+        "airWindow": 0.66,
+        "firstDraw": 0.19,
+        "window": 2.31,
+        "k": {
+          "hop": 0.61,
+          "strike": 0.61,
+          "fire": 0.98,
+          "aim": 0.72,
+          "recover": 0.85,
+          "range": 1.48
+        }
+      }
+    }
+  },
+  "exhibition_only": true
+}

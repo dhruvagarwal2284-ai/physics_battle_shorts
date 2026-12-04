@@ -20,6 +20,9 @@ async function buildSnapshot(snapDir, { emit = () => {} } = {}) {
   const log = (message) => { fs.appendFileSync(logFile, `[${new Date().toISOString().replace('T', ' ').slice(0, 19)}] ${message}\n`); emit({ type: 'log', message }); };
   const writeJson = (name, obj) => { const f = path.join(snapDir, name), tmp = f + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n'); fs.renameSync(tmp, f); };
   const req = JSON.parse(fs.readFileSync(path.join(snapDir, 'request.json'), 'utf8'));
+  // Season >= 2: the points-table Reel (service/leaderboard_s2.js). Season 1 continues below unchanged.
+  const L2 = require('./leaderboard_s2');
+  if (L2.useSeason2(req.date, req.season_start || undefined)) return L2.buildSnapshotS2(snapDir, { emit, req });
   const L = require('./leaderboard');
   const R = require('../video/leaderboard_render');
   const { runLeaderboardQa } = require('./leaderboard_qa');

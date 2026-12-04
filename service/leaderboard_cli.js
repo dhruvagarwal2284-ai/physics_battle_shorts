@@ -5,6 +5,12 @@
 //        print the standings that the next snapshot would show (read-only)
 //   node service/leaderboard_cli.js preview --out DIR [--source DIR] [--date YYYY-MM-DD] [--size 1080x1920|720x1280]
 //        render a full snapshot (video.mp4, slides/*.jpg, thumbnail, qa.json) into DIR/<date>/ only
+//        (a Season 2 date renders the points-table Reel + bracket.png instead; no slides)
+//   node service/leaderboard_cli.js bracket --out DIR [--source DIR] [--date YYYY-MM-DD]
+//        render the Season 2 knockout bracket Short + graphic into DIR/bracket_<date>/ only
+//   --demo [--demo-video JOBDIR]  (preview/bracket) use MADE-UP Season 2 results written to
+//        DIR/demo_source/ (service/leaderboard_s2_demo.js) up to the date's cut-off; never real
+//        data, never for posting. --demo-video copies a real battle's video/events for the replay.
 //
 // --source defaults to LEADERBOARD_SOURCE_DIR / OUTPUT_DIR (the published battles; only read).
 // Previous published snapshots (week number, arrows) are read from <OUTPUT_DIR>/leaderboards.
@@ -20,9 +26,33 @@ function arg(name, def) { const i = process.argv.indexOf(name); return i >= 0 ? 
 async function main() {
   const cmd = process.argv[2];
   const cfg = config();
-  const source = path.resolve(arg('--source', cfg.leaderboardSourceDir));
+  let source = path.resolve(arg('--source', cfg.leaderboardSourceDir));
   const date = arg('--date', L.istDate());
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { console.error('ERROR: --date must be YYYY-MM-DD'); return 2; }
+  let until = new Date().toISOString();
+  if (process.argv.includes('--demo')) {
+    // MADE-UP Season 2 results (local previews only): every slot + bracket match, cut at the date
+    if (!arg('--out')) { console.error('ERROR: --demo needs --out DIR'); return 2; }
+    const v = arg('--demo-video');
+    let video = null;
+    if (v) {
+      const b = JSON.parse(fs.readFileSync(path.join(v, 'battle.json'), 'utf8')), res = JSON.parse(fs.readFileSync(path.join(v, 'result.json'), 'utf8'));
+      video = { fighters: b.plan.fighters, winner: res.winner, events: path.join(v, 'events.json'), mp4: path.join(v, 'video.mp4') };
+    }
+    source = path.join(path.resolve(arg('--out')), 'demo_source');
+    fs.rmSync(source, { recursive: true, force: true });
+    require('./leaderboard_s2_demo').makeDemoSource(source, { through: require('./season2').load().manifest.slots.length, skip: [9], bracket: ['sf1', 'sf2', 'final'], video });
+    until = require('./season').seasonClock(cfg.leaderboardSeasonStart || undefined).forSnapshot(date).cutoff;
+    console.log(`DEMO: made-up Season 2 results in ${source} (cut-off ${until}); not real, never post`);
+  }
+  if (cmd === 'bracket') {
+    const out = arg('--out');
+    if (!out) { console.error('ERROR: --out DIR is required'); return 2; }
+    const dir = path.join(path.resolve(out), `bracket_${date}`);
+    const r = await require('./leaderboard_s2').buildBracketS2(dir, { sourceDir: source, date, exclude: cfg.leaderboardExclude, until, seasonStart: cfg.leaderboardSeasonStart || undefined, log: (m) => console.log(m) });
+    console.log(`${r.ok ? 'QA passed' : 'QA FAILED: ' + r.qa.failed.join('; ')} -> ${dir}`);
+    return r.ok ? 0 : 3;
+  }
   if (cmd === 'stats') {
     const lb = L.buildLeaderboard({ sourceDir: source, lbRoot: cfg.leaderboardDir, date, exclude: cfg.leaderboardExclude, seasonStart: cfg.leaderboardSeasonStart });
     const S = lb.season;
@@ -44,7 +74,7 @@ async function main() {
     const dir = path.join(path.resolve(out), date);
     fs.mkdirSync(dir, { recursive: true });
     const now = new Date().toISOString();
-    fs.writeFileSync(path.join(dir, 'request.json'), JSON.stringify({ id: L.snapshotId(date), date, run_key: null, created_at: now, until: now, source_dir: source, lb_root: cfg.leaderboardDir, exclude: [...cfg.leaderboardExclude], render: { width: Number(m[1]), height: Number(m[2]), fps: 60 }, season_start: cfg.leaderboardSeasonStart }, null, 2));
+    fs.writeFileSync(path.join(dir, 'request.json'), JSON.stringify({ id: L.snapshotId(date), date, run_key: null, created_at: now, until, source_dir: source, lb_root: cfg.leaderboardDir, exclude: [...cfg.leaderboardExclude], render: { width: Number(m[1]), height: Number(m[2]), fps: 60 }, season_start: cfg.leaderboardSeasonStart }, null, 2));
     const { buildSnapshot } = require('./leaderboard_worker');
     let last = -1;
     const r = await buildSnapshot(dir, { emit: (msg) => {

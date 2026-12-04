@@ -1,0 +1,65 @@
+{
+  "event_id": "rising_spikes",
+  "name": "Rising Spikes",
+  "description": "Mid-fight, two matching rows of steel spikes rise out of the floor beside both corner ramps (a mirror pair, so neither start side gets a different board). Their tips peek out with a small blinking ! for a moment first, then they rise, stay up for a few seconds and sink back. A fighter knocked straight in by the opponent takes spike damage credited to the opponent; otherwise it is nobody's.",
+  "arenas": [
+    "open",
+    "center_block",
+    "steep_ramps",
+    "twin_ledges"
+  ],
+  "excluded_arenas": {
+    "spike_pit": "already a spike hazard arena: a second spike mechanic stacks two hazards (one new idea per arena)",
+    "pendulum": "already has the swinging-log hazard: two simultaneous hazards were never tested as a pair",
+    "ice_rink": "the whole floor is an ice strip (its own mechanic); spikes rising out of ice stack two materials",
+    "bounce_pads": "the floor centre and corners are pads (its own mechanic); stacking pads and spikes breaks the one-idea rule"
+  },
+  "schedule": {
+    "first": 9.0,
+    "jitter": 1.5,
+    "warn": 1.6,
+    "rise": 0.25,
+    "active": 4.5,
+    "retract": 0.5,
+    "cooldown": 6.5,
+    "max_cycles": 12,
+    "tip": 0.25
+  },
+  "spikes": {
+    "height": 44,
+    "bury": 60,
+    "friction": 0.5,
+    "restitution": 0.3,
+    "hazard": {
+      "label": "SPIKES",
+      "min_speed": 250,
+      "ref_speed": 900,
+      "damage": 6,
+      "max_damage": 8,
+      "cooldown": 0.7,
+      "knockback": 200
+    }
+  },
+  "zones": {
+    "open": {
+      "from": 172,
+      "teeth": 3
+    },
+    "center_block": {
+      "from": 172,
+      "teeth": 3
+    },
+    "twin_ledges": {
+      "from": 172,
+      "teeth": 3
+    },
+    "steep_ramps": {
+      "from": 232,
+      "teeth": 2
+    }
+  },
+  "ui": {
+    "warning": "!",
+    "color": "#c3cbd4"
+  }
+}

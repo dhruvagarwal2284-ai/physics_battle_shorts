@@ -200,4 +200,27 @@ async function publishCarousel({ dir, id, cfg, runKey = null, log = () => {}, fe
   return { status: 'uploaded', media_id: mediaId, permalink, slides: slides.length };
 }
 
-module.exports = { publishCarousel, hostSlides, waitPublic, githubClient, gitBlobSha };
+// ------------------------------------------------------------------ season routing
+/** True for a Season >= 2 snapshot (metadata.instagram.type 'reel' or metadata.season >= 2). */
+function isReelSnapshot(dir) {
+  let meta = null;
+  try { meta = JSON.parse(fs.readFileSync(path.join(dir, 'metadata.json'), 'utf8')); } catch (_) { return false; }
+  return !!(meta && ((meta.instagram && meta.instagram.type === 'reel') || Number(meta.season) >= 2));
+}
+
+/**
+ * The weekly leaderboard's Instagram post. Season 1 snapshots: the carousel (publishCarousel,
+ * unchanged). Season >= 2: video.mp4 as a REEL through the battle Reel publisher
+ * (service/instagram.js publishReel), with the same idempotent <snapshot>/instagram.json.
+ */
+async function publishLeaderboard(o) {
+  if (!isReelSnapshot(o.dir)) return publishCarousel(o);
+  const cur = uploads.readInstagram(o.dir, o.id);
+  if (cur.status === 'unreadable') return { status: 'uncertain', error: cur.error };
+  if (!['uploaded', 'uploading'].includes(cur.status) && (!o.cfg || o.cfg.leaderboardEnabled !== true)) return { status: 'not_attempted', reason: 'LEADERBOARD_ENABLED is false' };
+  const { publishReel } = require('./instagram');
+  const out = await publishReel(Object.assign({}, o, { jobDir: o.dir, jobId: o.id }));
+  return Object.assign({ type: 'reel' }, out);
+}
+
+module.exports = { publishCarousel, publishLeaderboard, isReelSnapshot, hostSlides, waitPublic, githubClient, gitBlobSha };
