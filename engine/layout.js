@@ -21,9 +21,17 @@
       dim: '#9a9ea8',
       hurt: '#ff9b8f',
     },
+    // Header: 88 px names + icons; its height on screen is computed per video by engine/overlay.js
+    // topLayout (between the platforms' top safe zone and the board / ability HUD). `y` is only the
+    // legacy (pre-board) position some leaderboard layouts still refer to.
     header: { y: 212, fontSize: 88, iconSize: 92 },
+    // The physics world (layout units). Never moved: on screen it is drawn as `board` below.
     arena: { x: 54, y: 290, w: 972, h: 1250, border: 5 },
-    stats: { y: 1648, fontSize: 58, subFontSize: 50, nominalGap: 50, nominalScale: 4, subGap: 50 },
+    // Board: the arena drawn at 10/11 scale (one 11-unit sprite pixel = exactly 10 screen px, so the pixel
+    // art stays crisp), bottom edge at y 1540 as before, centred: screen rect x 98..982, y 404..1540. This
+    // frees the strip above it for the header and ability HUD BELOW the platforms' top safe zone. Presentation
+    // only (engine/overlay.js boardRect); physics, seeds and results are unchanged.
+    board: { k: 10 / 11, bottom: 1540 },
     // Ability HUD (only drawn when abilities are configured): rows sit just above the
     // arena, under each fighter's header name; the header moves up to make room.
     abilityHud: { headerShift: 86, scale: 5, rowH: 42, rowGap: 6, bottomGap: 12, segs: 8, segW: 12, segH: 20, segGap: 4 },
@@ -66,9 +74,11 @@
     // Loop-friendly ending (presentation.loop): the result band comes in earlier, stays readable,
     // then the frame dissolves into the frame-0 composition (cover) so a replay continues seamlessly.
     // extraHold is added to the result hold by engine/battle.js only for loop jobs.
-    loop: { bandDelay: 0.55, fade: 0.35, extraHold: 0.3 },
-    // Platform overlay zones (YouTube Shorts / Reels UI) new S2 elements must avoid.
-    safe: { top: 120, bottom: 1555, right: 930, rightFromY: 960 },
+    // (bandDelay 0.35 + extraHold 0.5: the result card is fully readable ~1.35 s before the dissolve.)
+    loop: { bandDelay: 0.35, fade: 0.35, extraHold: 0.5 },
+    // Platform overlay zones (YouTube Shorts / Reels UI). top 220 = Instagram Reels' organic top bar
+    // (the strictest of the platforms we post to; YouTube Shorts' organic bar is smaller): no text above it.
+    safe: { top: 220, bottom: 1555, right: 930, rightFromY: 960 },
   };
 
   return { LAYOUT };

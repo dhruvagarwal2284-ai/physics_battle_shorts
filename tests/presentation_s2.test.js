@@ -55,7 +55,8 @@ function assertSafe(pieces, label) {
 const overlap = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
 
 test('safe zones match the contract', () => {
-  assert.deepEqual(L.safe, { top: 120, bottom: 1555, right: 930, rightFromY: 960 });
+  // top 220: Instagram Reels' organic top bar (the most conservative of Shorts / Reels).
+  assert.deepEqual(L.safe, { top: 220, bottom: 1555, right: 930, rightFromY: 960 });
 });
 
 test('no Season 2 field, no Season 2 piece (Season 1 presentations draw nothing new)', () => {
@@ -171,7 +172,8 @@ test('presentation never changes the fight; loop adds exactly loop.extraHold to 
   assert.ok(L.loop.extraHold <= 0.5 && L.loop.fade >= 0.3 && L.loop.fade <= 0.5);
   // result readable >= 1.2 s before the dissolve starts
   const T = lp.r.scenario.timing, hold = (T.result_hold != null ? T.result_hold : T.outro) + L.loop.extraHold;
-  assert.ok(hold - L.loop.bandDelay - L.loop.fade >= 1.2, `band readable ${(hold - L.loop.bandDelay - L.loop.fade).toFixed(2)} s`);
+  // fully opaque from bandDelay + its 0.25 s fade-in until the dissolve starts
+  assert.ok(hold - L.loop.bandDelay - 0.25 - L.loop.fade >= 1.3, `band readable ${(hold - L.loop.bandDelay - 0.25 - L.loop.fade).toFixed(2)} s`);
 });
 
 function rgb(f) {

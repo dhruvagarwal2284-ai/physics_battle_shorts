@@ -144,7 +144,10 @@ test('every damaging hit spawns a floating damage number next to the impact poin
     for (const e of b.state.events.slice(before)) {
       if (e.type !== 'HIT' && e.type !== 'CRITICAL_HIT') continue;
       // Spawned on the impact side, just outside the target's HP circle (stacked when simultaneous).
-      const pp = b.state.fx.popups.find((p) => p.text === `-${e.amount}` && !seen.has(p) && Math.hypot(p.x - e.x, p.y - e.y) < 260);
+      // popups live in screen space (the board is drawn scaled, engine/overlay.js boardMap); when the weapon
+      // covers the near spots the number uses the second ring, still beside its fighter (< 330 px).
+      const ep = b.state.fx.geom.map.pt(e.x, e.y);
+      const pp = b.state.fx.popups.find((p) => p.text === `-${e.amount}` && !seen.has(p) && Math.hypot(p.x - ep.x, p.y - ep.y) < 330);
       assert.ok(pp, `popup for -${e.amount} at frame ${e.frame}`);
       seen.add(pp);
       assert.equal(!!pp.crit, !!e.crit);

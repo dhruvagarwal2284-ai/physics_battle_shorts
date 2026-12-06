@@ -95,6 +95,20 @@ async function main() {
   const events = r.battle.state.events;
   const result = buildResult({ plan, summary: r.summary, events, jobId: job.job_id, effective });
   const qa = runQa({ plan, spec, summary: r.summary, events, validation: r.validation, render, totalFrames: r.totalFrames, divergence: r.divergence, fightStart: r.battle.state.fightStart, loudness: r.loudness });
+  // Layout audit (engine/layout_audit.js): replays the battle headlessly and checks the overlay boxes the
+  // renderer draws (bounded ability HUD, labels, damage numbers, HP stacks, the K.O. call). A critical
+  // overlap fails QA like any other check; flagged ones are only reported.
+  try {
+    const { auditScenario } = require('../engine/layout_audit');
+    const au = auditScenario({ scenario, defs, seed: plan.seed, fps: render.fps });
+    const flagged = Object.keys(au.counts).filter((k) => !au.critical.some((c) => c.startsWith(k))).map((k) => `${k} ${au.counts[k]}f`);
+    qa.layout = { frames: au.frames, counts: au.counts, runs: au.runs, hud: au.hud, critical: au.critical };
+    qa.checks.push({ group: 'layout', name: 'overlay layout', pass: au.passed, detail: au.passed ? `no critical overlap in ${au.frames} frames${flagged.length ? `; flagged: ${flagged.join(', ')}` : ''}` : au.critical.join('; ') });
+    if (!au.passed) { qa.passed = false; qa.failed.push(`overlay layout: ${au.critical.join('; ')}`); }
+  } catch (e) {
+    qa.checks.push({ group: 'layout', name: 'overlay layout', pass: false, detail: `audit error: ${e.message}` });
+    qa.passed = false; qa.failed.push(`overlay layout: audit error: ${e.message}`);
+  }
   if (!thumbOk) { qa.passed = false; qa.failed.push('thumbnail: could not be extracted'); qa.checks.push({ group: 'file', name: 'thumbnail', pass: false, detail: 'could not be extracted' }); }
   result.qa = { passed: qa.passed, failed: qa.failed };
   writeJson('result.json', result);

@@ -199,7 +199,9 @@
     }
     const U = def.ui || {};
     if (!isStr(U.header_right) || !/^[A-Z0-9 ,.{}]{2,16}$/.test(U.header_right)) e('ui.header_right', 'must be 2-16 capitals/digits ({RECORD} allowed)');
-    if (!isStr(U.hook) || U.hook.replace('{RECORD}', '00.0').length > 18 || !/^[A-Z0-9 ,.?!{}]+$/.test(U.hook)) e('ui.hook', 'must be <= 18 capitals/digits/?! ({RECORD} allowed)');
+    // Up to two lines split by '|', each <= 18 characters once filled ({WEAPON} counts as 6, {RECORD} as 4).
+    const hookLines = isStr(U.hook) ? U.hook.split('|') : [];
+    if (!isStr(U.hook) || hookLines.length > 2 || hookLines.some((ln) => !ln.trim() || ln.replace('{RECORD}', '00.0').replace('{WEAPON}', 'HAMMER').length > 18) || !/^[A-Z0-9 ,.?!{}|]+$/.test(U.hook)) e('ui.hook', 'must be 1-2 lines (split by |) of <= 18 capitals/digits/?! ({RECORD}, {WEAPON} allowed)');
     return errs;
   }
 

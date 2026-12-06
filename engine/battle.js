@@ -397,10 +397,14 @@
     // How long the video runs after the KO / time-up (presentation only: the result is final
     // by then). `timing.outro` still sets the time limit and the escalation window, so a
     // shorter `result_hold` changes nothing in the fight, only where the video ends.
-    const RESULT_HOLD = (timing.result_hold != null ? timing.result_hold : timing.outro)
+    // A challenge's result card is its payoff: held at least this long after ANY end (time, goal, K.O.).
+    // Video end only; the fight itself never reads it.
+    const CHALLENGE_RESULT_HOLD = 3.6;
+    const RESULT_HOLD_BATTLE = (timing.result_hold != null ? timing.result_hold : timing.outro)
       // Loop-friendly ending (battle.json presentation.loop, WS3): a little longer hold for the
       // dissolve back to the opening frame. End timing only; the fight itself never reads it.
       + (scenario.presentation && scenario.presentation.loop === true && layout.loop ? layout.loop.extraHold || 0 : 0);
+    const RESULT_HOLD = CHC ? Math.max(RESULT_HOLD_BATTLE, CHALLENGE_RESULT_HOLD) : RESULT_HOLD_BATTLE;
     const state = {
       seed, fps, frame: 0, time: 0, clock: -CD.preFrames / fps, simTime: 0, fightStart: CD.releaseFrame / fps,
       intro: timing.intro, pre: CD.preFrames / fps, countdown: CD,
@@ -413,6 +417,24 @@
     const bus = Events.createEventBus(state);
     const director = FX.createFx({
       bus, state, rng: fxRng, config: scenario.fx, arena: A, hubWorld: (c) => hubWorld(c),
+      // Presentation-only: overlay placement needs the layout and the crowned fighter (engine/overlay.js).
+      layout, inner, crown: scenario.presentation && scenario.presentation.crown ? scenario.presentation.crown : null,
+      resultBand: Number.isInteger(scenario.result_band) ? scenario.result_band : null, // video/produce.js pre-pass (presentation only)
+      // When the result card appears after the round-end call (renderer drawResult / challenge_render RESULT.delay).
+      resultDelay: CHC ? 0.5 : (scenario.presentation && scenario.presentation.loop === true && layout.loop ? layout.loop.bandDelay : 0.9),
+      // Cold-open line / challenge objective (drawn by the renderer from fx.hook): text, how long it shows, and
+      // the height picked by the produce pre-pass (scenario.hook_slot).
+      hook: CD.cold && layout.hook ? {
+        text: CHC ? String((CHC.ui && CHC.ui.hook) || layout.hook.text) : String((scenario.presentation && scenario.presentation.cold_open && typeof scenario.presentation.cold_open.text === 'string' && scenario.presentation.cold_open.text.trim()) || layout.hook.text).toUpperCase(),
+        hold: (layout.hook.until || 1.6) + (CHC ? 0.6 : 0),
+        slot: Number.isInteger(scenario.hook_slot) ? scenario.hook_slot : null,
+        until: Number.isFinite(scenario.hook_hold) ? scenario.hook_hold : null, // pre-pass: ends before the fight reaches it
+        pres: scenario.presentation || null, // the pre-fight card it must not cover
+        // Pre-fight card position from the produce pre-pass (engine/fx.js choosePreFightSlot): an index into
+        // fx cardCands(), or -1 = no clear position for its whole display time, so the card is not shown.
+        cardSlot: Number.isInteger(scenario.prefight_slot) ? scenario.prefight_slot : null,
+        swap: SWAP, lr: [scenario.left, scenario.right], // the card's screen order (engine/overlay.js preFightSides)
+      } : null,
       controls: { hitStop: (s) => { ctl.hitStop = Math.max(ctl.hitStop, Math.round(s * fps)); } },
     });
     state.fx = director.fx;

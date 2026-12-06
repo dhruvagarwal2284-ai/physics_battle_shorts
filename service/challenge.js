@@ -209,7 +209,10 @@ function outDirFor(plan, outRoot = OUT_ROOT) { return path.join(outRoot, plan.ch
 
 /**
  * Run + (optionally) render a challenge and write plan.json / result.json / video.mp4.
- * o: { outDir?, video (default true), size {width,height}, audio, workers, onPhase, onProgress, outRoot }
+ * o: { outDir?, video (default true), size {width,height}, audio, workers, onPhase, onProgress, outRoot,
+ *      recordDir? (the dated record folder this run stands for, left out of best_recorded; default outDir) }
+ * The render's temporary files (.video.partial.mp4 / .video.wav / .video.av.mp4) live in outDir, so callers
+ * that may run in parallel (engine jobs) pass their own outDir (service/challenge_job.js).
  */
 async function runChallenge(plan, o = {}) {
   const outDir = path.resolve(o.outDir || outDirFor(plan, o.outRoot));
@@ -235,12 +238,23 @@ async function runChallenge(plan, o = {}) {
     extra.video_valid = { ok: r.ok, detail: r.ok ? `${r.validation.info.width}x${r.validation.info.height} ${r.validation.info.duration.toFixed(2)} s` : r.validation.problems.join('; ') };
     video = { file: r.ok ? 'video.mp4' : null, ok: r.ok, invalid: r.invalidFile || null, info: r.validation.info || null, loudness: r.loudness ? { I: r.loudness.output.I, TP: r.loudness.output.TP } : null };
   }
+  // Overlay layout audit (engine/layout_audit.js), the same frame-by-frame check battle jobs get: objective,
+  // counter / bar / clock, numbers, result card and COMPLETE / FAILED against each other, the sprites and the
+  // platforms' safe zone. Sustained critical problems fail the challenge's QA.
+  if (o.layoutAudit !== false) {
+    try {
+      const { auditScenario } = require('../engine/layout_audit');
+      const au = auditScenario({ scenario: run.scenario, defs: run.defs, seed: plan.seed });
+      const flagged = Object.keys(au.counts).filter((k) => !au.critical.some((c) => c.startsWith(k))).map((k) => `${k} ${au.counts[k]}f`);
+      extra.overlay_layout = { ok: au.passed, detail: au.passed ? `no critical overlap in ${au.frames} frames${flagged.length ? `; flagged: ${flagged.join(', ')}` : ''}` : au.critical.join('; ') };
+    } catch (e) { extra.overlay_layout = { ok: false, detail: `audit error: ${e.message}` }; }
+  }
   phase('qa');
   const qa = qaRecord(plan, run, extra);
   const result = {
     challenge_id: plan.challenge_id, date: plan.date, kind: 'challenge', official: false,
     plan: { date: plan.date, weapon: plan.weapon, arena: plan.arena, seed: plan.seed, limit_s: plan.limit_s, goal: plan.goal },
-    actual: run.challenge, best_recorded: bestRecorded(plan.challenge_id, outDir, o.outRoot),
+    actual: run.challenge, best_recorded: bestRecorded(plan.challenge_id, o.recordDir || outDir, o.outRoot),
     record: plan.record || null, sim_hash: run.hash, video, qa, generated_at: new Date().toISOString(),
   };
   fs.writeFileSync(path.join(outDir, 'result.json'), JSON.stringify(result, null, 2));

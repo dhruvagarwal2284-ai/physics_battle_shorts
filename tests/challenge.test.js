@@ -61,7 +61,7 @@ test('buildPlan: user overrides are checked with field-named errors; packaging i
   const p = plan('champion_vs_s1_best');
   assert.equal(p.weapon, 'hammer');
   assert.equal(p.record.value, 21.18);
-  assert.equal(p.ui.hook, 'BEAT 21.2 S?');
+  assert.equal(p.ui.hook, 'CAN HAMMER|BEAT 21.2 S?');
   assert.match(p.packaging.title, /Hammer beat its Season 1 best of 21\.2 s\?/);
   for (const id of IDS) {
     const t = `${plan(id).packaging.title}\n${plan(id).packaging.description}`.toLowerCase();
@@ -189,18 +189,26 @@ test('runChallenge (no video) writes plan.json + result.json with a passing QA r
 });
 
 test('challenge HUD models (pure): counter, bar fraction, clocks', () => {
-  assert.deepEqual(CR.hudModel({ type: 'damage', progress: 250, goal: 1000 }), { count: '250/1000', unit: 'DMG', frac: 0.25 });
+  assert.deepEqual(CR.hudModel({ type: 'damage', progress: 250, goal: 1000 }), { count: '250/1000', unit: 'DAMAGE', frac: 0.25 });
   assert.equal(CR.hudModel({ type: 'break', progress: 3, goal: 10 }).unit, 'CRATES');
   assert.equal(CR.hudModel({ type: 'survive', progress: 40, maxHp: 100, stage: 2, stages: 3 }).unit, 'STAGE 2/3');
   assert.equal(CR.clockText(60), '1:00'); assert.equal(CR.clockText(59.2), '1:00'); assert.equal(CR.clockText(0), '0:00');
   assert.deepEqual(CR.clockModel({ type: 'damage', limit: 60, fightT: 12.5, endT: null }), { main: '0:48', sub: null });
   assert.deepEqual(CR.clockModel({ type: 'ko_time', record: 21.18, fightT: 12.47, endT: null }), { main: '12.4', sub: 'BEST 21.2' });
-  // HUD row sits between the raised header and the arena (never over the action), below the top overlay zone.
-  const y = LAYOUT.arena.y + CR.HUD.dy, glyphH = 7 * CR.HUD.scale;
-  // (Anton caps measured on a 1080x1920 still: ~0.58 x fontSize above / below the header's centre line.)
-  assert.ok(y - glyphH / 2 > LAYOUT.header.y - CR.HUD.headerShift + LAYOUT.header.fontSize * 0.58, 'below the header');
-  assert.ok(y + CR.HUD.barGap + CR.HUD.barH + 3 < LAYOUT.arena.y, 'above the arena');
-  assert.ok(LAYOUT.header.y - CR.HUD.headerShift - LAYOUT.header.fontSize * 0.58 >= LAYOUT.safe.top, 'header clear of the top overlay zone');
+  // HUD sits between the header and the on-screen board (never over the action), below the platforms' top
+  // overlay zone; the header (sized per video by engine/overlay.js topLayout) sits above it.
+  const OV = require('../engine/overlay'), objects = require('../engine/objects');
+  const BA = OV.screenLayout(LAYOUT).arena;
+  const g = CR.hudGeom(BA, { type: 'ko_time', progress: 0, goal: 1, record: 21.18, fightT: 1, endT: null });
+  for (const [k, b] of Object.entries(g)) {
+    assert.ok(b.y0 >= LAYOUT.safe.top, `${k} below the top overlay zone`);
+    assert.ok(b.y1 < BA.y, `${k} above the board`);
+  }
+  for (const w of ['sword', 'hammer', 'bow', 'shield', 'flail', 'spear']) {
+    const TL = OV.topLayout(LAYOUT, [objects[w].icon || objects[w]], CR.hudTopOf(BA));
+    assert.ok(TL.top >= LAYOUT.safe.top, `${w}: header clear of the top overlay zone`);
+    assert.ok(TL.bottom <= CR.hudTopOf(BA), `${w}: header above the HUD`);
+  }
 });
 
 function cli(args) { return spawnSync(process.execPath, [path.join(ROOT, 'main.js'), ...args], { cwd: ROOT, encoding: 'utf8', timeout: 60000 }); }

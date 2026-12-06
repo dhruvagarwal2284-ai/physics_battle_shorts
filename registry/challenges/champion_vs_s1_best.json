@@ -36,7 +36,7 @@
   },
   "ui": {
     "header_right": "{RECORD} S",
-    "hook": "BEAT {RECORD} S?"
+    "hook": "CAN {WEAPON}|BEAT {RECORD} S?"
   },
   "packaging": {
     "title": "Can the champion {Weapon} beat its Season 1 best of {RECORD} s?"

@@ -122,7 +122,7 @@ test('timeline: Reel length 7-20 s with the replay, cards in order, bracket only
 });
 
 // ================================================================= safe zones (real browser painter)
-const SAFE = { top: 120, bottom: 1555, right: 930, rightFromY: 960 };
+const SAFE = { top: 220, bottom: 1555, right: 930, rightFromY: 960 };
 function assertSafe(boxes, where) {
   for (const b of boxes) {
     assert.ok(b.y0 >= SAFE.top, `${where}: ${b.kind} at y ${b.y0} < ${SAFE.top}`);

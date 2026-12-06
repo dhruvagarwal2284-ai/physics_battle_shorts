@@ -69,19 +69,34 @@
     return '.';
   }
   const BALL = { name: 'flail_ball', sprite: S.pixelSprite(rows(ballCell, -6, 6, -6, 6), PALETTE, [6, 6]) };
-  // ---- chain links: a lit 3x2 link seen flat, and a 3x1 link seen edge-on ----
-  const LINK_FLAT = { name: 'flail_link_a', sprite: S.pixelSprite(['LLL', 'MMM'], PALETTE, [1, 1]) };
-  const LINK_EDGE = { name: 'flail_link_b', sprite: S.pixelSprite(['LML'], PALETTE, [1, 0]) };
+  // ---- chain links: an open oval ring seen flat (4x3, with a hole) and a 4x1 link seen edge-on.
+  // Drawn alternately and overlapping along the chain, they read as interlocking links (not a rod).
+  const LINK_FLAT = { name: 'flail_link_a', sprite: S.pixelSprite(['LLLL', 'L..L', 'MMMM'], PALETTE, [1.5, 1]) };
+  const LINK_EDGE = { name: 'flail_link_b', sprite: S.pixelSprite(['LMML'], PALETTE, [1.5, 0]) };
+  const LINK_STEP = 2 * P; // spacing of the drawn links along the chain (= the physical link spacing default)
 
-  // ---- header icon: handle + chain + ball in one sprite (presentation only) ----
+  // ---- header icon: handle + a sagging chain of ring links + the ball hanging off it (presentation only) ----
+  const IC = { c0: 17, links: 4, len: 3, ballU: 36 };
+  const sagOf = (j) => [0, 1, 2, 2][Math.min(3, j)] || 0;
   function iconCell(u, v) {
     const hc = handleCell(u, v);
     if (hc !== '.') return hc;
-    if (u >= 17 && u <= 22 && v === 0) return u % 2 ? 'L' : 'M';
-    const bc = ballCell(u - 28, v);
-    return bc;
+    const k = u - IC.c0, j = Math.floor(k / IC.len), t = k - j * IC.len;
+    if (k >= 0 && j < IC.links) {
+      const vv = v - sagOf(j);
+      if (j % 2 === 0) { // flat ring: top + bottom rails, ends closed, hole in the middle
+        if (vv === -1) return 'L';
+        if (vv === 1) return 'M';
+        if (vv === 0 && t !== 1) return 'L';
+      } else if (vv === 0) return t === 1 ? 'M' : 'L'; // edge-on link
+      return '.';
+    }
+    return ballCell(u - IC.ballU, v - 3);
   }
-  const icon = { name: 'flail_icon', sprite: S.pixelSprite(rows(iconCell, -6, 34, -6, 6), PALETTE, [6, 6]), iconAngle: -Math.PI / 4 };
+  // iconK: header pixel scale (3, like the other weapons' icons); the long handle-chain-ball icon would otherwise be fitted down to 2.
+  // Shallow tilt (17 deg): the handle reads level and the ball visibly hangs off the sagging chain; a 45 deg icon
+  // of this length would be ~145 px tall and not fit the header above the ability HUD.
+  const icon = { name: 'flail_icon', sprite: S.pixelSprite(rows(iconCell, -6, IC.ballU + 6, -6, 9), PALETTE, [6, 6]), iconAngle: -0.3, iconK: 3 };
 
   // ---- colliders (halfway into the 1-px outline) ----
   const G = {
@@ -209,26 +224,45 @@
   }
 
   /**
-   * Drawn before the handle sprite: pixel chain links along the real link bodies (each turned
-   * along the chain, alternating flat / edge-on), then the ball turned with its own body.
+   * Chain path for drawing: collar eye -> every real link body -> the ball's surface (toward the last
+   * link). Pure function of the bodies, so it follows the physics exactly (a slack chain sags, a taut
+   * one is straight). Returns sample points every LINK_STEP along it with the local direction.
+   */
+  function chainSamples(c) {
+    const X = c.extra, hb = c.body;
+    const eye = handlePoint(hb, G.eyeX, 0), bp = X.ball.position;
+    const last = X.links.length ? X.links[X.links.length - 1].position : eye;
+    const dx = last.x - bp.x, dy = last.y - bp.y, dl = Math.hypot(dx, dy) || 1;
+    const edge = { x: bp.x + (dx / dl) * G.ballR * 0.8, y: bp.y + (dy / dl) * G.ballR * 0.8 };
+    const pts = [eye].concat(X.links.map((b) => ({ x: b.position.x, y: b.position.y })), [edge]);
+    const out = [];
+    let carry = LINK_STEP / 2;
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i], len = Math.hypot(b.x - a.x, b.y - a.y);
+      if (len < 1e-6) continue;
+      const ang = Math.atan2(b.y - a.y, b.x - a.x);
+      for (let d = carry; d <= len; d += LINK_STEP) out.push({ x: a.x + ((b.x - a.x) * d) / len, y: a.y + ((b.y - a.y) * d) / len, a: ang });
+      carry = LINK_STEP - ((len - carry) % LINK_STEP);
+      if (carry >= LINK_STEP - 1e-9) carry = 0;
+    }
+    return out;
+  }
+
+  /**
+   * Drawn before the handle sprite: interlocking pixel links (open ring / edge-on, alternating, each
+   * turned along the chain) evenly spaced along the real chain path, then the ball turned with its
+   * own body, so handle, chain and the separate weighted head are all distinct at phone size.
    */
   function drawExtras(ctx, c, h) {
     const X = c.extra;
     if (!X) return;
-    const hb = c.body;
-    const eye = handlePoint(hb, G.eyeX, 0);
-    const pts = [eye].concat(X.links.map((b) => b.position)).concat([X.ball.position]);
     const variant = h.variant === 'white' ? 'normal' : h.variant;
-    for (let i = 1; i <= X.links.length; i++) {
-      const p0 = pts[i - 1], p1 = pts[i + 1], b = pts[i];
-      const a = Math.atan2(p1.y - p0.y, p1.x - p0.x);
-      h.drawSprite(i % 2 ? LINK_FLAT : LINK_EDGE, variant, Math.round(b.x), Math.round(b.y), a);
-    }
+    chainSamples(c).forEach((sm, i) => h.drawSprite(i % 2 ? LINK_EDGE : LINK_FLAT, variant, Math.round(sm.x), Math.round(sm.y), sm.a));
     h.drawSprite(BALL, h.variant, X.ball.position.x, X.ball.position.y, X.ball.angle);
   }
 
   return {
     name: 'flail', kind: 'melee', geometry: G, sprite, icon, hub: { x: 0, y: 0, r: G.hubR }, iconAngle: -Math.PI / 4,
-    build, attach, hop, release, drawExtras, reach, handlePoint, parts: { BALL, LINK_FLAT, LINK_EDGE },
+    build, attach, hop, release, drawExtras, chainSamples, reach, handlePoint, parts: { BALL, LINK_FLAT, LINK_EDGE },
   };
 });

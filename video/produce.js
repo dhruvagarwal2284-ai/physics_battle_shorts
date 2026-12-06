@@ -57,6 +57,11 @@ async function produceVideo(o) {
   const battle = headless(scenario, defs, seed, fps);
   const summary = battle.summary();
   const totalFrames = summary.frames + 1; // frame 0 (intro) .. final frame
+  // Result card height from this pre-pass: the height that stays clear of the fighters for the whole hold
+  // after the K.O. (presentation only; the render pass reads scenario.result_band, engine/fx.js).
+  // Likewise the pre-fight card's height (scenario.prefight_slot: clear of everything for its whole display
+  // time, or -1 = not shown) and the cold-open / objective line's (scenario.hook_slot): clearest while it shows.
+  require('../engine/fx').applyPrePass(battle.state, scenario);
   prog('simulating', 1);
   phase('simulated', { summary, totalFrames });
 

@@ -47,7 +47,7 @@
   },
   "ui": {
     "header_right": "10 CRATES",
-    "hook": "10 IN 60 S?"
+    "hook": "CAN {WEAPON} BREAK|10 CRATES?"
   },
   "packaging": {
     "title": "Can a {Weapon} break 10 crates in 60 seconds?"

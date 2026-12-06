@@ -18,8 +18,9 @@
   'use strict';
 
   const FONT = '"Anton", "Arial Narrow", Impact, sans-serif';
-  const SAFE = { top: 120, bottom: 1555, right: 930, rightFromY: 960 };
-  const VA = { x: 70, y: 316, w: 850, h: 1030 };            // the board (same as Season 1)
+  // top 220 = Instagram Reels' organic top bar (engine/layout.js LAYOUT.safe): no text above it.
+  const SAFE = { top: 220, bottom: 1555, right: 930, rightFromY: 960 };
+  const VA = { x: 70, y: 440, w: 850, h: 906 };             // the board: below the header, which sits under the top safe zone
   const CARD_Y = { label: 1394, value: 1452, detail: 1522 }; // story strip under the board
   const clamp01 = (v) => Math.max(0, Math.min(1, v));
   const easeOut = (k) => 1 - Math.pow(1 - clamp01(k), 3);
@@ -208,7 +209,7 @@
 
     // ---------- header ----------
     const VCX = VA.x + VA.w / 2;
-    const HY = { title: 186, sub: 250, explain: 288 };
+    const HY = { title: 278, sub: 362, explain: 412 };
     const titleSize = fitAnton(HL.title, 84, VA.w);
     function header(subText, subColor, alpha = 1) {
       anton(HL.title, VCX, HY.title, titleSize, TH.text, { align: 'center', alpha });
@@ -464,14 +465,14 @@
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.setTransform(sc, 0, 0, sc, 0, 0);
       boxes.length = 0;
-      ctx.fillStyle = TH.bg; ctx.fillRect(0, 0, 1080, 286);
+      ctx.fillStyle = TH.bg; ctx.fillRect(0, 0, 1080, 404); // the battle header + ability HUD strip (engine/layout.js board top 404)
       const R = lb.replay;
       const l1 = SEA.finale ? `SEASON ${SEA.n} - BIGGEST HIT OF THE SEASON` : `SEASON ${SEA.n} - BIGGEST HIT SO FAR`;
-      pixText(l1, VCX, 168, fitScale(l1, 5, VA.w), C.gold, 1, 'center');
+      pixText(l1, VCX, 262, fitScale(l1, 5, VA.w), C.gold, 1, 'center');
       if (R && R.attacker) {
         const col = (rows.find((r) => r.weapon === R.attacker) || {}).color || TH.text;
         const l2 = `${String(R.attacker).toUpperCase()} ${R.amount} DMG${R.target ? ` ON ${String(R.target).toUpperCase()}` : ''}${R.crit ? ' - CRIT' : ''}`;
-        anton(l2, VCX, 234, fitAnton(l2, 64, VA.w), col, { align: 'center' });
+        anton(l2, VCX, 330, fitAnton(l2, 64, VA.w), col, { align: 'center' });
       }
     }
 

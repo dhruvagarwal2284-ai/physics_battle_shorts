@@ -7,12 +7,12 @@
 // Pure drawing: reads body poses and fx/game state, never mutates them, so every
 // frame is a pure function of the battle state (parallel workers stay seamless).
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./shapes'), require('./glyphs'), require('./arena_art'), require('./backdrops'), require('./challenge_render'));
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./shapes'), require('./glyphs'), require('./arena_art'), require('./backdrops'), require('./challenge_render'), require('./overlay'));
   else {
     const PBS = (root.PBS = root.PBS || {});
-    PBS.renderer = factory(PBS.shapes, PBS.glyphs, PBS.arenaArt, PBS.backdrops, PBS.challengeRender);
+    PBS.renderer = factory(PBS.shapes, PBS.glyphs, PBS.arenaArt, PBS.backdrops, PBS.challengeRender, PBS.overlay);
   }
-})(typeof self !== 'undefined' ? self : this, function (S, G, ART, BD, CR) {
+})(typeof self !== 'undefined' ? self : this, function (S, G, ART, BD, CR, OV) {
   'use strict';
 
   const FONT = '"Anton", "Arial Narrow", Impact, sans-serif';
@@ -80,7 +80,9 @@
    * Returns { hook, episode, tag, card: [...], news: [...], loop, pieces: [all, with boxes] }; boxes
    * are {x0, y0, x1, y1} in the 1080x1920 layout.
    */
-  function s2Layout(pres, L, sides, headerNames) {
+  // `card` (optional): where the pre-fight card goes this video, from engine/fx.js fx.card: { top } (its pre-pass
+  // height) or { hidden: true } (no height was clear for its whole display time: not shown). Default: PF.top.
+  function s2Layout(pres, L, sides, headerNames, card) {
     const out = { hook: null, episode: null, tag: null, card: [], news: [], loop: false, pieces: [] };
     if (!pres || typeof pres !== 'object') return out;
     const A = L.arena, FH = G.FONT_H + 2;
@@ -137,52 +139,9 @@
     }
     // 3 + 4 + 5. Pre-fight card in the lower arena: per fighter its record line (team colour) and
     // up to 2 badges (left fighter left-aligned, right fighter right-aligned), then the vote prompt.
-    const PF = L.preFight;
-    if (PF) {
-      const recs = pres.records && typeof pres.records === 'object' ? pres.records : {};
-      const bdg = pres.badges && typeof pres.badges === 'object' ? pres.badges : {};
-      const rows = sides.map((sd) => ({
-        sd,
-        rec: recs[sd.slot] && typeof recs[sd.slot] === 'object' ? s2Str(recs[sd.slot].text) : null,
-        badges: (Array.isArray(bdg[sd.slot]) ? bdg[sd.slot] : []).map(s2Str).filter(Boolean).slice(0, 2),
-      }));
-      const span = PF.xMax - PF.xMin;
-      let rs = PF.scale; // one shared scale for both record lines
-      while (rs > PF.minScale && rows.some((r) => r.rec && G.textWidth(r.rec) * rs > span)) rs--;
-      let y = PF.top;
-      rows.forEach((r, i) => {
-        if (!r.rec && !r.badges.length) return;
-        const align = i === 0 ? 'left' : 'right';
-        if (r.rec) {
-          const w = G.textWidth(r.rec) * rs, h = FH * rs, x0 = align === 'left' ? PF.xMin : PF.xMax - w;
-          out.card.push(add({ id: 'record', slot: r.sd.slot, text: r.rec, scale: rs, color: r.sd.color, box: box(x0, y, w, h) }));
-          y += h + PF.lineGap;
-        }
-        if (r.badges.length) {
-          const s = PF.badgeScale, h = chipH(s), gap = 4 * s;
-          const chips = r.badges.map((t) => {
-            const icon = t === 'CHAMPION' ? 'crown' : null;
-            const color = t === 'CHAMPION' ? PF.badge.champion : /WIN STREAK$/.test(t) ? r.sd.color : PF.badge.rematch;
-            return { text: t, icon, color, w: chipW(t, s, icon) };
-          });
-          const total = chips.reduce((n, c) => n + c.w, 0) + gap * (chips.length - 1);
-          let cx = align === 'left' ? PF.xMin : PF.xMax - total;
-          for (const c of chips) {
-            out.card.push(add({ id: 'badge', slot: r.sd.slot, text: c.text, icon: c.icon, scale: s, color: c.color, box: box(cx, y, c.w, h) }));
-            cx += c.w + gap;
-          }
-          y += h;
-        }
-        y += PF.blockGap;
-      });
-      const vp = pres.vote_prompt && typeof pres.vote_prompt === 'object' ? s2Str(pres.vote_prompt.text) : null;
-      if (vp) {
-        let s = PF.voteScale;
-        while (s > 2 && G.textWidth(vp) * s > span) s--;
-        const w = G.textWidth(vp) * s, h = FH * s;
-        if (out.card.length) y += PF.voteGap - PF.blockGap;
-        out.card.push(add({ id: 'vote_prompt', text: vp, scale: s, color: '#f2f2f0', box: box((PF.xMin + PF.xMax) / 2 - w / 2, y, w, h) }));
-      }
+    // Layout shared with engine/fx.js placement (engine/overlay.js preFightPieces).
+    if (L.preFight && !(card && card.hidden)) {
+      for (const pc of OV.preFightPieces(L, pres, sides, card && Number.isFinite(card.top) ? card.top : undefined)) out.card.push(add(pc));
     }
     return out;
   }
@@ -192,11 +151,17 @@
     const ctx = canvas.getContext('2d');
     const L = layout, TH = L.theme, A = L.arena, P = S.PIX;
     const scale = canvas.width / L.width;
+    // Board: the physics arena A (world units) is drawn scaled by B.k into the screen rect B (engine/overlay.js
+    // boardRect). Physical things (arena art, fighters, projectiles, HP circles, effects) are drawn in world
+    // units under boardTx; every UI element (header, HUD, labels, numbers, cards, tags) is drawn in screen
+    // units against BA (= B), so pixel type keeps integer pixel sizes.
+    const BM = OV.boardMap(L), B = BM.B, LS = OV.screenLayout(L), BA = LS.arena;
+    const boardTx = (c) => c.transform(B.k, 0, 0, B.k, B.x - A.x * B.k, B.y - A.y * B.k);
     const st = battle.state;
     const fx = st.fx;
     const [left, right] = st.combatants;
-    // Screen order for the HUD (header, ability rows, loadout, bottom stats): swap_sides starts
-    // fighter_a on the RIGHT, so its name/stats go right too. left/right stay the logical sides.
+    // Screen order for the HUD (header, ability rows, loadout, result-card damage rows): swap_sides starts
+    // fighter_a on the RIGHT, so its name goes right too. left/right stay the logical sides.
     const [scrL, scrR] = st.swapSides ? [right, left] : [left, right];
     const projObj = scenario.projectile ? objects[scenario.projectile] : null;
     // Presentation-only extras set per job by the service (never read by the simulation):
@@ -208,10 +173,11 @@
     // Season 2 extras (cold-open line, episode marker, records, badges, vote prompt, tags, loop
     // ending): laid out once by s2Layout after the header is painted; nothing when the fields are absent.
     const headerNames = {};
+    const headerGeom = {};
     const loopOn = presentation.loop === true && !!L.loop;
     // WS8 challenge mode (engine state.challenge): its own header goal, HUD, targets and result band.
     const CHR = st.challenge && CR ? CR.create({
-      ctx, L, TH, A, P, st, fx, S, ART, hubWorld: (c) => battle.hubWorld(c), drawFighter: (c) => drawFighter(c), text: (...a) => text(...a),
+      ctx, L: LS, TH, A: BA, P, st, fx, S, ART, hubWorld: (c) => battle.hubWorld(c), drawFighter: (c) => drawFighter(c), text: (...a) => text(...a),
       drawSprite: (...a) => drawSprite(...a), drawBaked: (...a) => drawBaked(...a), pixText: (...a) => pixText(...a), pixTextW: (s, k) => pixTextW(s, k),
     }) : null;
 
@@ -257,6 +223,7 @@
       const saved = ctx;
       c.setTransform(scale, 0, 0, scale, 0, 0);
       c.fillStyle = TH.bg; c.fillRect(0, 0, L.width, L.height);
+      c.save(); boardTx(c); // arena art in world units
       // Board: flat fill + faint grid, or a pixel backdrop (presentation only; the simulation
       // never reads it). A per-job `presentation.backdrop` (the season-opening week, set by
       // service/season.js) overrides the arena's own one.
@@ -289,9 +256,15 @@
       // Ceiling brackets the pendulum chains hang from.
       for (const pd of (st.hazards && st.hazards.pendulums) || []) drawBaked(c, ART.bracket, pd.pivot.x, pd.pivot.y + 1, 0);
       c.restore();
+      c.restore(); // board transform
       // Header: SWORD [icon] VS [icon] BOW  (a little higher when the ability HUD needs the room)
-      const H = L.header, fs = H.fontSize, icon = H.iconSize;
-      const HY = H.y - (st.abil && L.abilityHud ? L.abilityHud.headerShift : 0) - (CHR ? CHR.headerShift : 0); // WS8: room for the challenge HUD
+      // Header between the platforms' top safe zone and whatever sits above the board (ability rows or the
+      // challenge HUD): engine/overlay.js topLayout (keeps 88 px when it fits, else steps the size down).
+      const nRows = st.abil ? Math.max(0, ...st.combatants.map((c) => st.abil.slots.filter((x) => x.owner === c).length)) : 0;
+      const blockTop = CHR ? CHR.hudTop() : nRows ? OV.hudBlockTop(L, nRows) : null;
+      const TL = OV.topLayout(L, CHR ? [scrL.obj.icon || scrL.obj] : [scrL.obj.icon || scrL.obj, scrR.obj.icon || scrR.obj], blockTop);
+      headerGeom.top = TL.top; headerGeom.bottom = TL.bottom; headerGeom.fits = TL.fits;
+      const fs = TL.fontSize, icon = TL.iconSize, HY = TL.y;
       const parts = CHR ? CHR.headerParts(scrL) : [
         { t: scrL.displayName, col: scrL.color, gap: 18 },
         { icon: scrL.obj.icon || scrL.obj, gap: 34 }, // WS2: a multi-body fighter (flail) has its own header icon
@@ -300,14 +273,18 @@
         { t: scrR.displayName, col: scrR.color, gap: 0 },
       ];
       const tw = (s, size) => { c.font = `${size}px ${FONT}`; return c.measureText(s).width; };
-      for (const p of parts) p.w = p.icon ? icon : tw(p.t, p.small ? fs * 0.72 : fs);
+      // Icons in header order get topLayout's pixel scale; one with its own scale (iconK, the long flail)
+      // reserves its rotated width.
+      let ij = 0;
+      for (const p of parts) if (p.icon) { p.k = TL.iconK[ij]; p.iw = TL.iconW[ij]; ij++; }
+      for (const p of parts) p.w = p.icon ? (p.icon.iconK ? Math.max(icon, p.iw) : icon) : tw(p.t, p.small ? fs * 0.72 : fs);
       const total = parts.reduce((s, p) => s + p.w + p.gap, 0);
       let x = L.width / 2 - total / 2;
       for (const p of parts) {
         if (p.icon) {
           const sp = p.icon.sprite;
           const span = Math.max(sp.w, sp.h) * 0.8;
-          const k = Math.max(2, Math.floor(icon / span));
+          const k = p.k || Math.max(2, Math.floor(icon / span)); void span;
           const img = spriteOf(p.icon).normal;
           c.save();
           c.translate(x + p.w / 2, HY - 4);
@@ -638,21 +615,16 @@
       }
     }
 
+    /** Ability labels at the spot engine/fx.js placed them (clear of HP stacks, numbers and each other). */
     function drawTags() {
       for (const tg of fx.tags || []) {
+        if (!tg.shown || tg.hidden) continue; // queued behind another label / no clean spot this frame
         const k = tg.age / tg.life;
         const a = k < 0.7 ? 1 : 1 - (k - 0.7) / 0.3;
         const s = tg.small ? 4 : 5;
         const pop = tg.age < 0.08 ? 1 : 0; // one pixel step bigger for the first few frames
-        // Keep the label inside the arena: clamp sideways; if there is no room above
-        // the fighter, show it below instead.
-        const w = pixTextW(tg.text, s + pop);
-        const x = Math.max(A.x + w / 2 + 10, Math.min(A.x + A.w - w / 2 - 10, tg.x));
-        let y = tg.y;
-        const c = st.combatants.find((cc) => cc.name === tg.who);
-        if (c && y < A.y + 40) { const h = battle.hubWorld(c); y = h.y + c.obj.hub.r + 90 + (tg.y - (h.y - c.obj.hub.r - 120)) * -1; }
-        pixText(tg.text, x, y, s + pop, tg.color, a, 'center');
-        if (tg.sub) pixText(tg.sub, x, y + (s + pop) * 11, 4, tg.missed ? TH.dim : tg.sub.startsWith('-') ? TH.hurt : TH.text, a, 'center');
+        pixText(tg.text, tg.x, tg.y, s + pop, tg.color, a, 'center');
+        if (tg.sub) pixText(tg.sub, tg.x, tg.y + (s + pop) * 11, 4, tg.missed ? TH.dim : tg.sub.startsWith('-') ? TH.hurt : TH.text, a, 'center');
       }
     }
 
@@ -708,30 +680,34 @@
      * State comes from the engine slot (s.state / s.progress); the pulse ages come
      * from ABILITY_READY / ABILITY_TRIGGERED events (fx.slotFx).
      */
-    function drawAbilityRow(s, side, y, alpha) {
-      const d = s.def, U = uiOf(d), V = d.visual_effect || {}, P4 = HUD.scale;
+    // Bounded HUD layout (engine/overlay.js): each fighter's rows stay inside its half of the header
+    // (never across the centre gutter), in fixed icon / name / status columns, at one shared pixel
+    // scale (5 for one row each, 4 for two), with a shortened label only if a row still would not fit.
+    const meterW = HUD ? HUD.segs * (HUD.segW + HUD.segGap) - HUD.segGap : 0;
+    const HUDL = AB && HUD ? OV.abilityHud(LS, [['left', scrL], ['right', scrR]].map(([side, c]) => ({
+      side, rows: slotsOf(c).map((sl) => ({ short: uiOf(sl.def).short, charges: sl.def.charges != null ? sl.def.charges : null, iconW: G.iconBitmap(uiOf(sl.def).icon)[0].length })),
+    })), meterW) : null;
+    function drawAbilityRow(s, row, alpha) {
+      const d = s.def, U = uiOf(d), V = d.visual_effect || {}, P4 = row.scale, y = row.y;
       const ev = (fx.slotFx || {})[`${s.owner.name}:${s.id}`] || { ready: 9, fired: 9, miss: 9 };
       const state = s.state;
       const locked = state === 'LOCKED';
       const charging = state === 'CHARGING' || state === 'COOLDOWN';
       const col = V.color || '#f2f2f0';
       const icon = iconImg(U.icon, V, locked || charging);
-      const iw = icon.width * P4, ih = icon.height * P4;
-      const name = U.short + (s.charges != null ? ` ×${s.charges}` : '');
+      const iw = icon.width * P4;
+      const name = row.label + (s.charges != null ? ` ×${s.charges}` : '');
       const nameCol = locked ? TH.dim : charging ? mixHex(col, TH.dim, 0.35) : col;
-      const nameW = pixTextW(name, P4);
-      const mW = HUD.segs * (HUD.segW + HUD.segGap) - HUD.segGap;
-      const gap = 12, total = iw + gap + nameW + gap + mW;
-      const x0 = side === 'left' ? A.x : A.x + A.w - total;
+      const x0 = row.iconX;
       // Ready pulse: the row's icon steps up one pixel size for ~0.45 s after ABILITY_READY.
       const pulse = ev.ready < 0.45 && Math.floor(ev.ready / 0.075) % 2 === 0;
       ctx.save(); ctx.globalAlpha *= alpha; ctx.imageSmoothingEnabled = false;
       const ps = pulse ? P4 + 1 : P4, pw = icon.width * ps, ph = icon.height * ps;
       ctx.drawImage(icon, Math.round(x0 + iw / 2 - pw / 2), Math.round(y - ph / 2), pw, ph);
       ctx.restore();
-      pixText(name, x0 + iw + gap, y, P4, nameCol, alpha);
-      // Meter / READY / active.
-      const mx = x0 + iw + gap + nameW + gap, my = Math.round(y - HUD.segH / 2);
+      pixText(name, row.nameX, y, P4, nameCol, alpha);
+      // Meter / READY / active (status column).
+      const mx = row.statusX, my = Math.round(y - HUD.segH / 2);
       ctx.save(); ctx.globalAlpha *= alpha;
       if (state === 'READY' || state === 'WINDUP') {
         // READY blinks a few times right after the ABILITY_READY event (full meter in the off phase).
@@ -745,7 +721,6 @@
         drawMeter(mx, my, locked ? 0 : s.progress, col, false);
       }
       ctx.restore();
-      return total;
     }
     function drawMeter(x, y, prog, col, justFired) {
       const n = HUD.segs, full = Math.floor(prog * n + 1e-9), part = prog * n - full;
@@ -763,11 +738,10 @@
       const cdS = st.countdown && st.countdown.stages;
       const showF = cdS && cdS.length ? cdS[cdS.length - 1].frame : 0;
       for (const [side, c] of [['left', scrL], ['right', scrR]]) {
-        const list = slotsOf(c);
-        list.forEach((s, i) => {
-          const y = A.y - HUD.bottomGap - HUD.rowH / 2 - (list.length - 1 - i) * (HUD.rowH + HUD.rowGap);
+        slotsOf(c).forEach((s, i) => {
+          const row = HUDL.rows.find((r) => r.side === side && r.i === i);
           const a = clamp01((st.frame - showF - 4 * i) / 8);
-          if (a > 0) drawAbilityRow(s, side, y, a);
+          if (a > 0 && row) drawAbilityRow(s, row, a);
         });
       }
     }
@@ -828,17 +802,19 @@
       const C = L.countdown, final = cd.final;
       const fade = final ? clamp01(1 - (cd.age - cd.life) / 0.35) : clamp01((cd.life - cd.age) / 0.12);
       const s = (final ? C.finalScale : C.scale) + (cd.age < 0.06 ? 2 : 0);
-      pixText(cd.label, L.width / 2, A.y + A.h * C.y, s, final ? TH.hurt : TH.text, fade, 'center');
+      pixText(cd.label, L.width / 2, BA.y + BA.h * C.y, s, final ? TH.hurt : TH.text, fade, 'center');
     }
 
-    /** Cold open only: "WHO WINS?" over the upper arena while the fight starts, then fades. */
+    /**
+     * Cold open only: the hook line ("WHO WINS?" / a job's cold_open text / a challenge's objective) while the
+     * fight starts, then a fade. Layout and height come from engine/fx.js (fx.hook): the height that stays
+     * clearest of the fighters during the whole time it shows (video/produce.js pre-pass), never a fixed spot.
+     */
     function drawHook() {
-      const H = L.hook;
-      if (CHR) return CHR.drawHook(H); // WS8
-      if (!H || !st.countdown || !st.countdown.cold || st.time >= H.until) return;
-      const a = clamp01((H.until - st.time) / H.fade);
-      // A job's cold_open.text (REMATCH! / SEASON 2 OPENER / ...) replaces the line, fitted to the arena.
-      pixText(S2.hook ? S2.hook.text : H.text, L.width / 2, A.y + A.h * H.y, S2.hook ? S2.hook.scale : H.scale, TH.text, a, 'center');
+      const hk = fx.hook, H = L.hook;
+      if (!hk || !H || !st.countdown || !st.countdown.cold || st.time >= hk.hold) return;
+      const a = clamp01((hk.hold - st.time) / H.fade);
+      hk.lines.forEach((ln, i) => { const b = hk.boxes[i]; pixText(ln, L.width / 2, (b.y0 + b.y1) / 2, hk.s, TH.text, a, 'center'); });
     }
 
     /**
@@ -854,10 +830,10 @@
       const a = Math.min(inA, out);
       if (a <= 0) return;
       const cols = [scrL, scrR].map((c) => ({ c, list: slotsOf(c) }));
-      const colW = (A.w - O.colGap) / 2;
-      const y0 = A.y + A.h * O.y - ((Math.max(...cols.map((x) => x.list.length)) + 1) * O.rowH) / 2;
+      const colW = (BA.w - O.colGap) / 2;
+      const y0 = BA.y + BA.h * O.y - ((Math.max(...cols.map((x) => x.list.length)) + 1) * O.rowH) / 2;
       cols.forEach(({ c, list }, ci) => {
-        const cx = A.x + (ci === 0 ? colW / 2 : colW + O.colGap + colW / 2);
+        const cx = BA.x + (ci === 0 ? colW / 2 : colW + O.colGap + colW / 2);
         pixText(c.displayName, cx, y0, O.titleScale, c.color, a, 'center');
         if (!list.length) { pixText('NO ABILITIES', cx, y0 + O.rowH * 1.1, O.scale, TH.dim, a, 'center'); return; }
         list.forEach((s, i) => {
@@ -905,7 +881,7 @@
     function drawWatermark() {
       const W = L.watermark;
       if (!W || !W.text) return;
-      pixText(W.text, A.x + A.w - W.pad, A.y + W.pad + (G.FONT_H + 2) * W.scale / 2, W.scale, TH.text, W.alpha, 'right');
+      pixText(W.text, BA.x + BA.w - W.pad, BA.y + W.pad + (G.FONT_H + 2) * W.scale / 2, W.scale, TH.text, W.alpha, 'right');
     }
 
     function drawHp(c) {
@@ -919,17 +895,18 @@
       ctx.font = `${hp >= 100 ? 44 : 54}px ${FONT}`;
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillStyle = TH.ink; ctx.fillText(String(hp), h.x, h.y + 3);
-      // Thin bar above the circle.
-      const bw = 84, bh = 10, bx = Math.round(h.x - bw / 2), by = Math.round(h.y - r - 22);
+      // Thin bar above the circle (below it when the fighter is against the ceiling, so the bar and
+      // crown never leave the arena; engine/overlay.js hpGeom = the boxes the notifications avoid).
+      const g = OV.hpGeom(h, r, crownOn === c.name, st.inner, L);
+      const bw = OV.HP.barW, bh = OV.HP.barH, bx = g.barX, by = g.barY;
       ctx.fillStyle = TH.ink; ctx.fillRect(bx - 3, by - 3, bw + 6, bh + 6);
       ctx.fillStyle = '#3a3d45'; ctx.fillRect(bx, by, bw, bh);
       ctx.fillStyle = col; ctx.fillRect(bx, by, Math.round(bw * clamp01(hud.bar / c.maxHp)), bh);
       // Defending season champion: a pixel crown above the bar (presentation only).
-      if (crownOn === c.name) {
+      if (crownOn === c.name && g.crown) {
         const CR = L.crown, img = iconImg('crown', { color: CR.color, color2: CR.color2 });
-        const w = img.width * CR.scale, hh = img.height * CR.scale;
         ctx.save(); ctx.imageSmoothingEnabled = false;
-        ctx.drawImage(img, Math.round(h.x - w / 2), by - 3 - CR.gap - hh, w, hh);
+        ctx.drawImage(img, g.crown.x0, g.crown.y0, g.crown.x1 - g.crown.x0, g.crown.y1 - g.crown.y0);
         ctx.restore();
       }
     }
@@ -957,6 +934,7 @@
 
     function drawPopups() {
       for (const pp of fx.popups) {
+        if (pp.hidden) continue; // no clean spot this frame (engine/fx.js)
         const k = pp.age / pp.life;
         ctx.save();
         ctx.globalAlpha = k < 0.55 ? 1 : 1 - (k - 0.55) / 0.45;
@@ -966,7 +944,7 @@
         // Keep the whole label inside the arena (a long "SPIKES -4" next to a side wall
         // would otherwise be cut off by the border). Presentation only.
         const hw = (textWidth(pp.text, pp.size) * s) / 2 + 10;
-        const px = Math.min(A.x + A.w - hw, Math.max(A.x + hw, pp.x));
+        const px = Math.min(BA.x + BA.w - hw, Math.max(BA.x + hw, pp.x));
         ctx.translate(px, pp.y); ctx.scale(s, s);
         if (pp.crit) text('CRIT!', 0, -pp.size * 0.72, Math.round(pp.size * 0.5), TH.hurt);
         text(pp.text, 0, 0, pp.size, pp.color || (pp.big ? TH.hurt : pp.glance ? TH.dim : TH.text), { stroke: Math.round(pp.size * 0.14) });
@@ -975,56 +953,20 @@
     }
 
     /**
-     * Bottom stats, per side in the fighter's colour:
-     *   Damage: N   total damage this fighter has dealt so far (fx.dmg, summed from the
-     *               real damage events); every event pops a "+N" (exact amount) from it
-     *   DMG ~X      small, dim reference: the weapon's nominal hit right now =
-     *               registered base damage x current fight heat (the engine's
-     *               c.currentPower). "~" because every real hit is scaled by the
-     *               physics (impact speed, mass, angle), so hits vary around it.
-     *   extra stat  from data/objects.json if the fighter has one (bow: "Arrows: N",
-     *               arrows fired so far)
+     * Below the board: only the challenge HUD (engine/challenge_render.js). Battles have no bottom stats any more:
+     * the per-fighter running damage tally sat in the platforms' bottom caption zone (layout safe.bottom), so
+     * the floating damage numbers carry the hits during the fight and the result card shows both fighters'
+     * final totals (drawResult). fx.dmg still sums the real damage events (the card reads it).
      */
     function drawStats() {
-      if (CHR) return CHR.drawHud(); // WS8: no bottom stats; the HUD sits in the arena's top row
-      const y = L.stats.y, fs = L.stats.fontSize, fs2 = L.stats.subFontSize || Math.round(fs * 0.8);
-      for (const [c, side] of [[scrL, 'left'], [scrR, 'right']]) {
-        const total = (fx.dmg && fx.dmg[c.name]) || 0;
-        const label = 'Damage: ', num = String(total);
-        const edge = side === 'left' ? A.x : A.x + A.w;
-        // Tiny bump of the counter itself when it changes (6 %, ~0.1 s).
-        const bump = fx.dmgBump && fx.dmgBump[c.name] < 0.1 ? 1.06 : 1;
-        ctx.save();
-        ctx.translate(edge, y); ctx.scale(bump, bump);
-        text(label + num, 0, 0, fs, c.color, { align: side });
-        ctx.restore();
-        const numX = side === 'left' ? edge + textWidth(label, fs) + textWidth(num, fs) / 2 : edge - textWidth(num, fs) / 2;
-        // Popups that are alive at the same time sit side by side (newest furthest toward
-        // the middle), spaced by their real pixel widths, so rapid hits never overlap.
-        let cursor = 0;
-        for (const pp of (fx.dmgPops || [])) {
-          if (pp.who !== c.name) continue;
-          const k = pp.age / pp.life;
-          const a = k < 0.55 ? 1 : 1 - (k - 0.55) / 0.45;
-          const rise = 18 * Math.min(1, pp.age / 0.35);
-          const dir = side === 'left' ? 1 : -1;
-          const s = pp.age < 0.07 ? 6 : 5, str = `+${pp.amount}`, w = pixTextW(str, 5);
-          const px = numX + dir * (cursor + (cursor ? w / 2 : 0)), py = y - fs * 0.5 - 24 - rise;
-          cursor += (cursor ? w : w / 2) + 14;
-          pixText(str, px, py, s, c.color, a, 'center');
-        }
-        let ly = y + L.stats.nominalGap;
-        pixText(`DMG ~${Math.round(c.currentPower)}`, edge, ly, L.stats.nominalScale, mixHex(c.color, TH.dim, 0.45), 1, side);
-        ly += L.stats.subGap;
-        if (c.def.stat) text(`${c.def.stat.label}: ${Math.round(c[c.def.stat.key])}`, edge, ly, fs2, c.color, { align: side });
-      }
+      if (CHR) return CHR.drawHud(); // WS8: the challenge HUD sits in the arena's top row
     }
 
     /** Season tag: dim pixel "SEASON <n>" in the arena's top-left corner (mirrors the watermark). */
     function drawSeasonTag() {
       if (!seasonN || S2.episode) return; // the S2 episode marker replaces it (same corner)
       const T = L.seasonTag;
-      pixText(T.format.replace('{n}', String(seasonN)), A.x + T.pad, A.y + T.pad + (G.FONT_H + 2) * T.scale / 2, T.scale, TH.text, T.alpha, 'left');
+      pixText(T.format.replace('{n}', String(seasonN)), BA.x + T.pad, BA.y + T.pad + (G.FONT_H + 2) * T.scale / 2, T.scale, TH.text, T.alpha, 'left');
     }
 
     function drawResult() {
@@ -1035,40 +977,36 @@
       if (age <= 0) return;
       const a = clamp01(age / 0.25);
       const w = st.winner;
-      const cy = A.y + A.h * 0.36;
+      const cy = b.cy != null ? b.cy : BA.y + BA.h * 0.36; // fx placed the band clear of the fighters (whole hold)
+      // Rows: the winner's HP LEFT / HITS (a time-out says so first: both fighters are still standing), then
+      // BOTH fighters' final damage totals in screen order and team colour (fx.dmg: summed from the real damage
+      // events, = summary damageDealt), then ABILITIES USED when abilities were in play.
+      const rows = [];
+      if (w) {
+        if (st.decision === 'time') rows.push(['TIME UP', 'WON ON HP'], ['HP LEFT', Math.max(0, Math.ceil(w.hp))]);
+        else rows.push(['HP LEFT', Math.max(0, Math.ceil(w.hp))], ['HITS', w.hitsLanded]);
+        for (const c of [scrL, scrR]) rows.push([`${c.displayName} DAMAGE`, (fx.dmg && fx.dmg[c.name] != null) ? fx.dmg[c.name] : c.damageDealt, c.color]);
+        if (AB) { const used = slotsOf(w).reduce((n, s) => n + s.stats.triggered, 0); rows.push(['ABILITIES USED', used]); }
+      }
       ctx.save();
       ctx.globalAlpha = a;
       ctx.fillStyle = 'rgba(14,15,18,0.88)';
-      ctx.fillRect(A.x, cy - 150, A.w, AB ? 380 : 330);
+      // Band: RESULT_UP above the centre, then the title and the rows (fx bandSize keeps the same extent clear).
+      const RESULT_UP = 136; // = engine/fx.js bandSize up (battles)
+      ctx.fillRect(BA.x, cy - RESULT_UP, BA.w, RESULT_UP + (rows.length ? 48 + (rows.length - 1) * 50 + 32 : 180));
       text(w ? `${w.displayName} WINS` : 'DRAW', L.width / 2, cy - 60, 124, w ? w.color : TH.text);
-      if (w) {
-        // A time-out says so: both fighters are still standing, so the card explains the win.
-        const rows = st.decision === 'time'
-          ? [['TIME UP', 'WON ON HP'], ['HP LEFT', Math.max(0, Math.ceil(w.hp))], ['DAMAGE DEALT', w.damageDealt]]
-          : [['HP LEFT', Math.max(0, Math.ceil(w.hp))], ['HITS', w.hitsLanded], ['DAMAGE DEALT', w.damageDealt]];
-        // One extra line when abilities were in play: how many times the winner used them (from the engine counters).
-        if (AB) { const used = slotsOf(w).reduce((n, s) => n + s.stats.triggered, 0); rows.push(['ABILITIES USED', used]); }
-        rows.forEach(([k, v], i) => {
-          const ry = cy + 48 + i * 50;
-          text(k, L.width / 2 - 20, ry, 42, TH.dim, { align: 'right', stroke: 0 });
-          text(String(v), L.width / 2 + 20, ry, 42, TH.text, { align: 'left', stroke: 0 });
-        });
-      }
+      rows.forEach(([k, v, col], i) => {
+        const ry = cy + 48 + i * 50;
+        text(k, L.width / 2 - 20, ry, 42, col ? mixHex(col, TH.dim, 0.25) : TH.dim, { align: 'right', stroke: 0 });
+        text(String(v), L.width / 2 + 20, ry, 42, TH.text, { align: 'left', stroke: 0 });
+      });
       ctx.restore();
     }
 
     // ---------- Season 2 presentation (each piece only when its presentation field is present) ----------
-    const slotOf = (c) => {
-      const R = presentation.records && typeof presentation.records === 'object' ? presentation.records : {};
-      for (const k of ['fighter_a', 'fighter_b']) if (R[k] && R[k].weapon === c.name) return k;
-      if (scenario.left && scenario.right && scenario.left !== scenario.right) {
-        if (c.name === scenario.left) return 'fighter_a';
-        if (c.name === scenario.right) return 'fighter_b';
-      }
-      return c === left ? 'fighter_a' : 'fighter_b';
-    };
     // Card rows in SCREEN order (swap_sides starts fighter_a on the right, so its record goes right).
-    const S2 = s2Layout(presentation, L, (st.swapSides ? [right, left] : [left, right]).map((c) => ({ name: c.name, displayName: c.displayName, color: c.color, slot: slotOf(c) })), headerNames);
+    const S2 = s2Layout(presentation, LS, OV.preFightSides(presentation, [scenario.left, scenario.right], [left, right], st.swapSides), headerNames,
+      fx.card ? (fx.card.suppressed ? { hidden: true } : { top: fx.card.top }) : undefined);
     /** Flat pixel chip: dark outline ring, dark tinted fill, pixel text (optional pixel icon first). */
     function drawChip(p, alpha) {
       const s = p.scale, b = p.box, w = b.x1 - b.x0, h = b.y1 - b.y0, cy = (b.y0 + b.y1) / 2;
@@ -1121,15 +1059,21 @@
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.drawImage(staticLayer, 0, 0);
       ctx.setTransform(scale, 0, 0, scale, 0, 0);
-      // Board contents (tiny shake on heavy hits only).
+      // Board contents (tiny shake on heavy hits only), clipped to the board's screen rect.
       const sh = fx.shake * fx.shake * 6;
       ctx.save();
-      ctx.beginPath(); ctx.rect(A.x, A.y, A.w, A.h); ctx.clip();
+      ctx.beginPath(); ctx.rect(BA.x, BA.y, BA.w, BA.h); ctx.clip();
       if (sh > 0.05) ctx.translate(Math.round(Math.sin(st.frame * 2.3) * sh), Math.round(Math.cos(st.frame * 3.1) * sh));
+      // Screen-space items under everything that moves.
       drawWatermark();
       drawSeasonTag();
       drawS2Board();
       drawPreFight();
+      // Cold-open line UNDER everything that moves: it never hides a fighter that crosses it; its
+      // height is chosen clear of the fighters while it shows (engine/fx.js fx.hook).
+      drawHook();
+      // Physical things in world units.
+      ctx.save(); boardTx(ctx);
       if (st.hazards) drawPads();
       drawProjectiles((p) => p.state === 'stuck' || p.state === 'loose');
       drawProjectiles((p) => p.state === 'embedded');
@@ -1145,15 +1089,16 @@
       for (const c of (CHR ? [left] : order)) drawHp(c);
       drawTelegraphs();
       drawEffects();
+      ctx.restore();
+      // Notifications (screen space, placed by engine/fx.js).
       drawTags();
       drawPopups();
       ctx.restore();
       ctx.lineWidth = A.border; ctx.strokeStyle = TH.border;
-      ctx.strokeRect(A.x, A.y, A.w, A.h);
+      ctx.strokeRect(BA.x, BA.y, BA.w, BA.h);
       drawAbilityHud();
       drawLoadout();
       drawCountdown();
-      drawHook();
       drawResult();
       drawStats();
       drawNewTags();
@@ -1167,7 +1112,7 @@
       loopSnap.getContext('2d').drawImage(canvas, 0, 0);
     }
 
-    return { render, presentationLayout: () => S2 };
+    return { render, presentationLayout: () => S2, headerGeom: () => headerGeom, board: () => B };
   }
 
   return { createRenderer, s2Layout };

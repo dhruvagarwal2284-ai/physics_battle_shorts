@@ -78,7 +78,9 @@ test('season tag: "SEASON <n>" in the arena top-left only when the job counts fo
   assert.equal(hash(tagged), hash(plain), 'presentation never changes the simulation');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pbs-season-'));
   const shot = async (r, name, f) => { const d = path.join(dir, name); fs.mkdirSync(d); return (await captureStills({ scenario: r.scenario, defs: r.defs, seed: 4, fps: 60, width: 1080, height: 1920 }, [f], d))[0]; };
-  const x0 = A.x + T.pad, y0 = A.y + T.pad;
+  // drawn against the on-screen board (engine/overlay.js screenLayout)
+  const BA = require('../engine/overlay').screenLayout(LAYOUT).arena;
+  const x0 = BA.x + T.pad, y0 = BA.y + T.pad;
   for (const f of [0, 900]) {
     const a = rgb(await shot(tagged, `a${f}`, f)), b = rgb(await shot(plain, `b${f}`, f));
     let diffIn = 0, diffOut = 0;

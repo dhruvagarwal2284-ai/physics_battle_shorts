@@ -148,7 +148,7 @@ function standings(battles, { rules = load().rules } = {}) {
 const NAME = (w) => String(w).toUpperCase();
 
 /** Latest previous meeting of two weapons (any season, published), from every battle folder. */
-function lastMeeting(sourceDir, fighters, { beforeIso = null } = {}) {
+function lastMeeting(sourceDir, fighters, { beforeIso = null, excludeRunKey = null } = {}) {
   let best = null;
   let days = [];
   try { days = fs.readdirSync(sourceDir).filter((d) => DATE_RE.test(d)); } catch (_) { return null; }
@@ -165,6 +165,7 @@ function lastMeeting(sourceDir, fighters, { beforeIso = null } = {}) {
       const b = tryJson(path.join(dir, 'battle.json'));
       const fs2 = b && b.plan && b.plan.fighters;
       if (!fs2 || pairKey(fs2) !== key) continue;
+      if (excludeRunKey && b.source === excludeRunKey) continue; // a rerun never counts its own slot as the earlier meeting
       const res = tryJson(path.join(dir, 'result.json'));
       if (!res || !res.winner) continue;
       if (!best || String(at) > String(best.at)) best = { at, winner: res.winner, job_id: b.job_id || j };
@@ -183,7 +184,10 @@ function presentationForSlot({ slot, plan, sourceDir, champion = null, nowIso = 
   const prior = officialBattles(sourceDir, { exclude, until: nowIso }).filter((b) => b.battle < slot.battle);
   const st = standings(prior);
   const rowOf = (w) => st.rows.find((r) => r.weapon === w);
-  const meet = lastMeeting(sourceDir, fighters, { beforeIso: nowIso });
+  // REMATCH = the two weapons met in a published battle BEFORE this slot's time (a rerun / catch-up made
+  // later sees exactly the same history; the slot's own earlier attempts never count).
+  const slotIso = slot.utc && slot.utc < nowIso ? slot.utc : nowIso;
+  const meet = lastMeeting(sourceDir, fighters, { beforeIso: slotIso, excludeRunKey: slot.run_key });
   // cold open (facts only)
   const applicable = { season_opener: slot.battle === 1, champion_fights: !!(champion && fighters.includes(champion)), rematch: !!meet, who_wins: true };
   const type = applicable[slot.cold_open_pref] ? slot.cold_open_pref : 'who_wins';

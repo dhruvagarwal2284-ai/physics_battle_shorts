@@ -81,7 +81,7 @@
   },
   "ui": {
     "header_right": "SPIKES",
-    "hook": "SURVIVE 60 S?"
+    "hook": "CAN {WEAPON}|SURVIVE 60 S?"
   },
   "packaging": {
     "title": "Can a {Weapon} survive 60 seconds of rising spikes?"

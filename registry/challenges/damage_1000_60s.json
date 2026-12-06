@@ -33,8 +33,8 @@
     "x": 0.66
   },
   "ui": {
-    "header_right": "1000 DMG",
-    "hook": "1000 IN 60 S?"
+    "header_right": "1,000 DMG",
+    "hook": "CAN {WEAPON} DEAL|1,000 DAMAGE?"
   },
   "packaging": {
     "title": "Can a {Weapon} deal 1,000 damage in 60 seconds?"

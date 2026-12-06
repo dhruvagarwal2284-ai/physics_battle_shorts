@@ -20,23 +20,47 @@ const IST_MS = 330 * 60 * 1000;
 // came from the old engine and were deleted. The season restarted Fri 4 Dec 18:00 IST and runs
 // to Sun 3 Jan 2027 18:00 IST: 30 days x 2 slots = 60 battles. Week 1 is 9 days (to Sun 13 Dec),
 // so every weekly leaderboard stays on a Sunday at 18:00.
-const SEASON = {
-  start_ist: '2026-12-04T18:00:00+05:30',
-  end_ist: '2027-01-03T18:00:00+05:30',
-  first_slot_ist: '2026-12-05T00:00:00+05:30',
-  days: 30,
-  daily_times_ist: ['00:00', '16:00'],
-  week_ends_ist: ['2026-12-13T18:00:00+05:30', '2026-12-20T18:00:00+05:30', '2026-12-27T18:00:00+05:30', '2027-01-03T18:00:00+05:30'],
-  opening_week_end_ist: '2026-12-11T18:00:00+05:30', // the season's first 7 days
-  two_ability_battles: 10,                           // ~1 in 6
-  bracket_seed_through: 54,                          // the last slot before the semifinal (31 Dec 16:00)
-  event_from_week: 2,                                // rising spikes join from week 2
-};
+//
+// Every date of the season follows from its start (a Friday 18:00 IST): seasonFrom() below. The
+// active window is seasonFrom(ACTIVE_START); a proposed restart (scripts/season2_propose.js) is the
+// same rules from another Friday, so battle numbers, slots, weeks, specials and finale move together.
+const ACTIVE_START = '2026-12-04T18:00:00+05:30';
+const DAY_MS = 864e5;
+/** IST calendar date (YYYY-MM-DD) of an instant. */
+function istDate(ms) { return new Date(ms + IST_MS).toISOString().slice(0, 10); }
+/** `date` (YYYY-MM-DD, IST) + n days, at hh:mm IST, as an ISO string with +05:30. */
+function istAt(date, n, hhmm) { return `${istDate(Date.parse(`${date}T12:00:00+05:30`) + n * DAY_MS)}T${hhmm}:00+05:30`; }
+
+/**
+ * The season window from its start: 30 days x 2 slots = 60 battles from the next 00:00; week 1 runs
+ * 9 days to the second Sunday, weeks 2-4 are Sunday to Sunday (every leaderboard on a Sunday 18:00);
+ * the opening week is the first 7 days. `startIst` must be a Friday 18:00 IST.
+ */
+function seasonFrom(startIst) {
+  const ms = Date.parse(startIst);
+  if (!Number.isFinite(ms)) throw new Error(`season start "${startIst}" is not a date`);
+  const d0 = istDate(ms);
+  if (Date.parse(`${d0}T18:00:00+05:30`) !== ms) throw new Error(`season start ${startIst} must be 18:00 IST`);
+  if (new Date(Date.parse(`${d0}T12:00:00+05:30`)).getUTCDay() !== 5) throw new Error(`season start ${d0} must be a Friday (weeks end on Sundays)`);
+  return {
+    start_ist: istAt(d0, 0, '18:00'),
+    end_ist: istAt(d0, 30, '18:00'),
+    first_slot_ist: istAt(d0, 1, '00:00'),
+    days: 30,
+    daily_times_ist: ['00:00', '16:00'],
+    week_ends_ist: [9, 16, 23, 30].map((n) => istAt(d0, n, '18:00')),
+    opening_week_end_ist: istAt(d0, 7, '18:00'), // the season's first 7 days
+    two_ability_battles: 10,                     // ~1 in 6
+    bracket_seed_through: 54,                    // the last slot before the semifinal (day 27, 16:00)
+    event_from_week: 2,                          // rising spikes join from week 2
+  };
+}
+const SEASON = seasonFrom(ACTIVE_START);
 const SLOTS = SEASON.days * SEASON.daily_times_ist.length;
 /** Season week (1-based) of an instant: week k ends at week_ends_ist[k-1]. */
-function weekOf(ms) {
-  const i = SEASON.week_ends_ist.findIndex((e) => ms <= Date.parse(e));
-  return i < 0 ? SEASON.week_ends_ist.length : i + 1;
+function weekOf(ms, season = SEASON) {
+  const i = season.week_ends_ist.findIndex((e) => ms <= Date.parse(e));
+  return i < 0 ? season.week_ends_ist.length : i + 1;
 }
 const EVENT = { id: 'rising_spikes', arenas: ['open', 'center_block', 'steep_ramps', 'twin_ledges'] };
 
@@ -64,18 +88,18 @@ function pad3(n) { return String(n).padStart(3, '0'); }
 function istParts(ms) { const d = new Date(ms + IST_MS).toISOString(); return { date: d.slice(0, 10), time: d.slice(11, 16) }; }
 
 /** The official slots (no content yet). */
-function baseSlots() {
-  const first = Date.parse(SEASON.first_slot_ist);
+function baseSlots(season = SEASON) {
+  const first = Date.parse(season.first_slot_ist);
   const out = [];
-  for (let d = 0; d < SEASON.days; d++) {
-    SEASON.daily_times_ist.forEach((hhmm, k) => {
+  for (let d = 0; d < season.days; d++) {
+    season.daily_times_ist.forEach((hhmm, k) => {
       const ms = first + d * 864e5 + (Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5))) * 60e3;
       const p = istParts(ms);
-      const battle = SEASON.daily_times_ist.length * d + k + 1;
+      const battle = season.daily_times_ist.length * d + k + 1;
       out.push({
         battle, slot_id: `S2-B${pad3(battle)}`, run_key: `pbs-${p.date}-${hhmm.replace(':', '')}`,
         ist_date: p.date, ist_time: hhmm, utc: new Date(ms).toISOString(),
-        week: weekOf(ms),
+        week: weekOf(ms, season),
       });
     });
   }
@@ -213,30 +237,34 @@ function assignArenas(slots, weightsCfg, prefix = []) {
   throw new Error('arena assignment failed');
 }
 
-/** Planned specials (extra posts, never official). Times avoid the core slots by >= 2 h. */
-function specials() {
+/**
+ * Planned specials (extra posts, never official). Times avoid the core slots by >= 2 h. Days are
+ * counted from the season start (a Friday): day 8 = the first Saturday after a full week, etc.
+ * Active season (4 Dec): challenges 12/19/26 Dec + 2 Jan, community picks 9/16/23/30 Dec,
+ * exhibitions 21 + 24 Dec, bracket 31 Dec / 1 Jan / 2 Jan, leaderboards 13/20/27 Dec + 3 Jan.
+ */
+function specials(season = SEASON) {
+  const d0 = season.start_ist.slice(0, 10);
+  const at = (n, hhmm) => istAt(d0, n, hhmm);
+  const day = (n) => at(n, '12:00').slice(0, 10);
   const cp = (d) => ({ id: `cp-${d}`, kind: 'community_pick', ist: `${d}T20:00:00+05:30`, run_key: `pbs-cp-${d}`, input: `data/community_pick/${d}.json` });
+  const ch = (w, n, challenge) => ({ id: `ch-w${w}`, kind: 'challenge', challenge, ist: at(n, '12:00'), run_key: `pbs-ch-${day(n)}` });
+  const exh = (f, n) => ({ id: `exh-${f}`, kind: 'exhibition', new_fighter: f, opponent: 'champion', ist: at(n, '20:00'), run_key: `pbs-exh-${day(n)}` });
+  const ko = (m, n) => ({ id: `ko-${m}`, kind: 'bracket', match: m, ist: at(n, '20:00'), run_key: `pbs-ko-${m}-${day(n)}` });
+  const lb = (id, e) => ({ id, kind: 'leaderboard', ist: e, run_key: `pbs-lb-${e.slice(0, 10)}` });
+  const W = season.week_ends_ist;
   return [
     // weekly challenge (D3), Saturdays 12:00
-    { id: 'ch-w1', kind: 'challenge', challenge: 'damage_1000_60s', ist: '2026-12-12T12:00:00+05:30', run_key: 'pbs-ch-2026-12-12' },
-    { id: 'ch-w2', kind: 'challenge', challenge: 'break_10_structures', ist: '2026-12-19T12:00:00+05:30', run_key: 'pbs-ch-2026-12-19' },
-    { id: 'ch-w3', kind: 'challenge', challenge: 'survive_hazards', ist: '2026-12-26T12:00:00+05:30', run_key: 'pbs-ch-2026-12-26' },
-    { id: 'ch-w4', kind: 'challenge', challenge: 'champion_vs_s1_best', ist: '2027-01-02T12:00:00+05:30', run_key: 'pbs-ch-2027-01-02' },
+    ch(1, 8, 'damage_1000_60s'), ch(2, 15, 'break_10_structures'), ch(3, 22, 'survive_hazards'), ch(4, 29, 'champion_vs_s1_best'),
     // community pick, Wednesdays 20:00 (input written from the comments with `node main.js community-pick`)
-    Object.assign(cp('2026-12-09'), { id: 'cp-w1' }), Object.assign(cp('2026-12-16'), { id: 'cp-w2' }),
-    Object.assign(cp('2026-12-23'), { id: 'cp-w3' }), Object.assign(cp('2026-12-30'), { id: 'cp-w4' }),
-    // new weapons debut as exhibitions vs the champion in week 3 (D2)
-    { id: 'exh-flail', kind: 'exhibition', new_fighter: 'flail', opponent: 'champion', ist: '2026-12-21T20:00:00+05:30', run_key: 'pbs-exh-2026-12-21' },
-    { id: 'exh-spear', kind: 'exhibition', new_fighter: 'spear', opponent: 'champion', ist: '2026-12-24T20:00:00+05:30', run_key: 'pbs-exh-2026-12-24' },
-    // finale-week knockout bracket (D4)
-    { id: 'ko-sf1', kind: 'bracket', match: 'sf1', ist: '2026-12-31T20:00:00+05:30', run_key: 'pbs-ko-sf1-2026-12-31' },
-    { id: 'ko-sf2', kind: 'bracket', match: 'sf2', ist: '2027-01-01T20:00:00+05:30', run_key: 'pbs-ko-sf2-2027-01-01' },
-    { id: 'ko-final', kind: 'bracket', match: 'final', ist: '2027-01-02T20:00:00+05:30', run_key: 'pbs-ko-final-2027-01-02' },
-    // weekly leaderboards (the Sunday 18:00 workflow); week 1 is 9 days, so none on 6 Dec
-    { id: 'lb-w1', kind: 'leaderboard', ist: '2026-12-13T18:00:00+05:30', run_key: 'pbs-lb-2026-12-13' },
-    { id: 'lb-w2', kind: 'leaderboard', ist: '2026-12-20T18:00:00+05:30', run_key: 'pbs-lb-2026-12-20' },
-    { id: 'lb-w3', kind: 'leaderboard', ist: '2026-12-27T18:00:00+05:30', run_key: 'pbs-lb-2026-12-27' },
-    { id: 'lb-w4-finale', kind: 'leaderboard', ist: '2027-01-03T18:00:00+05:30', run_key: 'pbs-lb-2027-01-03' },
+    Object.assign(cp(day(5)), { id: 'cp-w1' }), Object.assign(cp(day(12)), { id: 'cp-w2' }),
+    Object.assign(cp(day(19)), { id: 'cp-w3' }), Object.assign(cp(day(26)), { id: 'cp-w4' }),
+    // new weapons debut as exhibitions vs the champion in week 3 (D2): Monday + Thursday
+    exh('flail', 17), exh('spear', 20),
+    // finale-week knockout bracket (D4): Thursday, Friday, Saturday 20:00
+    ko('sf1', 27), ko('sf2', 28), ko('final', 29),
+    // weekly leaderboards (the Sunday 18:00 workflow); week 1 is 9 days, so none on the first Sunday
+    lb('lb-w1', W[0]), lb('lb-w2', W[1]), lb('lb-w3', W[2]), lb('lb-w4-finale', W[3]),
   ];
 }
 
@@ -245,10 +273,10 @@ function specials() {
  * allows it and that uses one ability per fighter (two simultaneous new mechanics are avoided).
  * Slots up to `frozenThrough` keep their value.
  */
-function assignEvents(slots, frozenThrough = 0) {
+function assignEvents(slots, frozenThrough = 0, season = SEASON) {
   let k = parseInt(H('s2|event-parity').slice(0, 2), 16) % 2;
   slots.forEach((s, i) => {
-    const eligible = s.week >= SEASON.event_from_week && EVENT.arenas.includes(s.arena) && s.ability_count === 1;
+    const eligible = s.week >= season.event_from_week && EVENT.arenas.includes(s.arena) && s.ability_count === 1;
     if (i < frozenThrough) { if (eligible) k++; return; }
     s.arena_event = eligible && (k++ % 2 === 0) ? EVENT.id : null;
   });
@@ -256,8 +284,8 @@ function assignEvents(slots, frozenThrough = 0) {
 }
 
 /** The full manifest (version 1 = Season 1 report weights). */
-function buildManifest({ weightsCfg = WEIGHTS_V1, generatedAt = '2026-12-04T09:00:00.000Z' } = {}) {
-  const slots = baseSlots();
+function buildManifest({ weightsCfg = WEIGHTS_V1, generatedAt = '2026-12-04T09:00:00.000Z', season = SEASON } = {}) {
+  const slots = baseSlots(season);
   const { seq, counts } = matchupSequence(slots.length);
   const two = twoAbilityBattles(seq);
   const sideIdx = {};
@@ -272,7 +300,7 @@ function buildManifest({ weightsCfg = WEIGHTS_V1, generatedAt = '2026-12-04T09:0
   coldOpenPrefs(slots).forEach((c, i) => { slots[i].cold_open_pref = c; });
   const ar = assignArenas(slots, weightsCfg);
   slots.forEach((s, i) => { s.arena = ar.arenas[i]; });
-  assignEvents(slots);
+  assignEvents(slots, 0, season);
   const exposure = Object.fromEntries(ARENAS.map((a) => [a, slots.filter((s) => s.arena === a).length]));
   return {
     season: 2, manifest_version: 1, weights_version: weightsCfg.version, generated_at: generatedAt,
@@ -280,7 +308,7 @@ function buildManifest({ weightsCfg = WEIGHTS_V1, generatedAt = '2026-12-04T09:0
     extra_pair: slots.length % ROSTER.length ? extraPair() : [], matchup_counts: counts,
     arena_weights: weightsCfg.weights, arena_quotas: ar.quotas, arena_exposure: exposure, arena_relaxations: ar.relaxations,
     two_ability_battles: [...two].sort((a, b) => a - b),
-    slots, specials: specials(),
+    slots, specials: specials(season),
   };
 }
 
@@ -309,6 +337,6 @@ const COLD_TEXT = { who_wins: 'WHO WINS?', rematch: 'REMATCH!', season_opener: '
 const VOTE_TEXT = { comment_pick: 'COMMENT YOUR PICK', who_takes: 'WHO TAKES IT?', pick_winner: 'PICK A WINNER' };
 
 module.exports = {
-  SEASON, SLOTS, EVENT, weekOf, ROSTER, FIGHTERS, ARENAS, WEIGHTS_V1, FRESH, COLD_TEXT, VOTE_TEXT,
+  SEASON, SLOTS, EVENT, weekOf, ROSTER, FIGHTERS, ARENAS, WEIGHTS_V1, FRESH, COLD_TEXT, VOTE_TEXT, ACTIVE_START, seasonFrom, istAt,
   baseSlots, disjointPairings, extraPair, matchupSequence, twoAbilityBattles, coldOpenPrefs, quotas, assignArenas, assignEvents, specials, buildManifest, reweightManifest,
 };
