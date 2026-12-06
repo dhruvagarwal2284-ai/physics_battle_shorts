@@ -16,7 +16,7 @@ const api = require('../service/report_api');
 const TOKEN = 'EAAtestTOKENabcdefghijklmnopqrstuvwxyz0123456789';
 const CREDS = { userId: '1784', token: TOKEN, base: 'https://graph.example', version: 'v21.0' };
 const MAN = require('../data/season2/manifest.json');
-const NOW_S2 = Date.parse('2026-12-10T12:00:00Z'); // after the first 10 slots of the restarted season
+const NOW_S2 = Date.parse('2026-12-17T12:00:00Z'); // after the first 10 slots of the restarted season
 const tmpRoots = [];
 const mk = (prefix) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); tmpRoots.push(d); return d; };
 const w = (f, o) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, typeof o === 'string' ? o : JSON.stringify(o)); };

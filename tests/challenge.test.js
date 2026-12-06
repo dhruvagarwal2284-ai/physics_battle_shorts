@@ -22,7 +22,7 @@ const { validatePlan } = require('../service/validate');
 
 const ROOT = path.join(__dirname, '..');
 const IDS = ['break_10_structures', 'champion_vs_s1_best', 'damage_1000_60s', 'survive_hazards'];
-const plan = (id, o = {}) => C.buildPlan(C.getChallenge(id), Object.assign({ date: '2026-12-05' }, o));
+const plan = (id, o = {}) => C.buildPlan(C.getChallenge(id), Object.assign({ date: '2026-12-12' }, o));
 const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'pbs-ws8-'));
 
 test('challenge definitions: all four registered, valid, ids match files', () => {
@@ -173,9 +173,9 @@ test('a battle without scenario.challenge builds nothing extra (old content path
 test('runChallenge (no video) writes plan.json + result.json with a passing QA record; best recorded', async () => {
   const dir = tmpDir();
   try {
-    const p1 = plan('break_10_structures', { date: '2026-12-12' });
+    const p1 = plan('break_10_structures', { date: '2026-12-19' });
     const r1 = await C.runChallenge(p1, { video: false, outRoot: dir });
-    const out1 = path.join(dir, 'break_10_structures', '2026-12-12');
+    const out1 = path.join(dir, 'break_10_structures', '2026-12-19');
     assert.equal(r1.outDir, out1);
     const res = JSON.parse(fs.readFileSync(path.join(out1, 'result.json'), 'utf8'));
     assert.ok(fs.existsSync(path.join(out1, 'plan.json')));
@@ -183,8 +183,8 @@ test('runChallenge (no video) writes plan.json + result.json with a passing QA r
     for (const id of ['definition_valid', 'deterministic', 'target_dynamic', 'target_moved', 'collision_damage_only', 'outcome_from_events', 'ended', 'packaging_pre_fight_only']) assert.ok(res.qa.checks.find((c) => c.id === id && c.ok), id);
     assert.equal(res.best_recorded, null);
     assert.equal(res.official, false);
-    const r2 = await C.runChallenge(plan('break_10_structures', { date: '2026-12-13', seed: 3 }), { video: false, outRoot: dir });
-    assert.equal(r2.result.best_recorded.date, '2026-12-12');
+    const r2 = await C.runChallenge(plan('break_10_structures', { date: '2026-12-20', seed: 3 }), { video: false, outRoot: dir });
+    assert.equal(r2.result.best_recorded.date, '2026-12-19');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -238,25 +238,25 @@ test('CLI: user errors print ERROR and exit 2; list and sweep work', () => {
 });
 
 test('community pick: validatePlan-backed, field-named errors, written atomically, never overwritten silently', () => {
-  const ok = P.validatePick({ date: '2026-12-16', scenario_id: 'sword_vs_bow', arena: 'open', abilities: { fighter_a: ['flame_slash'], fighter_b: ['piercing_arrow'] }, votes_note: 'poll: 41 votes' });
+  const ok = P.validatePick({ date: '2026-12-23', scenario_id: 'sword_vs_bow', arena: 'open', abilities: { fighter_a: ['flame_slash'], fighter_b: ['piercing_arrow'] }, votes_note: 'poll: 41 votes' });
   assert.equal(ok.ok, true, JSON.stringify(ok.errors));
   assert.deepEqual(Object.keys(ok.pick), ['scenario_id', 'arena', 'abilities', 'votes_note']);
   const paths = (i, o) => P.validatePick(i, o).errors.map((e) => e.path);
-  assert.deepEqual(paths({ date: '2026-12-17', scenario_id: 'sword_vs_bow', votes_note: 'x' }), ['community_pick.date']);
-  assert.deepEqual(paths({ date: '2026-12-16', scenario_id: 'sword_vs_bow', arena: 'moon', votes_note: 'x' }), ['community_pick.arena']);
-  assert.deepEqual(paths({ date: '2026-12-16', scenario_id: 'sword_vs_bow', abilities: { fighter_a: ['piercing_arrow'] }, votes_note: 'x' }).length, 1);
-  assert.match(paths({ date: '2026-12-16', scenario_id: 'sword_vs_bow', abilities: { fighter_a: ['piercing_arrow'] }, votes_note: 'x' })[0], /^community_pick\.abilities/);
-  assert.deepEqual(paths({ date: '2026-12-16', scenario_id: 'sword_vs_bow' }), ['community_pick.votes_note']);
-  assert.deepEqual(paths({ date: '2026-12-16', scenario_id: 'sword_vs_bow', votes_note: 'x'.repeat(301) }), ['community_pick.votes_note']);
-  assert.deepEqual(paths({ date: '2026-12-16', scenario_id: 'nope', votes_note: 'x' }), ['community_pick.scenario_id']);
-  assert.deepEqual(paths({ date: '2026-12-16', scenario_id: 'flail_vs_bow', votes_note: 'x' }), ['community_pick.allow_new_fighters']);
-  assert.equal(P.validatePick({ date: '2026-12-16', scenario_id: 'flail_vs_bow', allow_new_fighters: true, votes_note: 'x' }).ok, true);
+  assert.deepEqual(paths({ date: '2026-12-24', scenario_id: 'sword_vs_bow', votes_note: 'x' }), ['community_pick.date']);
+  assert.deepEqual(paths({ date: '2026-12-23', scenario_id: 'sword_vs_bow', arena: 'moon', votes_note: 'x' }), ['community_pick.arena']);
+  assert.deepEqual(paths({ date: '2026-12-23', scenario_id: 'sword_vs_bow', abilities: { fighter_a: ['piercing_arrow'] }, votes_note: 'x' }).length, 1);
+  assert.match(paths({ date: '2026-12-23', scenario_id: 'sword_vs_bow', abilities: { fighter_a: ['piercing_arrow'] }, votes_note: 'x' })[0], /^community_pick\.abilities/);
+  assert.deepEqual(paths({ date: '2026-12-23', scenario_id: 'sword_vs_bow' }), ['community_pick.votes_note']);
+  assert.deepEqual(paths({ date: '2026-12-23', scenario_id: 'sword_vs_bow', votes_note: 'x'.repeat(301) }), ['community_pick.votes_note']);
+  assert.deepEqual(paths({ date: '2026-12-23', scenario_id: 'nope', votes_note: 'x' }), ['community_pick.scenario_id']);
+  assert.deepEqual(paths({ date: '2026-12-23', scenario_id: 'flail_vs_bow', votes_note: 'x' }), ['community_pick.allow_new_fighters']);
+  assert.equal(P.validatePick({ date: '2026-12-23', scenario_id: 'flail_vs_bow', allow_new_fighters: true, votes_note: 'x' }).ok, true);
   // the sample file validates (date aside) and is never a dated input
   const ex = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'community_pick', 'example.json'), 'utf8'));
-  assert.equal(P.validatePick(Object.assign({ date: '2026-12-16' }, ex)).ok, true);
+  assert.equal(P.validatePick(Object.assign({ date: '2026-12-23' }, ex)).ok, true);
   const dir = tmpDir();
   try {
-    const input = { date: '2026-12-09', scenario_id: 'hammer_vs_shield', votes_note: 'story poll 52 votes' };
+    const input = { date: '2026-12-16', scenario_id: 'hammer_vs_shield', votes_note: 'story poll 52 votes' };
     const { file } = P.writePick(input, { dir });
     const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
     assert.equal(saved.scenario_id, 'hammer_vs_shield');
@@ -264,31 +264,31 @@ test('community pick: validatePlan-backed, field-named errors, written atomicall
     assert.throws(() => P.writePick(input, { dir }), /already exists/);
     P.writePick(Object.assign({}, input, { arena: 'open' }), { dir, force: true });
     assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).arena, 'open');
-    assert.deepEqual(fs.readdirSync(dir), ['2026-12-09.json']);
+    assert.deepEqual(fs.readdirSync(dir), ['2026-12-16.json']);
     // what core's planner then runs on it (service/server.js readCommunityPick)
     const pick = JSON.parse(fs.readFileSync(file, 'utf8'));
     assert.equal(validatePlan({ scenario_id: pick.scenario_id, arena: pick.arena, abilities: pick.abilities || undefined, seed: 1 }, { prefix: 'community_pick' }).ok, true);
-    assert.throws(() => P.writePick({ date: '2026-12-16', scenario_id: 'sword_vs_bow', arena: 'moon', votes_note: 'x' }, { dir }), /community_pick\.arena/);
-    assert.ok(!fs.existsSync(path.join(dir, '2026-12-16.json')));
+    assert.throws(() => P.writePick({ date: '2026-12-23', scenario_id: 'sword_vs_bow', arena: 'moon', votes_note: 'x' }, { dir }), /community_pick\.arena/);
+    assert.ok(!fs.existsSync(path.join(dir, '2026-12-23.json')));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('challenge as an engine job: plan.challenge is validated, metadata is pre-fight only', () => {
   const CJ = require('../service/challenge_job');
-  const ok = validatePlan({ scenario_id: 'shield_vs_bow', arena: 'ice_rink', seed: 9, challenge: { id: 'damage_1000_60s', weapon: 'bow', date: '2026-12-12' } }, { fillSeed: false });
+  const ok = validatePlan({ scenario_id: 'shield_vs_bow', arena: 'ice_rink', seed: 9, challenge: { id: 'damage_1000_60s', weapon: 'bow', date: '2026-12-19' } }, { fillSeed: false });
   assert.equal(ok.ok, true, JSON.stringify(ok.errors));
-  assert.deepEqual(ok.plan.challenge, { id: 'damage_1000_60s', weapon: 'bow', date: '2026-12-12' });
+  assert.deepEqual(ok.plan.challenge, { id: 'damage_1000_60s', weapon: 'bow', date: '2026-12-19' });
   const bad = (o) => validatePlan(Object.assign({ scenario_id: 'shield_vs_bow', arena: 'ice_rink', seed: 9 }, o), { fillSeed: false }).errors.map((e) => e.path);
-  assert.deepEqual(bad({ challenge: { id: 'nope', weapon: 'bow', date: '2026-12-12' } }), ['scenario.challenge.id']);
+  assert.deepEqual(bad({ challenge: { id: 'nope', weapon: 'bow', date: '2026-12-19' } }), ['scenario.challenge.id']);
   assert.deepEqual(bad({ challenge: { id: 'damage_1000_60s', weapon: 'bow', date: '12-12' } }), ['scenario.challenge.date']);
-  assert.deepEqual(bad({ arena: 'spike_pit', challenge: { id: 'damage_1000_60s', weapon: 'bow', date: '2026-12-12' } }), ['scenario.arena']);
-  assert.deepEqual(bad({ scenario_id: 'sword_vs_bow', challenge: { id: 'damage_1000_60s', weapon: 'bow', date: '2026-12-12' } }), ['scenario.scenario_id']);
-  assert.ok(bad({ challenge: { id: 'damage_1000_60s', weapon: 'bow', date: '2026-12-12' }, abilities: { fighter_a: ['flame_slash'] } }).length >= 1);
+  assert.deepEqual(bad({ arena: 'spike_pit', challenge: { id: 'damage_1000_60s', weapon: 'bow', date: '2026-12-19' } }), ['scenario.arena']);
+  assert.deepEqual(bad({ scenario_id: 'sword_vs_bow', challenge: { id: 'damage_1000_60s', weapon: 'bow', date: '2026-12-19' } }), ['scenario.scenario_id']);
+  assert.ok(bad({ challenge: { id: 'damage_1000_60s', weapon: 'bow', date: '2026-12-19' }, abilities: { fighter_a: ['flame_slash'] } }).length >= 1);
   // a plan without the field is unchanged (battles hash identically)
   assert.equal('challenge' in validatePlan({ scenario_id: 'shield_vs_bow', seed: 9 }).plan, false);
   const C = require('../service/challenge');
-  const cplan = C.buildPlan(C.getChallenge('damage_1000_60s'), { weapon: 'bow', arena: 'ice_rink', seed: 9, date: '2026-12-12' });
-  const meta = CJ.challengeMetadata(cplan, { jobId: 'battle_x', createdAt: '2026-12-12T06:30:00.000Z' });
+  const cplan = C.buildPlan(C.getChallenge('damage_1000_60s'), { weapon: 'bow', arena: 'ice_rink', seed: 9, date: '2026-12-19' });
+  const meta = CJ.challengeMetadata(cplan, { jobId: 'battle_x', createdAt: '2026-12-19T06:30:00.000Z' });
   assert.ok(meta.title && meta.title.length <= 95);
   const text = `${meta.title}\n${meta.description}\n${meta.instagram.caption}`.toLowerCase();
   for (const w of C.SPOILERS) assert.equal(text.includes(w), false, `spoiler/overclaim "${w}"`);

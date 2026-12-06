@@ -120,12 +120,12 @@ test('presentationFor: the season_opening backdrop only during each season\'s fi
   assert.equal(at('2026-11-08T12:31:00.000Z'), undefined, 'week 2: arenas keep their own backdrops');
   // Season 2 (docs/SEASON_2_RULES.md, D5): the opening backdrop is used on the open arena only.
   const at2 = (iso, arena) => Season.presentationFor({ lbRoot: root, clock, plan: { fighters: ['sword', 'bow'], arena }, nowIso: iso }).backdrop;
-  // Season 2 was restarted Fri 4 Dec 18:00 IST, so its opening week runs to Fri 11 Dec 18:00 IST.
-  assert.equal(at('2026-12-04T12:31:00.000Z'), undefined, 'season 2 opening: no backdrop without the open arena');
-  assert.equal(at2('2026-12-04T12:31:00.000Z', 'spike_pit'), undefined, 'season 2 opening: other arenas keep their own');
-  assert.equal(at2('2026-12-04T12:31:00.000Z', 'open'), 'season_opening', 'season 2 opening on the open arena');
-  assert.equal(at2('2026-12-11T12:30:00.000Z', 'open'), 'season_opening', 'last instant of the season 2 opening week');
-  assert.equal(at2('2026-12-11T12:31:00.000Z', 'open'), undefined);
+  // Season 2 was restarted Fri 11 Dec 18:00 IST, so its opening week runs to Fri 18 Dec 18:00 IST.
+  assert.equal(at('2026-12-11T12:31:00.000Z'), undefined, 'season 2 opening: no backdrop without the open arena');
+  assert.equal(at2('2026-12-11T12:31:00.000Z', 'spike_pit'), undefined, 'season 2 opening: other arenas keep their own');
+  assert.equal(at2('2026-12-11T12:31:00.000Z', 'open'), 'season_opening', 'season 2 opening on the open arena');
+  assert.equal(at2('2026-12-18T12:30:00.000Z', 'open'), 'season_opening', 'last instant of the season 2 opening week');
+  assert.equal(at2('2026-12-18T12:31:00.000Z', 'open'), undefined);
   // not on the frozen roster: no season tag, but the opening backdrop still marks the week
   fs.mkdirSync(path.join(root, 'seasons'), { recursive: true });
   fs.writeFileSync(Season.rosterFile(root, 1), JSON.stringify({ season: 1, roster: [{ scenario_id: 'sword_vs_bow', fighters: ['sword', 'bow'] }] }));

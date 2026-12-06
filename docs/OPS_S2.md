@@ -2,6 +2,15 @@
 
 Updated 30 Nov 2026, 14:30 IST. Plain-language companion to `docs/SERVER_GUIDE.md`.
 
+## 00. Season 2 moved to 11 Dec 2026 (dev copy, 7 Dec; supersedes the dates in section 0)
+
+- Live posting has been paused since 4 Dec ~17:05 IST (docs/S2_QUALITY_SPRINT.md), so the 4 Dec season never
+  posted. The dev copy now runs Season 2 from Fri 11 Dec 18:00 -> Sun 10 Jan 18:00 IST: Battle 01 = Sat 12 Dec
+  00:00 (`pbs-2026-12-12-0000`), leaderboards Sun 20 / 27 Dec + 3 Jan + finale 10 Jan (none on 13 Dec), bracket
+  7 - 9 Jan, community picks Wed 16 / 23 / 30 Dec + 6 Jan. Same content per battle number; rules v3.
+- To go live: install the dev copy with the usual backed-up script and turn n8n back on (re-enable its scheduled
+  task) before Sat 12 Dec 00:00 IST. Not done yet.
+
 ## 0. Restart on 4 Dec 2026 (read this first; sections below are the 30 Nov state)
 
 - Season 2 v1 (started 29 Nov on the old engine) was voided. Its two posts were deleted: YouTube

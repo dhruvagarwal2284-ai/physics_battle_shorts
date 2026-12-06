@@ -29,15 +29,15 @@ const OPENING_MS = WEEK;                     // opening week: the season's first
 const OPENING_BACKDROP = 'season_opening';
 
 // Seasons that leave the 4-week Sunday grid (keyed by the Season 1 anchor they extend). Season 2
-// was restarted on Fri 4 Dec 2026 18:00 IST (its 29 Nov start was voided: docs/SEASON_2_RULES.md)
-// and ends Sun 3 Jan 2027 18:00 IST; its weeks end on the listed Sundays (week 1 = 9 days), so a
-// Sunday that is not a week end (6 Dec) has no leaderboard. The gap 29 Nov 18:00 - 4 Dec 18:00
+// runs Fri 11 Dec 2026 18:00 IST to Sun 10 Jan 2027 18:00 IST (its 29 Nov start was voided and the
+// 4 Dec restart never posted: docs/SEASON_2_RULES.md); its weeks end on the listed Sundays (week 1 =
+// 9 days), so a Sunday that is not a week end (13 Dec) has no leaderboard. The gap 29 Nov 18:00 - 11 Dec 18:00
 // belongs to season 2 for seasonAt() but lies before its start, so nothing in it counts. Seasons
 // after the last explicit one continue on the 4-week grid from its end.
 const EXPLICIT_SEASONS = {
   '2026-11-01': [
-    { n: 2, start: '2026-12-04T12:30:00.000Z', end: '2027-01-03T12:30:00.000Z',
-      weekEnds: ['2026-12-13', '2026-12-20', '2026-12-27', '2027-01-03'] },
+    { n: 2, start: '2026-12-11T12:30:00.000Z', end: '2027-01-10T12:30:00.000Z',
+      weekEnds: ['2026-12-20', '2026-12-27', '2027-01-03', '2027-01-10'] },
   ],
 };
 
