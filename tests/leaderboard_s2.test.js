@@ -29,7 +29,7 @@ const build = (date) => L2.buildLeaderboardS2({ sourceDir: src(), date, until: c
 // ================================================================= routing / Season 1 identity
 test('season routing: Season 1 dates keep the Season 1 builder, Season 2 dates take the Reel path', () => {
   for (const d of ['2026-11-08', '2026-11-15', '2026-11-22', '2026-11-29']) assert.equal(L2.useSeason2(d), false, d);
-  for (const d of ['2026-12-06', '2026-12-13', '2026-12-20', '2026-12-27', '2027-01-03']) assert.equal(L2.useSeason2(d), true, d);
+  for (const d of ['2026-12-13', '2026-12-20', '2026-12-27', '2027-01-03', '2027-01-10']) assert.equal(L2.useSeason2(d), true, d);
 });
 
 test('worker: a Season 1 snapshot builds through the unchanged Season 1 path (no snapshot.json, no Reel metadata)', async () => {
@@ -49,7 +49,7 @@ test('worker: a Season 1 snapshot builds through the unchanged Season 1 path (no
 test('worker: a Season 2 snapshot takes the Season 2 builder (snapshot.json archived, Reel metadata)', async () => {
   const { buildSnapshot } = require('../service/leaderboard_worker');
   const dir = tmp(), source = tmp();
-  fs.writeFileSync(path.join(dir, 'request.json'), JSON.stringify({ id: 'lb_20261206', date: '2026-12-06', until: cut('2026-12-06'), source_dir: source, exclude: [] }));
+  fs.writeFileSync(path.join(dir, 'request.json'), JSON.stringify({ id: 'lb_20261206', date: '2026-12-13', until: cut('2026-12-13'), source_dir: source, exclude: [] }));
   const r = await buildSnapshot(dir);
   const lb = JSON.parse(fs.readFileSync(path.join(dir, 'leaderboard.json'), 'utf8'));
   const meta = JSON.parse(fs.readFileSync(path.join(dir, 'metadata.json'), 'utf8'));
@@ -62,11 +62,11 @@ test('worker: a Season 2 snapshot takes the Season 2 builder (snapshot.json arch
 
 // ================================================================= Season 2 shape
 test('Season 2 week snapshot: points table, story cards, missed slot, archive fields', () => {
-  const { lb, snap } = build('2026-12-20');
+  const { lb, snap } = build('2026-12-27');
   assert.equal(lb.kind, 'season2');
   assert.deepEqual([lb.season.n, lb.season.week, lb.season.finale], [2, 2, false]);
   assert.deepEqual(lb.season.missing_slots, ['S2-B009']);
-  assert.equal(lb.total_battles, 31, 'battles 1-32 (to Sun 20 Dec 16:00) minus the missed B009');
+  assert.equal(lb.total_battles, 31, 'battles 1-32 (to Sun 27 Dec 16:00) minus the missed B009');
   for (const k of ['standings', 'rise', 'fall', 'current_streak', 'longest_streak', 'weapon_of_week', 'remaining_battles', 'outlook', 'leader_clinched', 'missing_slots']) assert.ok(k in snap, k);
   assert.equal(lb.standings.length, 4);
   for (const s of lb.standings) {
@@ -87,7 +87,7 @@ test('Season 2 week snapshot: points table, story cards, missed slot, archive fi
 });
 
 test('Season 2 finale: regular-season No. 1 card, knockout bracket with champion', () => {
-  const { lb } = build('2027-01-03');
+  const { lb } = build('2027-01-10');
   assert.equal(lb.season.finale, true);
   assert.deepEqual(lb.cards.map((c) => c.key), ['regular_no1']);
   assert.ok(lb.bracket.shown !== false && lb.bracket.seeded && !lb.bracket.projected);
@@ -99,17 +99,17 @@ test('Season 2 finale: regular-season No. 1 card, knockout bracket with champion
 });
 
 test('timeline: Reel length 7-20 s with the replay, cards in order, bracket only in the finale', () => {
-  for (const d of ['2026-12-13', '2026-12-20', '2026-12-27', '2027-01-03']) {
+  for (const d of ['2026-12-20', '2026-12-27', '2027-01-03', '2027-01-10']) {
     const { lb } = build(d);
     const T = R2.timelineS2(lb, 60);
     const total = T.duration + 2.6;
     assert.ok(T.duration >= 8 && total <= R2.MAX_SECONDS, `${d}: ${total}`);
     assert.equal(T.cards.length, lb.cards.length);
     T.cards.forEach((c, i) => { assert.ok(c.start > T.rows[0]); if (i) assert.ok(c.start >= T.cards[i - 1].end - 1e-9); });
-    assert.equal(!!T.bracket, d === '2027-01-03', d);
+    assert.equal(!!T.bracket, d === '2027-01-10', d);
     if (T.bracket) assert.ok(T.bracket.foot + 1 < T.duration);
   }
-  const bd = L2.buildBracketData({ sourceDir: src(), date: '2026-12-20', until: cut('2026-12-20') });
+  const bd = L2.buildBracketData({ sourceDir: src(), date: '2026-12-27', until: cut('2026-12-27') });
   const TB = R2.timelineS2(bd, 60, 'bracket');
   assert.ok(TB.duration >= R2.MIN_SECONDS && TB.duration <= R2.MAX_SECONDS);
   assert.equal(L2.buildBracketMetadata(bd).instagram.type, 'reel');
@@ -132,7 +132,7 @@ function assertSafe(boxes, where) {
   }
 }
 test('safe zones: every element of the week video, the finale (table + bracket), the banner and the bracket graphic', { timeout: 180000 }, async () => {
-  for (const d of ['2026-12-13', '2026-12-27']) {
+  for (const d of ['2026-12-20', '2027-01-03']) {
     const { lb } = build(d);
     const p = await R2.probeBoxes({ lb });
     assert.ok(p.frames.length > 30);
@@ -144,7 +144,7 @@ test('safe zones: every element of the week video, the finale (table + bracket),
     // text actually reaches the lower card strip (the cards are drawn)
     assert.ok(p.frames.some((bx) => bx.some((b) => b.kind === 'anton' && b.y0 > 1400)), `${d}: no card drawn`);
   }
-  const bd = L2.buildBracketData({ sourceDir: src(), date: '2026-12-20', until: cut('2026-12-20') });
+  const bd = L2.buildBracketData({ sourceDir: src(), date: '2026-12-27', until: cut('2026-12-27') });
   const pb = await R2.probeBoxes({ lb: bd, mode: 'bracket' });
   pb.frames.forEach((bx, i) => assertSafe(bx, `bracket t=${pb.times[i]}`));
 });
@@ -184,7 +184,7 @@ test('Instagram: a Season 2 snapshot posts video.mp4 as a REEL (battle publisher
   const d = snapDir({ season: 2 });
   assert.equal(isReelSnapshot(d), true);
   const m = reelMock();
-  const out = await publishLeaderboard(Object.assign({ dir: d, id: 'lb_20261213', cfg: cfg(), runKey: 'pbs-lb-2026-12-13', fetchImpl: m.fetchImpl }, fast));
+  const out = await publishLeaderboard(Object.assign({ dir: d, id: 'lb_20261213', cfg: cfg(), runKey: 'pbs-lb-2026-12-20', fetchImpl: m.fetchImpl }, fast));
   assert.equal(out.status, 'uploaded');
   assert.equal(out.type, 'reel');
   const create = m.calls.find((c) => /\/media$/.test(c.url));
@@ -232,7 +232,7 @@ test('workflow: the leaderboard QA gate accepts a Reel snapshot without slides, 
   const wf = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'n8n', 'leaderboard_weekly.json'), 'utf8'));
   const js = wf.nodes.find((n) => n.name === 'QA gate').parameters.jsCode;
   const run = (body) => {
-    const nodes = { 'Run context': { run_key: 'pbs-lb-2026-12-13' }, 'Snapshot ref': { id: 'lb_20261213' } };
+    const nodes = { 'Run context': { run_key: 'pbs-lb-2026-12-20' }, 'Snapshot ref': { id: 'lb_20261213' } };
     const $ = (n) => ({ first: () => ({ json: nodes[n] }) });
     // eslint-disable-next-line no-new-func
     return new Function('$json', '$', js)({ statusCode: 200, body }, $);

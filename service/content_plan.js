@@ -17,14 +17,15 @@ const H = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 const IST_MS = 330 * 60 * 1000;
 
 // Season 2 window. The first Season 2 start (29 Nov 2026) was voided on 4 Dec: its two posts
-// came from the old engine and were deleted. The season restarted Fri 4 Dec 18:00 IST and runs
-// to Sun 3 Jan 2027 18:00 IST: 30 days x 2 slots = 60 battles. Week 1 is 9 days (to Sun 13 Dec),
-// so every weekly leaderboard stays on a Sunday at 18:00.
+// came from the old engine and were deleted. The 4 Dec restart never posted (posting stayed paused
+// for the quality gate), so the season runs Fri 11 Dec 18:00 IST to Sun 10 Jan 2027 18:00 IST:
+// 30 days x 2 slots = 60 battles. Week 1 is 9 days (to Sun 20 Dec), so every weekly leaderboard
+// stays on a Sunday at 18:00.
 //
 // Every date of the season follows from its start (a Friday 18:00 IST): seasonFrom() below. The
 // active window is seasonFrom(ACTIVE_START); a proposed restart (scripts/season2_propose.js) is the
 // same rules from another Friday, so battle numbers, slots, weeks, specials and finale move together.
-const ACTIVE_START = '2026-12-04T18:00:00+05:30';
+const ACTIVE_START = '2026-12-11T18:00:00+05:30';
 const DAY_MS = 864e5;
 /** IST calendar date (YYYY-MM-DD) of an instant. */
 function istDate(ms) { return new Date(ms + IST_MS).toISOString().slice(0, 10); }
@@ -240,8 +241,8 @@ function assignArenas(slots, weightsCfg, prefix = []) {
 /**
  * Planned specials (extra posts, never official). Times avoid the core slots by >= 2 h. Days are
  * counted from the season start (a Friday): day 8 = the first Saturday after a full week, etc.
- * Active season (4 Dec): challenges 12/19/26 Dec + 2 Jan, community picks 9/16/23/30 Dec,
- * exhibitions 21 + 24 Dec, bracket 31 Dec / 1 Jan / 2 Jan, leaderboards 13/20/27 Dec + 3 Jan.
+ * Active season (11 Dec): challenges 19/26 Dec + 2/9 Jan, community picks 16/23/30 Dec + 6 Jan,
+ * exhibitions 28 + 31 Dec, bracket 7 / 8 / 9 Jan, leaderboards 20/27 Dec + 3/10 Jan.
  */
 function specials(season = SEASON) {
   const d0 = season.start_ist.slice(0, 10);

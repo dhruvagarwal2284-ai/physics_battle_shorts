@@ -1,6 +1,6 @@
 'use strict';
 // Season window from its start date (service/content_plan.js seasonFrom) and the proposal generator
-// (scripts/season2_propose.js): the active calendar is exactly the 4 Dec one, and a proposal from any
+// (scripts/season2_propose.js): the active calendar is exactly the 11 Dec one, and a proposal from any
 // other Friday recalculates every date consistently without touching the active files.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -13,12 +13,12 @@ const CP = require('../service/content_plan');
 const ROOT = path.resolve(__dirname, '..');
 const sha = (f) => require('crypto').createHash('sha256').update(fs.readFileSync(f)).digest('hex');
 
-test('active season window = the 4 Dec 2026 calendar; specials derived from it = the manifest', () => {
+test('active season window = the 11 Dec 2026 calendar; specials derived from it = the manifest', () => {
   assert.deepEqual(CP.SEASON, {
-    start_ist: '2026-12-04T18:00:00+05:30', end_ist: '2027-01-03T18:00:00+05:30', first_slot_ist: '2026-12-05T00:00:00+05:30',
+    start_ist: '2026-12-11T18:00:00+05:30', end_ist: '2027-01-10T18:00:00+05:30', first_slot_ist: '2026-12-12T00:00:00+05:30',
     days: 30, daily_times_ist: ['00:00', '16:00'],
-    week_ends_ist: ['2026-12-13T18:00:00+05:30', '2026-12-20T18:00:00+05:30', '2026-12-27T18:00:00+05:30', '2027-01-03T18:00:00+05:30'],
-    opening_week_end_ist: '2026-12-11T18:00:00+05:30', two_ability_battles: 10, bracket_seed_through: 54, event_from_week: 2,
+    week_ends_ist: ['2026-12-20T18:00:00+05:30', '2026-12-27T18:00:00+05:30', '2027-01-03T18:00:00+05:30', '2027-01-10T18:00:00+05:30'],
+    opening_week_end_ist: '2026-12-18T18:00:00+05:30', two_ability_battles: 10, bracket_seed_through: 54, event_from_week: 2,
   });
   const man = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'season2', 'manifest.json'), 'utf8'));
   assert.deepEqual(CP.specials(), man.specials);

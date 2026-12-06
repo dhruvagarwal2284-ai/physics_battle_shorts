@@ -51,13 +51,13 @@ test('60 slots: battle numbers, slot ids and run keys are stable and on the 00:0
     assert.ok(['00:00', '16:00'].includes(x.ist_time));
     assert.equal(x.run_key, `pbs-${x.ist_date}-${x.ist_time.replace(':', '')}`);
   });
-  assert.equal(s[0].run_key, 'pbs-2026-12-05-0000');
-  assert.equal(s[0].utc, '2026-12-04T18:30:00.000Z', 'Battle 01 = 5 Dec 00:00 IST (season restarted 4 Dec 18:00)');
+  assert.equal(s[0].run_key, 'pbs-2026-12-12-0000');
+  assert.equal(s[0].utc, '2026-12-11T18:30:00.000Z', 'Battle 01 = 12 Dec 00:00 IST (season restarted 11 Dec 18:00)');
   assert.ok(Date.parse(s[0].utc) > Date.parse(S2.load().rules.start_ist));
-  assert.equal(s[59].run_key, 'pbs-2027-01-03-1600');
+  assert.equal(s[59].run_key, 'pbs-2027-01-10-1600');
   assert.ok(Date.parse(s[59].utc) < Date.parse(S2.load().rules.end_ist), 'last battle before the finale leaderboard');
   assert.equal(new Set(s.map((x) => x.run_key)).size, 60);
-  assert.equal(s.filter((x) => x.week === 1).length, 18, 'week 1 = 9 days (to Sun 13 Dec)');
+  assert.equal(s.filter((x) => x.week === 1).length, 18, 'week 1 = 9 days (to Sun 20 Dec)');
   for (let w = 2; w <= 4; w++) assert.equal(s.filter((x) => x.week === w).length, 14, `week ${w}`);
   // every slot sits inside its week (week k ends at rules.weeks[k-1].end_ist)
   for (const x of s) assert.ok(Date.parse(x.utc) <= Date.parse(S2.load().rules.weeks[x.week - 1].end_ist) && (x.week === 1 || Date.parse(x.utc) > Date.parse(S2.load().rules.weeks[x.week - 2].end_ist)), x.slot_id);
@@ -188,9 +188,9 @@ test('official battles: manifest slots only, newest job per slot, published only
     fakeBattle(out, bt(2, M().slots[1].fighters[0], { uploaded: false })); // not published
     fakeBattle(out, bt(3, M().slots[2].fighters[1], { createdAt: '2026-12-01T01:00:00.000Z' }));
     fakeBattle(out, bt(3, M().slots[2].fighters[0], { createdAt: '2026-12-01T02:00:00.000Z', videoId: 'NEWER' })); // newer job of the same slot wins
-    fakeBattle(out, { runKey: 'pbs-exh-2026-12-14', fighters: ['flail', 'sword'], winner: 'flail' });
+    fakeBattle(out, { runKey: 'pbs-exh-2026-12-21', fighters: ['flail', 'sword'], winner: 'flail' });
     fakeBattle(out, { runKey: 'pbs-2026-11-26-1600', fighters: ['shield', 'bow'], winner: 'bow' }); // S1 catch-up posted in S2
-    fakeBattle(out, { runKey: 'pbs-ko-sf1-2026-12-24', fighters: ['sword', 'bow'], winner: 'sword' });
+    fakeBattle(out, { runKey: 'pbs-ko-sf1-2026-12-31', fighters: ['sword', 'bow'], winner: 'sword' });
     const off = S2.officialBattles(out);
     assert.deepEqual(off.map((b) => b.battle), [1, 3]);
     assert.equal(off[1].winner, M().slots[2].fighters[0]);
@@ -207,7 +207,7 @@ test('presentation: episode, cold open by facts, records from earlier published 
   const out = tmp();
   try {
     const s1 = M().slots[0];
-    let p = S2.presentationForSlot({ slot: s1, plan: { fighters: s1.fighters, arena: s1.arena }, sourceDir: out, champion: null, nowIso: '2026-12-04T18:29:00.000Z' });
+    let p = S2.presentationForSlot({ slot: s1, plan: { fighters: s1.fighters, arena: s1.arena }, sourceDir: out, champion: null, nowIso: '2026-12-11T18:29:00.000Z' });
     assert.equal(p.season, 2);
     assert.equal(p.episode.text, 'SEASON 2 \u00b7 BATTLE 001');
     assert.equal(p.cold_open.type, 'season_opener'); assert.equal(p.cold_open.text, 'SEASON 2 OPENER');
@@ -215,7 +215,7 @@ test('presentation: episode, cold open by facts, records from earlier published 
     assert.equal(p.backdrop, s1.arena === 'open' ? 'season_opening' : undefined);
     assert.equal(p.opening_backdrop_used, s1.arena === 'open');
     // backdrop only on open arena: same slot planned on another arena gets none
-    p = S2.presentationForSlot({ slot: s1, plan: { fighters: s1.fighters, arena: 'spike_pit' }, sourceDir: out, nowIso: '2026-12-04T18:29:00.000Z' });
+    p = S2.presentationForSlot({ slot: s1, plan: { fighters: s1.fighters, arena: 'spike_pit' }, sourceDir: out, nowIso: '2026-12-11T18:29:00.000Z' });
     assert.equal(p.backdrop, undefined);
     // after the opening week, no backdrop even on open
     const late = M().slots.find((x) => x.battle > 14 && x.arena === 'open');
@@ -251,11 +251,11 @@ test('presentation: episode, cold open by facts, records from earlier published 
 });
 
 test('specials: exhibition / community pick / bracket labels; never a season-2 points battle', () => {
-  const ex = S2.presentationForSpecial({ special: S2.specialFor('pbs-exh-2026-12-21'), plan: { fighters: ['flail', 'sword'] }, champion: 'sword' });
+  const ex = S2.presentationForSpecial({ special: S2.specialFor('pbs-exh-2026-12-28'), plan: { fighters: ['flail', 'sword'] }, champion: 'sword' });
   assert.equal(ex.season, null); assert.equal(ex.tag.kind, 'new'); assert.deepEqual(ex.tag.new_fighters, ['flail']); assert.equal(ex.tag_secondary.text, 'EXHIBITION'); assert.equal(ex.crown, 'sword');
-  const cp = S2.presentationForSpecial({ special: S2.specialFor('pbs-cp-2026-12-09'), plan: { fighters: ['sword', 'bow'] } });
+  const cp = S2.presentationForSpecial({ special: S2.specialFor('pbs-cp-2026-12-16'), plan: { fighters: ['sword', 'bow'] } });
   assert.equal(cp.tag.text, 'COMMUNITY PICK'); assert.equal(cp.season, null);
-  const ko = S2.presentationForSpecial({ special: S2.specialFor('pbs-ko-final-2027-01-02'), plan: { fighters: ['sword', 'bow'] }, bracket: { round: 'final' } });
+  const ko = S2.presentationForSpecial({ special: S2.specialFor('pbs-ko-final-2027-01-09'), plan: { fighters: ['sword', 'bow'] }, bracket: { round: 'final' } });
   assert.equal(ko.tag.text, 'FINAL');
 });
 
@@ -275,10 +275,10 @@ test('bracket: seeds 1v4 and 2v3 from battles 1-54, final from the semifinal win
     assert.deepEqual(sd.matches, { sf1: ['sword', 'shield'], sf2: ['bow', 'hammer'] });
     assert.equal(sd.through_battle, 54);
     assert.equal(S2.load().rules.bracket.seed_through_battle, 54);
-    fakeBattle(out, { runKey: 'pbs-ko-sf1-2026-12-31', fighters: ['sword', 'shield'], winner: 'shield' });
-    fakeBattle(out, { runKey: 'pbs-ko-sf2-2027-01-01', fighters: ['hammer', 'bow'], winner: 'bow' });
+    fakeBattle(out, { runKey: 'pbs-ko-sf1-2027-01-07', fighters: ['sword', 'shield'], winner: 'shield' });
+    fakeBattle(out, { runKey: 'pbs-ko-sf2-2027-01-08', fighters: ['hammer', 'bow'], winner: 'bow' });
     assert.deepEqual(S2.bracketPair(out, 'final'), ['shield', 'bow']);
-    fakeBattle(out, { runKey: 'pbs-ko-final-2027-01-02', fighters: ['shield', 'bow'], winner: 'shield' });
+    fakeBattle(out, { runKey: 'pbs-ko-final-2027-01-09', fighters: ['shield', 'bow'], winner: 'shield' });
     const st = S2.bracketState(out);
     assert.equal(st.champion, 'shield');
     // bracket results never touch the points table
@@ -292,14 +292,14 @@ test('snapshot: real records only (rise/fall, weapon of the week, streaks, remai
   const out = tmp();
   try {
     for (const x of M().slots.filter((s) => s.battle <= 16)) fakeBattle(out, bt(x.battle, x.fighters.includes('hammer') ? 'hammer' : x.fighters[0], { uploadedAt: new Date(Date.parse(x.utc) + 600e3).toISOString() }));
-    const sn = S2.snapshot({ sourceDir: out, asOfIso: '2026-12-13T12:30:00.000Z' });
+    const sn = S2.snapshot({ sourceDir: out, asOfIso: '2026-12-20T12:30:00.000Z' });
     assert.equal(sn.counted, 16);
     assert.equal(sn.prev_cut, null, 'week 1 has no earlier table');
     assert.equal(sn.rise, null); assert.equal(sn.fall, null);
     assert.equal(sn.weapon_of_week.played, sn.standings.find((r) => r.weapon === sn.weapon_of_week.weapon).played, 'week 1 = the whole 9 days');
-    assert.equal(S2.previousCut('2026-12-20T12:30:00.000Z'), '2026-12-13T12:30:00.000Z');
+    assert.equal(S2.previousCut('2026-12-27T12:30:00.000Z'), '2026-12-20T12:30:00.000Z');
     assert.equal(sn.standings[0].weapon, 'hammer');
-    assert.equal(sn.remaining_battles, M().slots.filter((s) => Date.parse(s.utc) > Date.parse('2026-12-13T12:30:00.000Z')).length);
+    assert.equal(sn.remaining_battles, M().slots.filter((s) => Date.parse(s.utc) > Date.parse('2026-12-20T12:30:00.000Z')).length);
     assert.ok(sn.weapon_of_week && sn.weapon_of_week.wins > 0);
     assert.ok(sn.longest_streak.wins >= 1);
     assert.ok(Array.isArray(sn.missing_slots) && sn.missing_slots.length > 0, 'unposted slots before the cut-off are listed');
@@ -349,14 +349,14 @@ function mockPlanner(log) {
 test('API: a season 2 slot fixes matchup, arena and ability count; nothing runs before its slot', async () => {
   const seen = [];
   const s1 = M().slots[0], s4 = M().slots.find((x) => x.ability_count === 2);
-  let now = '2026-12-04T18:00:00.000Z'; // 30 min before Battle 01
+  let now = '2026-12-11T18:00:00.000Z'; // 30 min before Battle 01
   await withServer(async ({ call }) => {
     let r = await call('POST', '/planner/plan', { run_key: s1.run_key });
     assert.equal(r.status, 409, JSON.stringify(r.body));
     assert.match(r.body.error, /cannot be planned or generated before its slot/);
     r = await call('POST', '/generate', { scenario: { scenario_id: s1.scenario_id, seed: 5, arena: s1.arena }, source: s1.run_key, render: { size: '720x1280', fps: 30 } });
     assert.equal(r.status, 409, 'generate refuses an early official slot too');
-    now = '2026-12-04T18:25:00.000Z'; // 5 min before: allowed (n8n fires on time)
+    now = '2026-12-11T18:25:00.000Z'; // 5 min before: allowed (n8n fires on time)
     r = await call('POST', '/planner/plan', { run_key: s1.run_key });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.scenario_id, s1.scenario_id);
@@ -377,11 +377,11 @@ test('API: a season 2 slot fixes matchup, arena and ability count; nothing runs 
     // read-only endpoints
     assert.equal((await call('GET', '/season2/manifest')).body.slots.length, 60);
     assert.equal((await call('GET', `/season2/slot/${s1.run_key}`)).body.slot_id, 'S2-B001');
-    assert.equal((await call('GET', '/season2/snapshot?as_of=2026-12-06T12:30:00Z')).status, 200);
+    assert.equal((await call('GET', '/season2/snapshot?as_of=2026-12-13T12:30:00Z')).status, 200);
     assert.equal((await call('GET', '/season2/rules')).body.scoring.win, 3);
     // specials that can't be resolved yet are refused, never re-routed to the rotation
-    now = '2026-12-31T14:30:00.000Z';
-    r = await call('POST', '/planner/plan', { run_key: 'pbs-ko-sf1-2026-12-31' });
+    now = '2027-01-07T14:30:00.000Z';
+    r = await call('POST', '/planner/plan', { run_key: 'pbs-ko-sf1-2027-01-07' });
     assert.equal(r.status, 409);
   }, { planner: mockPlanner(seen), now: () => now });
 });
@@ -390,27 +390,27 @@ test('API: a community pick is validated against the registry before planning', 
   const root = tmp();
   try {
     fs.mkdirSync(path.join(root, 'data', 'community_pick'), { recursive: true });
-    const write = (o) => fs.writeFileSync(path.join(root, 'data', 'community_pick', '2026-12-09.json'), JSON.stringify(o));
+    const write = (o) => fs.writeFileSync(path.join(root, 'data', 'community_pick', '2026-12-16.json'), JSON.stringify(o));
     const seen = [];
     await withServer(async ({ call }) => {
       write({ scenario_id: 'sword_vs_bow', arena: 'lava' });
-      let r = await call('POST', '/planner/plan', { run_key: 'pbs-cp-2026-12-09' });
+      let r = await call('POST', '/planner/plan', { run_key: 'pbs-cp-2026-12-16' });
       assert.equal(r.status, 409); assert.match(r.body.error, /community pick rejected/);
       write({ scenario_id: 'sword_vs_bow', arena: 'open', abilities: { fighter_a: ['no_such_ability'] } });
-      assert.equal((await call('POST', '/planner/plan', { run_key: 'pbs-cp-2026-12-09' })).status, 409);
+      assert.equal((await call('POST', '/planner/plan', { run_key: 'pbs-cp-2026-12-16' })).status, 409);
       write({ scenario_id: 'sword_vs_bow', arena: 'pendulum' });
-      r = await call('POST', '/planner/plan', { run_key: 'pbs-cp-2026-12-09' });
+      r = await call('POST', '/planner/plan', { run_key: 'pbs-cp-2026-12-16' });
       assert.equal(r.status, 200, JSON.stringify(r.body));
       assert.equal(r.body.plan.arena, 'pendulum');
       assert.equal(r.body.season2_special, 'cp-w1');
-    }, { planner: mockPlanner(seen), now: '2026-12-09T14:30:00.000Z', root });
+    }, { planner: mockPlanner(seen), now: '2026-12-16T14:30:00.000Z', root });
   } finally { rm(root); }
 });
 
 test('Sunday re-weight: started weeks stay byte-identical, only future arenas move, no arena is eliminated', () => {
   const base = CP.buildManifest();
   const w = { version: 2, weights: Object.assign({}, CP.WEIGHTS_V1.weights, { open: 4, ice_rink: 0.75 }), min_exposure: CP.WEIGHTS_V1.min_exposure, not_before_battle: CP.WEIGHTS_V1.not_before_battle };
-  const m = CP.reweightManifest(base, { weightsCfg: w, frozenThrough: 14, generatedAt: '2026-12-06T13:00:00.000Z', note: 'week 1 review' });
+  const m = CP.reweightManifest(base, { weightsCfg: w, frozenThrough: 14, generatedAt: '2026-12-13T13:00:00.000Z', note: 'week 1 review' });
   assert.equal(m.manifest_version, 2); assert.equal(m.frozen_through_battle, 14);
   for (let i = 0; i < 14; i++) assert.deepEqual(m.slots[i], base.slots[i], `battle ${i + 1} frozen`);
   for (let i = 0; i < 60; i++) for (const k of ['battle', 'slot_id', 'run_key', 'scenario_id', 'swap_sides', 'ability_count', 'cold_open_pref', 'vote_prompt']) assert.deepEqual(m.slots[i][k], base.slots[i][k], `${k} never changes`);
@@ -425,18 +425,18 @@ test('Sunday re-weight: started weeks stay byte-identical, only future arenas mo
   assert.throws(() => CP.reweightManifest(m, { weightsCfg: w, frozenThrough: 10 }), /frozenThrough/, 'the freeze line never moves back');
 });
 
-test('restart calendar: season 2 = 4 Dec - 3 Jan, weeks end on Sundays, no leaderboard on 6 Dec, season 3 back on the grid', () => {
+test('restart calendar: season 2 = 11 Dec - 10 Jan, weeks end on Sundays, no leaderboard on 13 Dec, season 3 back on the grid', () => {
   const c = season.seasonClock('2026-11-01');
-  const s6 = c.forSnapshot('2026-12-06');
+  const s6 = c.forSnapshot('2026-12-13');
   assert.equal(s6.n, 2); assert.equal(s6.week, 0); assert.equal(s6.due, false, 'inside the 9-day week 1');
-  assert.deepEqual(['2026-12-13', '2026-12-20', '2026-12-27', '2027-01-03'].map((d) => c.forSnapshot(d).week), [1, 2, 3, 4]);
-  assert.equal(c.forSnapshot('2027-01-03').finale, true);
-  assert.equal(c.forSnapshot('2026-12-27').finale, false);
+  assert.deepEqual(['2026-12-20', '2026-12-27', '2027-01-03', '2027-01-10'].map((d) => c.forSnapshot(d).week), [1, 2, 3, 4]);
+  assert.equal(c.forSnapshot('2027-01-10').finale, true);
+  assert.equal(c.forSnapshot('2027-01-03').finale, false);
   const s1 = c.forSnapshot('2026-11-29');
   assert.equal(s1.n, 1); assert.equal(s1.finale, true, 'season 1 finale unchanged');
   assert.equal(c.seasonAt(Date.parse('2026-12-01T10:00:00.000Z')), 2, 'the gap belongs to season 2 (before its start)');
-  assert.equal(c.startOf(3), Date.parse('2027-01-03T12:30:00.000Z'));
-  assert.equal(c.forSnapshot('2027-01-31').finale, true, 'season 3 = 4 weeks on the Sunday grid');
+  assert.equal(c.startOf(3), Date.parse('2027-01-10T12:30:00.000Z'));
+  assert.equal(c.forSnapshot('2027-02-07').finale, true, 'season 3 = 4 weeks on the Sunday grid');
   // the calendar and the frozen rules agree
   const r = S2.load().rules;
   assert.equal(c.info(2).start, new Date(Date.parse(r.start_ist)).toISOString());
@@ -456,31 +456,31 @@ test('arena event: rising spikes only from week 2, one-ability battles, allowed 
   assert.ok(M().slots.filter((x) => x.week === 1).every((x) => !x.arena_event));
 });
 
-test('API: the special due now; challenges plan without the LLM; specials use the s2 rules; no leaderboard on 6 Dec', async () => {
+test('API: the special due now; challenges plan without the LLM; specials use the s2 rules; no leaderboard on 13 Dec', async () => {
   const seen = [];
-  let now = '2026-12-12T06:35:00.000Z'; // Sat 12 Dec 12:05 IST
+  let now = '2026-12-19T06:35:00.000Z'; // Sat 19 Dec 12:05 IST
   await withServer(async ({ call }) => {
     let r = await call('GET', '/season2/special-due');
     assert.equal(r.status, 200);
-    assert.equal(r.body.due, true); assert.equal(r.body.kind, 'challenge'); assert.equal(r.body.run_key, 'pbs-ch-2026-12-12'); assert.equal(r.body.ready, true);
-    assert.equal((await call('GET', '/season2/special-due?at=2026-12-12T09:00:00.000Z')).body.due, false, '90 min window');
-    assert.equal((await call('GET', '/season2/special-due?at=2026-12-05T06:35:00.000Z')).body.due, false, 'no special on 5 Dec');
-    const cp = (await call('GET', '/season2/special-due?at=2026-12-09T14:31:00.000Z')).body;
+    assert.equal(r.body.due, true); assert.equal(r.body.kind, 'challenge'); assert.equal(r.body.run_key, 'pbs-ch-2026-12-19'); assert.equal(r.body.ready, true);
+    assert.equal((await call('GET', '/season2/special-due?at=2026-12-19T09:00:00.000Z')).body.due, false, '90 min window');
+    assert.equal((await call('GET', '/season2/special-due?at=2026-12-12T06:35:00.000Z')).body.due, false, 'no special on 12 Dec');
+    const cp = (await call('GET', '/season2/special-due?at=2026-12-16T14:31:00.000Z')).body;
     assert.equal(cp.kind, 'community_pick'); assert.equal(cp.ready, false); assert.match(cp.reason, /community pick input/);
     // challenge: registry-fixed plan, no planner call, seed stable across retries
-    r = await call('POST', '/planner/plan', { run_key: 'pbs-ch-2026-12-12' });
+    r = await call('POST', '/planner/plan', { run_key: 'pbs-ch-2026-12-19' });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(seen.length, 0, 'no LLM for a challenge');
     assert.equal(r.body.plan.challenge.id, 'damage_1000_60s');
-    assert.equal(r.body.plan.challenge.date, '2026-12-12');
+    assert.equal(r.body.plan.challenge.date, '2026-12-19');
     assert.equal(r.body.season2_special, 'ch-w1');
-    assert.equal((await call('POST', '/planner/plan', { run_key: 'pbs-ch-2026-12-12' })).body.seed, r.body.seed);
-    const v = await call('POST', '/validate', { scenario: r.body.plan, source: 'pbs-ch-2026-12-12' });
+    assert.equal((await call('POST', '/planner/plan', { run_key: 'pbs-ch-2026-12-19' })).body.seed, r.body.seed);
+    const v = await call('POST', '/validate', { scenario: r.body.plan, source: 'pbs-ch-2026-12-19' });
     assert.equal(v.status, 200, JSON.stringify(v.body));
     assert.deepEqual(v.body.plan.challenge, r.body.plan.challenge);
     // exhibition: new weapon vs the champion (sword without a published finale), s2 rules, a recommended arena
-    now = '2026-12-21T14:30:00.000Z';
-    r = await call('POST', '/planner/plan', { run_key: 'pbs-exh-2026-12-21' });
+    now = '2026-12-28T14:30:00.000Z';
+    r = await call('POST', '/planner/plan', { run_key: 'pbs-exh-2026-12-28' });
     assert.equal(r.status, 200, JSON.stringify(r.body));
     assert.equal(r.body.scenario_id, 'flail_vs_sword');
     assert.equal(r.body.plan.ruleset, 's2');
@@ -491,16 +491,16 @@ test('API: the special due now; challenges plan without the LLM; specials use th
     r = await call('POST', '/planner/plan', { run_key: s1.run_key });
     assert.equal(r.body.plan.ruleset, 's2');
     assert.equal(!!r.body.plan.swap_sides, s1.swap_sides);
-    // weekly leaderboard: not due on Sun 6 Dec, due on Sun 13 Dec
-    now = '2026-12-06T12:00:00.000Z';
-    assert.equal((await call('GET', '/automation/config')).body.leaderboard_due, false);
-    r = await call('POST', '/leaderboard/generate', { run_key: 'pbs-lb-2026-12-06' });
-    assert.equal(r.status, 409); assert.equal(r.body.skipped, true);
+    // weekly leaderboard: not due on Sun 13 Dec, due on Sun 20 Dec
     now = '2026-12-13T12:00:00.000Z';
+    assert.equal((await call('GET', '/automation/config')).body.leaderboard_due, false);
+    r = await call('POST', '/leaderboard/generate', { run_key: 'pbs-lb-2026-12-13' });
+    assert.equal(r.status, 409); assert.equal(r.body.skipped, true);
+    now = '2026-12-20T12:00:00.000Z';
     assert.equal((await call('GET', '/automation/config')).body.leaderboard_due, true);
   }, { planner: mockPlanner(seen), now: () => now });
 });
 
 // sha256 of data/season2/rules.json, pinned when the rules were frozen (before Battle 01).
-// Rules v2 (Season 2 restarted 4 Dec 2026; v1 voided).
-const RULES_SHA = '8d6442d122d945abeaf3b11e870dce9cc66e532d7a87bb910439eb9fc22b9dea';
+// Rules v3 (Season 2 moved to 11 Dec 2026: the 4 Dec window never posted; v1 voided).
+const RULES_SHA = '562d1ca9c4bc474269d0bc752e7628a2afef4a7c0cb5981adaa0178fd3f56312';

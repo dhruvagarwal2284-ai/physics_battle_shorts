@@ -1,6 +1,6 @@
 # Season 2 rules (frozen before Battle 01)
 
-Source of truth: `data/season2/rules.json` (rules v2, sha256 pinned in `tests/season2.test.js`) and the slot
+Source of truth: `data/season2/rules.json` (rules v3, sha256 pinned in `tests/season2.test.js`) and the slot
 manifest `data/season2/manifest.json` (built by `node scripts/season2_manifest.js` from `service/content_plan.js`;
 the readable table is `docs/SEASON_2_SCHEDULE.md`). Code: `service/season2.js`, calendar: `service/season.js`.
 
@@ -10,15 +10,21 @@ engine, so the season was voided and restarted on Fri 4 Dec 18:00 IST with the f
 were deleted from YouTube (VzyKPXT50uY, ez7msi0d5oM, also in `service/leaderboard_exclude.json`) and are removed from Instagram by hand and their run keys
 are not manifest slots, so nothing from 29 Nov - 4 Dec counts. The 4 Dec 16:00 slot was skipped.
 
+
+## Second restart (11 Dec 2026)
+The 4 Dec restart never posted an official battle: live posting was paused on 4 Dec ~17:05 IST for the quality
+gate (docs/S2_QUALITY_SPRINT.md), before Battle 01. The same rules (v3: only dates and run keys changed; matchups,
+arenas, events, abilities and scoring per battle number are identical) now run from Fri 11 Dec 18:00 IST. Nothing
+from the 4 Dec window counts.
 ## Season
-- Fri 4 Dec 2026 18:00 IST -> Sun 3 Jan 2027 18:00 IST. Weeks end on Sundays 18:00: 13 Dec (week 1 = 9 days),
-  20 Dec, 27 Dec, 3 Jan (week 4 = finale). No leaderboard on Sun 6 Dec. Season 3 starts 3 Jan 18:00 and follows the
+- Fri 11 Dec 2026 18:00 IST -> Sun 10 Jan 2027 18:00 IST. Weeks end on Sundays 18:00: 20 Dec (week 1 = 9 days),
+  27 Dec, 3 Jan, 10 Jan (week 4 = finale). No leaderboard on Sun 13 Dec. Season 3 starts 10 Jan 18:00 and follows the
   normal 4-week Sunday grid.
 - The S1 champion (hammer, #1 of the published 29 Nov finale) wears the crown in Season 2.
 - Roster frozen: sword, bow, hammer, shield (6 matchups). Exhibition-only scenarios (`"exhibition_only": true`,
   Flail/Spear) never join the roster, the rotation or the table.
-- 60 official battles at 00:00 and 16:00 IST from 5 Dec 00:00 (Battle 01, slot `S2-B001`, run key
-  `pbs-2026-12-05-0000`) to 3 Jan 16:00 (Battle 60). Battle number, slot id and run key are fixed per slot:
+- 60 official battles at 00:00 and 16:00 IST from 12 Dec 00:00 (Battle 01, slot `S2-B001`, run key
+  `pbs-2026-12-12-0000`) to 10 Jan 16:00 (Battle 60). Battle number, slot id and run key are fixed per slot:
   reruns and recoveries of a slot keep them.
 - An official battle counts when the NEWEST job of its slot run key has a YouTube upload `uploaded` whose video id is
   not in `service/leaderboard_exclude.json`. Battles of other run keys (S1 catch-ups, the voided v1 posts, QA renders,
@@ -50,7 +56,7 @@ are not manifest slots, so nothing from 29 Nov - 4 Dec counts. The 4 Dec 16:00 s
   when the two weapons met before (published); otherwise WHO WINS?. The manifest gives a rotating preference; an
   inapplicable preference falls back to WHO WINS?.
 - Episode marker `SEASON 2 · BATTLE 014`; vote prompt rotates COMMENT YOUR PICK / WHO TAKES IT? / PICK A WINNER.
-- Season-opening backdrop: open arena only, slots before Fri 11 Dec 18:00 IST (`opening_backdrop_used`).
+- Season-opening backdrop: open arena only, slots before Fri 18 Dec 18:00 IST (`opening_backdrop_used`).
 - Loop-friendly ending (the last frame dissolves into frame 0).
 
 ## Planner (per official slot)
@@ -71,24 +77,24 @@ are not manifest slots, so nothing from 29 Nov - 4 Dec counts. The 4 Dec 16:00 s
 
 ## Knockout bracket (separate from the points table)
 - All four weapons qualify; seeds from the official standings through Battle 54 (the last slot before the semifinal):
-  SF1 seed 1 v seed 4 (Thu 31 Dec 20:00, `pbs-ko-sf1-2026-12-31`), SF2 seed 2 v seed 3 (Fri 1 Jan 20:00,
-  `pbs-ko-sf2-2027-01-01`), final (Sat 2 Jan 20:00, `pbs-ko-final-2027-01-02`). Open arena, s2 ruleset, the higher
+  SF1 seed 1 v seed 4 (Thu 7 Jan 20:00, `pbs-ko-sf1-2027-01-07`), SF2 seed 2 v seed 3 (Fri 8 Jan 20:00,
+  `pbs-ko-sf2-2027-01-08`), final (Sat 9 Jan 20:00, `pbs-ko-final-2027-01-09`). Open arena, s2 ruleset, the higher
   seed starts on the left.
 - Final winner = Season 2 champion (crown in Season 3). #1 after Battle 60 = Regular-season No. 1 (a separate honour).
 
 ## Specials (never official; posted by the `PBS specials` n8n workflow, 12:00 + 20:00 IST)
 | what | when (IST) | run keys |
 |---|---|---|
-| weekly challenge | Sat 12 / 19 / 26 Dec, Sat 2 Jan 12:00 | `pbs-ch-<date>`: 1000 damage in 60 s, break 10 structures, survive the hazards, champion vs its S1 best |
-| community pick | Wed 9 / 16 / 23 / 30 Dec 20:00 | `pbs-cp-<date>`; needs `data/community_pick/<date>.json` (see below) |
-| Flail exhibition | Mon 21 Dec 20:00 | `pbs-exh-2026-12-21` (vs the champion, a recommended arena, NEW + EXHIBITION tags) |
-| Spear exhibition | Thu 24 Dec 20:00 | `pbs-exh-2026-12-24` |
-| bracket | 31 Dec, 1 Jan, 2 Jan 20:00 | see above |
+| weekly challenge | Sat 19 / 26 Dec, Sat 2 / 9 Jan 12:00 | `pbs-ch-<date>`: 1000 damage in 60 s, break 10 structures, survive the hazards, champion vs its S1 best |
+| community pick | Wed 16 / 23 / 30 Dec, Wed 6 Jan 20:00 | `pbs-cp-<date>`; needs `data/community_pick/<date>.json` (see below) |
+| Flail exhibition | Mon 28 Dec 20:00 | `pbs-exh-2026-12-28` (vs the champion, a recommended arena, NEW + EXHIBITION tags) |
+| Spear exhibition | Thu 31 Dec 20:00 | `pbs-exh-2026-12-31` |
+| bracket | 7 Jan, 8 Jan, 9 Jan 20:00 | see above |
 
 - Challenges need no LLM: the registry definition fixes weapon, arena and rules; the seed comes from the run key.
   The video is rendered by `service/challenge.js` inside a normal engine job (QA, YouTube, Reel as a battle).
 - Community pick: read the votes in the comments, then write the input before Wednesday 20:00:
-  `node main.js community-pick --date 2026-12-09 --scenario sword_vs_bow [--arena open] --votes-note "..."`.
+  `node main.js community-pick --date 2026-12-16 --scenario sword_vs_bow [--arena open] --votes-note "..."`.
   Without the file the special is skipped and Telegram says so once.
 - A special is "due" for 90 min after its time (`GET /season2/special-due`); the workflow's retry passes
   (+20 / +45 min) only redo a failed special, like the daily slots.
